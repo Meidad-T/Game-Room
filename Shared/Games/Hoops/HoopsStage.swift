@@ -269,6 +269,7 @@ final class HoopsStage: GameStage<HoopsRules> {
         let netW = max(1, cam.scale(P.rimZ) * 0.011)
         backNet.lineWidth = netW
         frontNet.lineWidth = netW * 1.15
+        restingNetX = nil
 
         // Rack: pip tray at the bottom of the play area.
         tray.position = CGPoint(x: area.midX, y: trayY)
@@ -386,11 +387,18 @@ final class HoopsStage: GameStage<HoopsRules> {
         return Vec3(cx + radius * cos(at), y, cz + radius * sin(at))
     }
 
+    /// Hoop x of the last net rebuild while the net was at rest (nil = moving / not built yet).
+    private var restingNetX: Double?
+
     private func rebuildNet(_ hx: Double, shakeY: CGFloat) {
         let near: Vec3? = flights.last.flatMap { f in
             let b = f.lastPos
             return abs(b.y - (P.rimHeight - P.netDepth / 2)) < 0.5 && abs(b.x - hx) < 0.45 && abs(b.z - P.rimZ) < 0.45 ? b : nil
         }
+        // Idle frames on a still hoop: the mesh is unchanged, skip rebuilding the paths.
+        let resting = near == nil && shakeY == 0 && abs(netSwayX) < 1e-4 && rippleAmp * exp(-rippleTime * 4.2) < 1e-3
+        if resting, let x = restingNetX, x == hx { return }
+        restingNetX = resting ? hx : nil
         let levels = 4, n = 12
         var verts: [[Vec3]] = []
         for k in 0...levels { verts.append((0..<n).map { netVertex(level: k, index: $0, hx: hx, ballPos: near) }) }
@@ -421,6 +429,9 @@ final class HoopsStage: GameStage<HoopsRules> {
 
     private func key(_ s: R.State) -> String { "\(s.round).\(s.shooter).\(s.ball).\(s.shots)" }
 
+    /// Hoop motion while waiting for the next ball of `s` (a finished match parks the hoop in the middle).
+    private func idleMotion(_ s: R.State) -> HoopsHoopMotion { s.result == nil ? R.hoopMotion(in: s) : .still }
+
     override func show(_ state: R.State) {
         preroll = nil
         for f in flights where f.completion == nil { removeFlight(f, fade: true) }
@@ -428,7 +439,7 @@ final class HoopsStage: GameStage<HoopsRules> {
         swipe = nil
         dragOffset = .zero
         trail.path = nil
-        motion = R.hoopMotion(in: state)
+        motion = idleMotion(state)
         if activeFlight == nil {
             hoopX = motion.x(atTick: 0)
             ease = nil
@@ -440,7 +451,7 @@ final class HoopsStage: GameStage<HoopsRules> {
     /// Puts the next ball of `state` on the rack (or hides it when the match is over).
     private func rack(_ state: R.State, animated: Bool) {
         rackKey = key(state)
-        motion = R.hoopMotion(in: state)
+        motion = idleMotion(state)
         idleTicks = 0
         rail.alpha = motion.isMoving ? 1 : 0
         let total = R.balls(inRound: state.round)
@@ -504,6 +515,11 @@ final class HoopsStage: GameStage<HoopsRules> {
 
     override func animate(_ move: R.Move, by seat: Seat, from before: R.State, to after: R.State,
                           isReplay: Bool, completion: @escaping () -> Void) {
+        var isReplay = isReplay
+        #if DEBUG
+        // `-hoopsForceReplay YES`: play every move like the friend's turn (the Lab never replays on one device).
+        if UserDefaults.standard.bool(forKey: "hoopsForceReplay") { isReplay = true }
+        #endif
         let m = R.hoopMotion(in: before)
         let shot = P.simulate(move, motion: m, full: true)
         if rackKey != key(before) {
@@ -523,6 +539,9 @@ final class HoopsStage: GameStage<HoopsRules> {
         // Replays and bot/Lab moves first glide the hoop to the release tick.
         let own = submittingOwnFlick && !isReplay
         let mismatch = m.isMoving && abs(hoopX - m.x(at: start)) > 0.015
+        #if DEBUG
+        print("HOOPS-ANIM ball \(before.ball) t \(move.t) own \(own) replay \(isReplay) mismatch \(mismatch)")
+        #endif
         if !own && (isReplay || mismatch) {
             let lead = m.isMoving ? min(start, 1.2) : 0
             preroll = Preroll(from: hoopX, t0: start - lead, t1: start, move: move, start: launch)
@@ -568,7 +587,7 @@ final class HoopsStage: GameStage<HoopsRules> {
             if turnOver {
                 self.rackKey = nil
                 self.showTurnSummary(before.turn + [res], seat: before.shooter, total: R.balls(inRound: before.round))
-                self.motion = R.hoopMotion(in: after)
+                self.motion = self.idleMotion(after)
                 self.idleTicks = 0
                 self.rail.alpha = self.motion.isMoving ? 1 : 0
                 let target = self.motion.x(atTick: 0)
@@ -798,6 +817,12 @@ final class HoopsStage: GameStage<HoopsRules> {
         let pop = SKAction.sequence([.group([.fadeIn(withDuration: 0.08), .scale(to: 1.18, duration: 0.14)]), .scale(to: 1, duration: 0.1)])
         let float = SKAction.moveBy(x: 0, y: rise, duration: 0.9)
         float.timingMode = .easeOut
+        #if DEBUG
+        if debugFreeze != nil {   // screenshots: popups stay up while a shot is frozen
+            s.run(.sequence([.wait(forDuration: delay), .group([pop, float])]))
+            return
+        }
+        #endif
         s.run(.sequence([.wait(forDuration: delay), .group([pop, float, .sequence([.wait(forDuration: 0.65), .fadeOut(withDuration: 0.3)])]),
                          .removeFromParent()]))
     }
@@ -966,7 +991,11 @@ final class HoopsStage: GameStage<HoopsRules> {
 
     private func showGhostSwipe(_ m: R.Move, duration: Double) {
         let h = size.height
-        let v = CGPoint(x: CGFloat(m.sx) / 1000 * h, y: CGFloat(m.sy) / 1000 * h)
+        // The friend's flick direction, drawn at a readable length (a long flick would cross the whole court).
+        let raw = CGPoint(x: CGFloat(m.sx) / 1000 * h, y: CGFloat(m.sy) / 1000 * h)
+        let rawLen = max(1, hypot(raw.x, raw.y))
+        let len = min(max(rawLen, area.height * 0.14), area.height * 0.24)
+        let v = CGPoint(x: raw.x / rawLen * len, y: raw.y / rawLen * len)
         let start = CGPoint(x: restPoint.x, y: restPoint.y - restSize * 0.2)
         let dot = SKSpriteNode(texture: HoopsArt.glow())
         dot.size = CGSize(width: 30, height: 30)

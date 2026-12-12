@@ -109,6 +109,13 @@ enum HoopsArt {
     static let swishGold = UIColor(hex: 0xFFD23F)
     static let makeGreen = UIColor(hex: 0x3BE37F)
 
+    /// Stable cache-key text for a color (UIColor.hashValue is not guaranteed to identify the RGBA value).
+    static func colorKey(_ c: UIColor) -> String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        c.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return [r, g, b, a].map { String(Int(($0 * 255).rounded())) }.joined(separator: ".")
+    }
+
     /// A sprite texture covering `box` (scene coordinates) + a converter from scene points to texture points.
     static func sprite(_ key: String, box: CGRect, scale: CGFloat = 0,
                        _ draw: (CGContext, (CGPoint) -> CGPoint) -> Void) -> SKTexture {
@@ -780,7 +787,7 @@ enum HoopsArt {
         let measured = NSAttributedString(string: text, attributes: attrs).size()
         let pad = size * 0.3
         let box = CGSize(width: ceil(measured.width + pad * 2), height: ceil(measured.height + pad * 2))
-        return GameArt.texture("hoops-pop-\(text)-\(Int(size))-\(fill.hashValue)-\(outline.hashValue)", size: box) { ctx, rect in
+        return GameArt.texture("hoops-pop-\(text)-\(Int(size))-\(colorKey(fill))-\(colorKey(outline))", size: box) { ctx, rect in
             UIGraphicsPushContext(ctx)
             let origin = CGPoint(x: pad, y: pad)
             // Drop shadow + thick outline.
@@ -801,7 +808,7 @@ enum HoopsArt {
 
     /// Rounded translucent pill (pip tray, banners).
     static func pill(_ size: CGSize, color: UIColor, edge: UIColor) -> SKTexture {
-        GameArt.texture("hoops-pill-\(Int(size.width))x\(Int(size.height))-\(color.hashValue)-\(edge.hashValue)", size: size) { ctx, rect in
+        GameArt.texture("hoops-pill-\(Int(size.width))x\(Int(size.height))-\(colorKey(color))-\(colorKey(edge))", size: size) { ctx, rect in
             let r = rect.insetBy(dx: 1.5, dy: 1.5)
             ctx.addPath(UIBezierPath(roundedRect: r, cornerRadius: r.height / 2).cgPath)
             ctx.setFillColor(color.cgColor)
