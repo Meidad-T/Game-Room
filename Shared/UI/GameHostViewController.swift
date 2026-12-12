@@ -267,6 +267,11 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
     private func showPanel(_ title: String, _ subtitle: String?, style: ActionPanel.Style,
                            primary: (String, () -> Void)?, secondary: (String, () -> Void)? = nil) {
         panel.configure(title: title, subtitle: subtitle, style: style, primary: primary, secondary: secondary)
+        // The card's height depends on its new content: resolve it now (before animating), or the
+        // buttons can end up hanging below a card sized for the previous content.
+        panel.setNeedsLayout()
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
         guard !panelVisible else { return }
         panelVisible = true
         panel.isHidden = false

@@ -121,7 +121,14 @@ private final class PlayerChip: UIView {
         addSubview(main)
         avatar.addSubview(initial)
         initial.translatesAutoresizingMaskIntoConstraints = false
+        // Long details ("T20 T20 20") shrink before the player name gets truncated.
         detail.setContentHuggingPriority(.required, for: .horizontal)
+        detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        detail.adjustsFontSizeToFitWidth = true
+        detail.minimumScaleFactor = 0.6
+        name.setContentCompressionResistancePriority(.required, for: .horizontal)
+        name.adjustsFontSizeToFitWidth = true
+        name.minimumScaleFactor = 0.75
         NSLayoutConstraint.activate([
             avatar.widthAnchor.constraint(equalToConstant: 38), avatar.heightAnchor.constraint(equalToConstant: 38),
             initial.centerXAnchor.constraint(equalTo: avatar.centerXAnchor),
@@ -179,18 +186,19 @@ final class ActionPanel: UIView {
         buttons.spacing = 12
         buttons.distribution = .fillEqually
 
-        let stack = UIStackView(arrangedSubviews: [title, subtitle, buttons])
-        stack.axis = .vertical
-        stack.spacing = 2
-        stack.setCustomSpacing(12, after: subtitle)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        let texts = UIStackView(arrangedSubviews: [title, subtitle])
+        texts.axis = .vertical
+        texts.spacing = 2
+        for v in [texts, buttons] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 14),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+            texts.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            texts.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+            texts.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
+            buttons.topAnchor.constraint(equalTo: texts.bottomAnchor, constant: 14),
+            buttons.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            buttons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
             buttons.heightAnchor.constraint(equalToConstant: 52),
+            buttons.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -20),
         ])
     }
 

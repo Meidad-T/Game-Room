@@ -102,10 +102,12 @@ final class FourInARowStage: GameStage<FourInARowRules> {
     private func highlight(_ line: [Int]) {
         for i in line {
             guard let d = discs[i] else { continue }
-            let ring = SKShapeNode(circleOfRadius: cell * 0.44)
+            // Above the board (discs sit behind it) and inside the hole.
+            let ring = SKShapeNode(circleOfRadius: cell * 0.33)
             ring.strokeColor = .white
-            ring.lineWidth = 4
-            ring.glowWidth = 6
+            ring.lineWidth = 3.5
+            ring.glowWidth = 4
+            ring.zPosition = 3
             d.addChild(ring)
             d.run(.repeatForever(.sequence([.scale(to: 1.08, duration: 0.35), .scale(to: 1.0, duration: 0.35)])))
         }
