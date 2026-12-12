@@ -13,7 +13,8 @@ final class HoopsGame: NSObject, GamePlugin {
     static func drawIcon(in ctx: CGContext, rect: CGRect) {
         let w = rect.width, h = rect.height
         // Arena-orange background with a soft spotlight.
-        GameArt.linearGradient(ctx, in: rect, colors: [UIColor(hex: 0xFF9A3D), UIColor(hex: 0xE2540C)],
+        GameArt.linearGradient(ctx, in: rect, colors: [UIColor(hex: 0x2B1E66), UIColor(hex: 0xC2410A), UIColor(hex: 0xFF8A2A)],
+                               locations: [0, 0.55, 1],
                                start: CGPoint(x: rect.minX, y: rect.minY), end: CGPoint(x: rect.minX, y: rect.maxY))
         ctx.saveGState()
         ctx.clip(to: rect)
@@ -104,26 +105,8 @@ final class HoopsGame: NSObject, GamePlugin {
         ctx.strokePath()
     }
 
-    /// A basketball with seams (UIKit orientation, light from the top-left). Shared with the stage.
+    /// A basketball with seams (UIKit orientation, light from the top-left). Same drawing as the stage's ball.
     static func drawBall(_ ctx: CGContext, center c: CGPoint, radius r: CGFloat, rotation: CGFloat = 0.35) {
-        GameArt.sphere(ctx, center: c, radius: r, color: UIColor(hex: 0xF26A1B), gloss: 0.45)
-        ctx.saveGState()
-        ctx.addEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-        ctx.clip()
-        ctx.translateBy(x: c.x, y: c.y)
-        ctx.rotate(by: rotation)
-        ctx.setStrokeColor(UIColor(hex: 0x3A1606, alpha: 0.85).cgColor)
-        ctx.setLineWidth(r * 0.07)
-        ctx.move(to: CGPoint(x: -r, y: 0)); ctx.addLine(to: CGPoint(x: r, y: 0))
-        ctx.move(to: CGPoint(x: 0, y: -r)); ctx.addLine(to: CGPoint(x: 0, y: r))
-        ctx.addArc(center: CGPoint(x: -r * 1.25, y: 0), radius: r * 0.95, startAngle: -.pi / 2.6, endAngle: .pi / 2.6, clockwise: false)
-        ctx.move(to: CGPoint(x: r * 1.25 + r * 0.95 * cos(.pi - .pi / 2.6), y: r * 0.95 * sin(.pi - .pi / 2.6)))
-        ctx.addArc(center: CGPoint(x: r * 1.25, y: 0), radius: r * 0.95, startAngle: .pi - .pi / 2.6, endAngle: .pi + .pi / 2.6, clockwise: false)
-        ctx.strokePath()
-        ctx.restoreGState()
-        // Rim light.
-        ctx.setStrokeColor(UIColor(white: 0, alpha: 0.25).cgColor)
-        ctx.setLineWidth(r * 0.05)
-        ctx.strokeEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2).insetBy(dx: r * 0.025, dy: r * 0.025))
+        HoopsArt.drawBall(ctx, center: c, radius: r, spin: Double(rotation))
     }
 }

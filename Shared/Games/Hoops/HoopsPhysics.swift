@@ -66,7 +66,7 @@ enum HoopsPhysics {
     static let powerCurve = 1.0
     static let speedFactorMin = 0.6, speedFactorMax = 1.4
     /// Lateral aim at the rim distance (m) per unit of sx/sy.
-    static let lateralGain = 0.9
+    static let lateralGain = 1.5
     /// Soft dead zone (m): small sideways drift of a "straight" flick is mostly ignored.
     static let lateralDeadZone = 0.04
     static let maxSwipeRatio = 1.5

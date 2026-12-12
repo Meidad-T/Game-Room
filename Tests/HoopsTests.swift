@@ -134,7 +134,7 @@ final class HoopsTests: XCTestCase {
         s = R.apply(straight, by: 0, to: s)
         XCTAssertEqual(s.last, R.swish)
         // A rim-in (found by the tuning sweep): made, not a swish.
-        let rimIn = R.Move(sx: 20, sy: 312, ms: 150, t: 0)
+        let rimIn = R.Move(sx: 12, sy: 312, ms: 150, t: 0)
         let shot = P.simulate(rimIn, motion: .still, full: true)
         XCTAssertTrue(shot.made)
         XCTAssertFalse(shot.swish)
@@ -226,15 +226,15 @@ final class HoopsTests: XCTestCase {
         let move = R.Move(sx: 37, sy: 412, ms: 170, t: 55)
         let v = P.launchVelocity(sx: move.sx, sy: move.sy, ms: move.ms)
         XCTAssertEqual([v.x.bitPattern, v.y.bitPattern, v.z.bitPattern],
-                       [4587405606918559999, 4618890334962504618, 4616185220358726939])
+                       [4591622356855849505, 4618890943233466189, 4616184066485371077])
         let shot = P.simulate(move, motion: motion, full: true)
         XCTAssertFalse(shot.made)
-        XCTAssertEqual(shot.steps, 524)
-        XCTAssertEqual(shot.events.map(\.kind), [.rim, .floor])
-        XCTAssertEqual(shot.events.map(\.step), [259, 380])
+        XCTAssertEqual(shot.steps, 513)
+        XCTAssertEqual(shot.events.map(\.kind), [.floor])
+        XCTAssertEqual(shot.events.map(\.step), [369])
         let last = shot.frames.last!
         XCTAssertEqual([last.ball.x.bitPattern, last.ball.y.bitPattern, last.ball.z.bitPattern, last.hoopX.bitPattern],
-                       [4609756452391180987, 4611440556586979005, 4619127882904074522, 4602927019721212111])
+                       [4594654175155624734, 4611892584762519816, 4618783587573644964, 4603097578092046349])
         // And the straight flick is a swish that drops through at step 267.
         let s = P.simulate(straight, motion: .still, full: true)
         XCTAssertTrue(s.made && s.swish)
