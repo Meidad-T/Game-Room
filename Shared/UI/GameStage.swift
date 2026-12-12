@@ -25,8 +25,11 @@ open class GameStage<R: GameRules>: SKScene {
     public private(set) var isInputEnabled = false
     /// The latest state handed to `show` or `animate` (after the move).
     public internal(set) var shownState: R.State?
-    /// Area not covered by the HUD (top) and panels (bottom), in scene coordinates.
+    /// Area not covered by the HUD (top), in scene coordinates.
     public private(set) var playArea: CGRect = .zero
+    /// Height of the "panel zone" at the bottom of `playArea`: when a turn ends, the Send / Result card
+    /// slides over it. Keep the final board state above it when you can (aim UI may live in it).
+    public static var panelZone: CGFloat { 150 }
     /// Display labels per seat (e.g. ["You", "Friend"]).
     public internal(set) var playerNames: [String] = []
 

@@ -166,31 +166,31 @@ final class ActionPanel: UIView {
         layer.shadowRadius = 18
         layer.shadowOffset = CGSize(width: 0, height: 8)
 
-        title.font = Theme.font(26, .black)
+        title.font = Theme.font(23, .black)
         title.textColor = .white
         title.textAlignment = .center
         title.numberOfLines = 2
         title.adjustsFontSizeToFitWidth = true
-        subtitle.font = Theme.font(15, .semibold)
+        subtitle.font = Theme.font(14, .semibold)
         subtitle.textColor = Theme.textDim
         subtitle.textAlignment = .center
-        subtitle.numberOfLines = 3
+        subtitle.numberOfLines = 2
         buttons.axis = .horizontal
         buttons.spacing = 12
         buttons.distribution = .fillEqually
 
         let stack = UIStackView(arrangedSubviews: [title, subtitle, buttons])
         stack.axis = .vertical
-        stack.spacing = 8
-        stack.setCustomSpacing(16, after: subtitle)
+        stack.spacing = 2
+        stack.setCustomSpacing(12, after: subtitle)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 20),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 14),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -20),
-            buttons.heightAnchor.constraint(equalToConstant: 56),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+            buttons.heightAnchor.constraint(equalToConstant: 52),
         ])
     }
 

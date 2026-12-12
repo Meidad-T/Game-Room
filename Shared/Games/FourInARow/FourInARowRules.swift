@@ -60,7 +60,7 @@ enum FourInARowRules: GameRules {
 
     static func scoreboard(of state: State) -> Scoreboard {
         let counts = (0..<2).map { seat in state.cells.filter { $0 == seat }.count }
-        return Scoreboard(lines: counts.map { .init(score: "\($0)", detail: "discs") },
+        return Scoreboard(lines: counts.map { .init(score: "\($0)") },
                           status: state.result == nil ? "Move \(state.moves + 1)" : "Game over")
     }
 

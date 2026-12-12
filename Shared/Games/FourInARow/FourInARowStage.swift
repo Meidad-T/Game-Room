@@ -36,11 +36,14 @@ final class FourInARowStage: GameStage<FourInARowRules> {
         background.position = CGPoint(x: size.width / 2, y: size.height / 2)
 
         let area = playArea
-        cell = floor(min((area.width - 28) / CGFloat(R.columns), (area.height - 150) / CGFloat(R.rows)))
+        // Board above the panel zone, with room for the hover disc + hint on top.
+        let bottom = area.minY + Self.panelZone
+        let usable = area.maxY - bottom
+        cell = floor(min((area.width - 28) / CGFloat(R.columns), (usable - 70) / (CGFloat(R.rows) + 1.6)))
         let gridW = cell * CGFloat(R.columns), gridH = cell * CGFloat(R.rows)
         let pad = cell * 0.22
         let boardSize = CGSize(width: gridW + pad * 2, height: gridH + pad * 2)
-        origin = CGPoint(x: area.midX - gridW / 2, y: area.minY + max(20, (area.height - gridH - cell * 1.6) / 2))
+        origin = CGPoint(x: area.midX - gridW / 2, y: bottom + max(10, (usable - gridH - cell * 1.6 - 40) / 2))
         boardNode.texture = boardTexture(size: boardSize, pad: pad)
         boardNode.size = boardSize
         boardNode.position = CGPoint(x: origin.x + gridW / 2, y: origin.y + gridH / 2)
