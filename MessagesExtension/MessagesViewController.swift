@@ -50,6 +50,8 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     override func didStartSending(_ message: MSMessage, conversation: MSConversation) {
         super.didStartSending(message, conversation: conversation)
+        // Only now is the turn really out: clear the unsent-turn lock for this match.
+        if let url = message.url { MatchStore.shared.confirmSent(url) }
     }
 
     // MARK: Screens
@@ -142,12 +144,7 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         view.addSubview(label)
     }
 
-    private func matchID(_ url: URL) -> String? {
-        // The match id lives inside the signed payload; peek cheaply by decoding (already verified by the host).
-        guard let packet = try? MatchPacket.open(url),
-              let obj = try? JSONSerialization.jsonObject(with: packet.json) as? [String: Any] else { return nil }
-        return obj["i"] as? String
-    }
+    private func matchID(_ url: URL) -> String? { MatchPacket.peek(url)?.matchID }
 
     // MARK: MatchTransport
 

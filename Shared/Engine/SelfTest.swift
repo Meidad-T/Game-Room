@@ -30,6 +30,30 @@ public struct SelfTestReport: CustomStringConvertible {
 
 /// The game contract, checked generically for every game (see `GameRules` docs).
 enum SelfTest {
+    /// A hacked friend can put ANY numbers into a move. `validate` (and `apply` on accepted moves) must
+    /// survive extreme values without trapping (a crash here would crash the receiver's Messages app).
+    static func fuzz<R: GameRules>(_ rules: R.Type, _ move: R.Move, seat: Seat, state: R.State, fail: (String) -> Void) where R.Move: Codable {
+        guard let data = try? JSONEncoder().encode(move),
+              let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return }
+        let extremes: [Any] = [Int.max, Int.min, Int(Int32.max), -Int(Int32.max), -1, 0, 999_999_999, NSNull()]
+        var variants: [Any] = []
+        func mutate(_ v: Any, _ emit: (Any) -> Void) {
+            if let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() {
+                for e in extremes { emit(e) }
+            } else if let d = v as? [String: Any] {
+                for (k, sub) in d { mutate(sub) { r in var c = d; c[k] = r; emit(c) } }
+            } else if let a = v as? [Any] {
+                for (i, sub) in a.enumerated() { mutate(sub) { r in var c = a; c[i] = r; emit(c) } }
+            }
+        }
+        mutate(obj) { variants.append($0) }
+        for v in variants.prefix(200) {
+            guard let d = try? JSONSerialization.data(withJSONObject: v, options: [.fragmentsAllowed]),
+                  let m = try? JSONDecoder().decode(R.Move.self, from: d) else { continue }
+            if R.validate(m, by: seat, in: state) == .ok { _ = R.apply(m, by: seat, to: state) }
+        }
+    }
+
     static func run<R: GameRules>(_ rules: R.Type, descriptor: GameDescriptor, config: SelfTestConfig) -> SelfTestReport {
         var report = SelfTestReport(gameID: descriptor.id)
         report.wins = Array(repeating: 0, count: descriptor.seats)
@@ -55,6 +79,7 @@ enum SelfTest {
                 if let l = lastSeat, l != seat { sawTurnChange = true }
                 lastSeat = seat
                 let move = R.botMove(for: seat, in: state, rng: &rng)
+                if k < 2 && moves % 5 == 0 { fuzz(R.self, move, seat: seat, state: state, fail: fail) }
                 if case .illegal(let why) = R.validate(move, by: seat, in: state) {
                     fail("bot made an illegal move at #\(moves) (seed \(seed)): \(why)"); break
                 }

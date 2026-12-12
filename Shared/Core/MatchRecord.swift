@@ -178,6 +178,14 @@ public struct MatchPacket {
         URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "g" })?.value
     }
 
+    /// Verified match id + move count of a packet URL, without knowing the game type.
+    public static func peek(_ url: URL) -> (gameID: String, matchID: String, moveCount: Int)? {
+        guard let packet = try? open(url),
+              let obj = try? JSONSerialization.jsonObject(with: packet.json) as? [String: Any],
+              let id = obj["i"] as? String, let moves = obj["m"] as? [Any] else { return nil }
+        return (packet.gameID, id, moves.count)
+    }
+
     /// Verifies the signature and decompresses. Throws `MatchError`.
     public static func open(_ url: URL) throws -> MatchPacket {
         guard let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else {

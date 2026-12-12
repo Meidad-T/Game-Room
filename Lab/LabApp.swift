@@ -132,6 +132,7 @@ final class LabRootViewController: UIViewController, MatchTransport {
 
     func deliver(_ turn: OutgoingTurn) {
         handedOver += 1
+        store.confirmSent(turn.url)
         print("GAMEROOM-TURN: game=\(turn.gameID) moves=\(turn.moveCount) finished=\(turn.isFinished) urlLength=\(turn.url.absoluteString.count)")
         current = 1 - current
         let next = PassScreen(text: "Pass to Player \(current + 1)", image: turn.bubble.image) { [weak self] in

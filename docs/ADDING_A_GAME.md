@@ -51,7 +51,9 @@ Hoops = 5 shots; 8 Ball = keep shooting while you pot your balls.
    * fixed time step simulations (e.g. 1/240 s), never frame-time based;
    * use `Vec2` / `Vec3` (plain Doubles), not SIMD types (which may fuse multiply-adds).
 3. **Quantize Move fields to Ints** (`Fixed.q(value, 1000)`) — exact through JSON and small URLs.
-4. **`validate` rejects everything a hacked client could send that a real player couldn't**:
+4. **`validate` rejects everything a hacked client could send that a real player couldn't**: and must
+   never trap on hostile values (`Int.min`, `Int.max` — e.g. `abs(Int.min)` crashes; compare ranges instead).
+   The contract test fuzzes every Move field with extreme values.
    out-of-range numbers, NaN, moving when it's not your turn, aiming outside the board, inputs
    faster than a finger, etc.
 5. Store the seed in your `State` (`var seed: MatchSeed`) if you need randomness.

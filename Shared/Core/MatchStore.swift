@@ -76,6 +76,15 @@ public final class MatchStore {
 
     private func pendingIndex() -> [String] { defaults.stringArray(forKey: prefix + "pendingIndex") ?? [] }
 
+    /// Call when a turn message was actually sent (Messages `didStartSending`, or the Lab hand-over).
+    public func confirmSent(_ url: URL) {
+        guard let peek = MatchPacket.peek(url) else { return }
+        noteSeen(match: peek.matchID, moveCount: peek.moveCount)
+        if let p = pending(match: peek.matchID), let pu = URL(string: p.url), MatchPacket.peek(pu)?.moveCount ?? 0 <= peek.moveCount {
+            clearPending(match: peek.matchID)
+        }
+    }
+
     // MARK: Stats (only from verified, finished matches)
 
     public struct Record: Codable, Equatable { public var wins = 0, losses = 0, draws = 0 }

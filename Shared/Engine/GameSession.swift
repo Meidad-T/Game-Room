@@ -205,9 +205,9 @@ final class GameSession<R: GameRules> {
     }
 
     /// Call once the turn has been handed to the conversation.
+    /// The pending turn stays saved until the container confirms the message really went out
+    /// (`MatchStore.confirmSent`), so deleting it from the compose field doesn't lose (or re-roll) the turn.
     func markDelivered() {
-        store.noteSeen(match: record.matchID, moveCount: record.moves.count)
-        store.clearPending(match: record.matchID)
         baseCount = record.moves.count
         if case .finished(let result) = phase {
             store.recordFinish(game: descriptor.id, match: record.matchID, result: result, localSeat: localSeat)

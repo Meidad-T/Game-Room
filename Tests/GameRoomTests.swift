@@ -33,6 +33,9 @@ final class CoreTests: XCTestCase {
         // Golden values: if these change, every match ever sent would replay differently.
         var g = SeededRandom(raw: 1)
         XCTAssertEqual([g.next(), g.next()], SeededRandom.golden)
+        var h = SeededRandom(seed: MatchSeed(0xC0FFEE), stream: 7)
+        XCTAssertEqual(h.int(1000), 623)
+        XCTAssertEqual(h.unit(), 0.1544949589230521)
     }
 
     func testDetMathAccuracy() {
@@ -92,9 +95,6 @@ final class CoreTests: XCTestCase {
 }
 
 extension SeededRandom {
-    /// First two outputs for raw seed 1, stream 0. Frozen forever.
-    static var golden: [UInt64] {
-        var g = SeededRandom(raw: 1)
-        return [g.next(), g.next()]
-    }
+    /// First two outputs for raw seed 1, stream 0. FROZEN FOREVER: if this changes, every match ever sent replays differently.
+    static let golden: [UInt64] = [16370461092467808051, 2407658645704656535]
 }

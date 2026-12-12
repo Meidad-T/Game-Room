@@ -25,6 +25,13 @@
 			remoteGlobalIDString = 6E0000000000000000000102;
 			remoteInfo = GameRoomLab;
 		};
+		6E0000000000000000000112 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 6E0000000000000000000200 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 6E0000000000000000000102;
+			remoteInfo = GameRoomLab;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -46,6 +53,7 @@
 		6E0000000000000000000002 /* GameRoomMessages.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = GameRoomMessages.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		6E0000000000000000000003 /* GameRoomLab.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GameRoomLab.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6E0000000000000000000004 /* GameRoomTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GameRoomTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		6E0000000000000000000005 /* GameRoomUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GameRoomUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -74,6 +82,11 @@
 			path = App;
 			sourceTree = "<group>";
 		};
+		6E0000000000000000000015 /* UITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = UITests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -98,6 +111,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		6E0000000000000000000081 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -109,6 +129,7 @@
 				6E0000000000000000000014 /* App */,
 				6E0000000000000000000012 /* Lab */,
 				6E0000000000000000000013 /* Tests */,
+				6E0000000000000000000015 /* UITests */,
 				6E0000000000000000000021 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -120,6 +141,7 @@
 				6E0000000000000000000002 /* GameRoomMessages.appex */,
 				6E0000000000000000000003 /* GameRoomLab.app */,
 				6E0000000000000000000004 /* GameRoomTests.xctest */,
+				6E0000000000000000000005 /* GameRoomUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -218,6 +240,29 @@
 			productReference = 6E0000000000000000000004 /* GameRoomTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		6E0000000000000000000104 /* GameRoomUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6E0000000000000000000305 /* Build configuration list for PBXNativeTarget "GameRoomUITests" */;
+			buildPhases = (
+				6E0000000000000000000080 /* Sources */,
+				6E0000000000000000000081 /* Frameworks */,
+				6E0000000000000000000082 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				6E0000000000000000000122 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				6E0000000000000000000015 /* UITests */,
+			);
+			name = GameRoomUITests;
+			packageProductDependencies = (
+			);
+			productName = GameRoomUITests;
+			productReference = 6E0000000000000000000005 /* GameRoomUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -241,6 +286,10 @@
 						CreatedOnToolsVersion = 27.2;
 						TestTargetID = 6E0000000000000000000102;
 					};
+					6E0000000000000000000104 = {
+						CreatedOnToolsVersion = 27.2;
+						TestTargetID = 6E0000000000000000000102;
+					};
 				};
 			};
 			buildConfigurationList = 6E0000000000000000000300 /* Build configuration list for PBXProject "GameRoom" */;
@@ -261,6 +310,7 @@
 				6E0000000000000000000101 /* GameRoomMessages */,
 				6E0000000000000000000102 /* GameRoomLab */,
 				6E0000000000000000000103 /* GameRoomTests */,
+				6E0000000000000000000104 /* GameRoomUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -294,6 +344,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		6E0000000000000000000082 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -318,6 +375,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		6E0000000000000000000080 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -330,6 +394,11 @@
 			isa = PBXTargetDependency;
 			target = 6E0000000000000000000102 /* GameRoomLab */;
 			targetProxy = 6E0000000000000000000111 /* PBXContainerItemProxy */;
+		};
+		6E0000000000000000000122 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 6E0000000000000000000102 /* GameRoomLab */;
+			targetProxy = 6E0000000000000000000112 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -544,6 +613,36 @@
 			};
 			name = Release;
 		};
+		6E000000000000000000040A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 2QXFLP2P6X;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.meidadtroper.gameroom.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = GameRoomLab;
+			};
+			name = Debug;
+		};
+		6E000000000000000000040B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 2QXFLP2P6X;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.meidadtroper.gameroom.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = GameRoomLab;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -588,6 +687,15 @@
 			buildConfigurations = (
 				6E0000000000000000000408 /* Debug */,
 				6E0000000000000000000409 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		6E0000000000000000000305 /* Build configuration list for PBXNativeTarget "GameRoomUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6E000000000000000000040A /* Debug */,
+				6E000000000000000000040B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
