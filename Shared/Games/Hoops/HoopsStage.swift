@@ -129,6 +129,8 @@ final class HoopsStage: GameStage<HoopsRules> {
     }
     private var swipe: Swipe?
     private var dragOffset = CGPoint.zero
+    /// True while `submit` runs for a flick made on this stage (the host animates synchronously inside it).
+    private var submittingOwnFlick = false
 
     #if DEBUG
     private var demoDone = false
@@ -215,10 +217,31 @@ final class HoopsStage: GameStage<HoopsRules> {
         ui.addChild(banner)
     }
 
+    /// The play area the layout uses (DEBUG: `-hoopsArea 375x503` simulates a smaller screen / the iMessage
+    /// expanded view inside the current one, anchored at the bottom).
+    private var area: CGRect {
+        #if DEBUG
+        if let spec = UserDefaults.standard.string(forKey: "hoopsArea") {
+            let parts = spec.split(separator: "x").compactMap { Double($0) }
+            if parts.count == 2 {
+                let w = min(playArea.width, CGFloat(parts[0])), h = min(playArea.height, CGFloat(parts[1]))
+                return CGRect(x: playArea.midX - w / 2, y: playArea.minY, width: w, height: h)
+            }
+        }
+        #endif
+        return playArea
+    }
+
+    /// Pip tray geometry (bottom of the play area).
+    private static let trayHeight: CGFloat = 44, pipSpacing: CGFloat = 34
+    private var trayY: CGFloat { area.minY + 24 }
+
     override func layoutStage() {
-        cam = HoopsCamera.fit(playArea)
-        layoutKey = "\(Int(size.width))x\(Int(size.height))-\(Int(playArea.minY))-\(Int(playArea.height))"
-        let beamY = playArea.maxY - 9
+        let area = self.area
+        // The resting ball must clear the pip tray (matters on short screens: iPhone SE, iMessage expanded).
+        cam = HoopsCamera.fit(area, ballClearance: trayY - area.minY + Self.trayHeight / 2 + 6)
+        layoutKey = "\(Int(size.width))x\(Int(size.height))-\(Int(area.minX))-\(Int(area.minY))-\(Int(area.width))x\(Int(area.height))"
+        let beamY = area.maxY - 9
         background.texture = HoopsArt.background(size: size, cam: cam, beamY: beamY, key: layoutKey)
         background.size = size
         background.position = .zero
@@ -248,15 +271,13 @@ final class HoopsStage: GameStage<HoopsRules> {
         frontNet.lineWidth = netW * 1.15
 
         // Rack: pip tray at the bottom of the play area.
-        let area = playArea
-        tray.texture = HoopsArt.pill(CGSize(width: 5 * 34 + 26, height: 44), color: UIColor(hex: 0x0B0A22, alpha: 0.55),
-                                     edge: UIColor(white: 1, alpha: 0.18))
-        tray.position = CGPoint(x: area.midX, y: area.minY + 24)
+        tray.position = CGPoint(x: area.midX, y: trayY)
         layoutPips(count: max(1, pips.filter { !$0.isHidden }.count))
         let rest = restPoint
         for (i, c) in chevrons.enumerated() { c.position = CGPoint(x: 0, y: 20 + CGFloat(i) * 15) }
         hint.position = CGPoint(x: rest.x, y: rest.y + restSize * 0.5)
-        hintLabel.position = CGPoint(x: 0, y: -restSize - 8)
+        // Above the chevrons (below the ball there is only the pip tray).
+        hintLabel.position = CGPoint(x: 0, y: 20 + 2 * 15 + 24)
         banner.position = CGPoint(x: area.midX, y: area.minY + area.height * 0.40)
         placeHoop(hoopX)
         placeRestBall()
@@ -264,10 +285,13 @@ final class HoopsStage: GameStage<HoopsRules> {
 
     private func layoutPips(count: Int) {
         let n = max(1, count)
-        let w = CGFloat(n) * 34 + 26
-        tray.size = CGSize(width: w, height: 44)
+        let size = CGSize(width: CGFloat(n) * Self.pipSpacing + 26, height: Self.trayHeight)
+        if tray.size != size || tray.texture == nil {
+            tray.texture = HoopsArt.pill(size, color: UIColor(hex: 0x0B0A22, alpha: 0.55), edge: UIColor(white: 1, alpha: 0.18))
+            tray.size = size
+        }
         for (i, p) in pips.enumerated() {
-            p.position = CGPoint(x: tray.position.x + (CGFloat(i) - CGFloat(n - 1) / 2) * 34, y: tray.position.y)
+            p.position = CGPoint(x: tray.position.x + (CGFloat(i) - CGFloat(n - 1) / 2) * Self.pipSpacing, y: tray.position.y)
         }
     }
 
@@ -435,7 +459,7 @@ final class HoopsStage: GameStage<HoopsRules> {
             ballReady = false
             readyIn = 0.42
             let rest = restPoint
-            let drop = playArea.minY - restSize - rest.y
+            let drop = area.minY - restSize - rest.y
             dragOffset = CGPoint(x: 0, y: drop)
             restBall.run(.customAction(withDuration: 0.4) { [weak self] _, t in
                 guard let self else { return }
@@ -495,8 +519,11 @@ final class HoopsStage: GameStage<HoopsRules> {
             guard let self else { completion(); return }
             self.launch(shot, move: move, before: before, after: after, isReplay: isReplay, completion: completion)
         }
+        // Own live flicks launch at once (the hoop is already where `t` says, within a fraction of a tick).
+        // Replays and bot/Lab moves first glide the hoop to the release tick.
+        let own = submittingOwnFlick && !isReplay
         let mismatch = m.isMoving && abs(hoopX - m.x(at: start)) > 0.015
-        if isReplay || mismatch {
+        if !own && (isReplay || mismatch) {
             let lead = m.isMoving ? min(start, 1.2) : 0
             preroll = Preroll(from: hoopX, t0: start - lead, t1: start, move: move, start: launch)
             ease = nil
@@ -746,14 +773,14 @@ final class HoopsStage: GameStage<HoopsRules> {
         if res == R.miss {
             if f.shot.rimHits == 0 && !f.shot.boardHit {
                 popup("AIRBALL", fill: UIColor(white: 0.9, alpha: 1), outline: UIColor(hex: 0x3A3A55), size: 28,
-                      at: CGPoint(x: playArea.midX, y: cam.pt(0, P.rimHeight + 0.3, P.rimZ).y), rise: 20)
+                      at: CGPoint(x: area.midX, y: cam.pt(0, P.rimHeight + 0.3, P.rimZ).y), rise: 20)
             }
         } else {
             var streak = 0
             for r in pp.results.reversed() { if r == R.miss { break }; streak += 1 }
             if streak >= 3 {
                 popup(streak >= 5 ? "PERFECT!" : "ON FIRE!", fill: UIColor(hex: 0xFFB43A), outline: UIColor(hex: 0x9A1E00), size: 30,
-                      at: CGPoint(x: playArea.midX, y: playArea.minY + playArea.height * 0.34), rise: 24, delay: 0.25)
+                      at: CGPoint(x: area.midX, y: area.minY + area.height * 0.34), rise: 24, delay: 0.25)
             }
         }
     }
@@ -763,7 +790,7 @@ final class HoopsStage: GameStage<HoopsRules> {
         let s = SKSpriteNode(texture: tex)
         s.size = tex.size()
         let half = s.size.width / 2 + 4
-        s.position = CGPoint(x: max(playArea.minX + half, min(playArea.maxX - half, p.x)), y: p.y)
+        s.position = CGPoint(x: max(area.minX + half, min(area.maxX - half, p.x)), y: p.y)
         s.zPosition = 5
         s.setScale(0.2)
         s.alpha = 0
@@ -877,7 +904,7 @@ final class HoopsStage: GameStage<HoopsRules> {
         let t = SKSpriteNode(texture: tex)
         t.size = tex.size()
         let ribbonH: CGFloat = subtitle == nil ? 64 : 88
-        let ribbonW = min(playArea.width - 24, max(250, tex.size().width + 30))
+        let ribbonW = min(area.width - 24, max(250, tex.size().width + 30))
         let ribbon = SKSpriteNode(texture: HoopsArt.pill(CGSize(width: ribbonW, height: ribbonH),
                                                          color: color.withAlphaComponent(0.88), edge: UIColor(white: 1, alpha: 0.55)))
         ribbon.size = CGSize(width: ribbonW, height: ribbonH)
@@ -999,7 +1026,7 @@ final class HoopsStage: GameStage<HoopsRules> {
         guard canShoot else { return }
         let rest = restPoint
         let nearBall = hypot(p.x - rest.x, p.y - rest.y) < max(70, restSize * 1.1)
-        guard nearBall || p.y < playArea.minY + playArea.height * 0.36 else { return }
+        guard nearBall || p.y < area.minY + area.height * 0.36 else { return }
         swipe = Swipe(down: p, start: p, startTime: time, last: p, lastTime: time, lastMoveTime: time, points: [p])
         updateHint()
     }
@@ -1060,10 +1087,12 @@ final class HoopsStage: GameStage<HoopsRules> {
             sx = Int((Double(sx) * maxLen / len).rounded(.towardZero))
             sy = max(R.syRange.lowerBound, Int((Double(sy) * maxLen / len).rounded(.towardZero)))
         }
-        let tick = motion.isMoving ? Int(idleTicks) % max(1, motion.periodTicks) : 0
+        let tick = motion.isMoving ? Int(idleTicks.rounded()) % max(1, motion.periodTicks) : 0
         let move = R.Move(sx: sx, sy: sy, ms: ms, t: tick)
         guard R.validate(move, by: seat, in: state).isOK else { return snapBack(nudge: false) }
+        submittingOwnFlick = true
         submit(move)
+        submittingOwnFlick = false
         if activeFlight == nil && preroll == nil { snapBack(nudge: false) }
     }
 

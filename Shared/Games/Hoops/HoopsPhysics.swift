@@ -62,13 +62,13 @@ enum HoopsPhysics {
     static let idealFlick = 2.4
     static let powerMin = 0.3, powerMax = 2.2
     /// v = vIdeal * (1 + powerSlope*d + powerCurve*d^3), d = power - 1: flat near 1 (forgiving), steep far away.
-    static let powerSlope = 0.1
-    static let powerCurve = 1.0
+    static let powerSlope = 0.05
+    static let powerCurve = 0.7
     static let speedFactorMin = 0.6, speedFactorMax = 1.4
     /// Lateral aim at the rim distance (m) per unit of sx/sy.
     static let lateralGain = 1.5
     /// Soft dead zone (m): small sideways drift of a "straight" flick is mostly ignored.
-    static let lateralDeadZone = 0.04
+    static let lateralDeadZone = 0.08
     static let maxSwipeRatio = 1.5
     /// The power curve targets a point this far past the rim center (slightly deep = more swishes).
     static let aimDepth = 0.04

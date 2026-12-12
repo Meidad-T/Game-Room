@@ -19,12 +19,26 @@ struct HoopsCamera {
     var horizon: CGFloat = 400
     var warpK: CGFloat = 0
 
-    /// Fits the scene into `area`: release point at 15%, rim at 64% of the height, board <= 86% of the width.
-    static func fit(_ area: CGRect) -> HoopsCamera {
+    /// Fits the scene into `area`: release point at 15% (raised if needed so the resting ball's bottom clears
+    /// `area.minY + ballClearance`), rim at 64% of the height, board <= 86% of the width.
+    static func fit(_ area: CGRect, ballClearance: CGFloat = 0) -> HoopsCamera {
+        var release: CGFloat = 0.15
+        var c = fit(area, releaseAt: release)
+        for _ in 0..<4 {
+            let bottom = c.projectBall(P.release).y - c.scale(P.release.z) * CGFloat(P.ballRadius)
+            let need = area.minY + ballClearance - bottom
+            guard need > 0.5 else { break }
+            release = min(0.3, release + need / max(1, area.height))
+            c = fit(area, releaseAt: release)
+        }
+        return c
+    }
+
+    private static func fit(_ area: CGRect, releaseAt release: CGFloat) -> HoopsCamera {
         var c = HoopsCamera()
         let relT = (lift(P.release.y - P.ballRadius) + P.ballRadius - eyeY) / (P.release.z - eyeZ)
         let rimT = (P.rimHeight - eyeY) / (P.rimZ - eyeZ)
-        let fH = area.height * 0.49 / CGFloat(rimT - relT)
+        let fH = area.height * (0.64 - release) / CGFloat(rimT - relT)
         let fW = area.width * 0.86 * CGFloat(P.boardZ - eyeZ) / CGFloat(2 * P.boardHalfWidth)
         c.focal = max(50, min(fH, fW))
         c.cx = area.midX
@@ -125,6 +139,8 @@ enum HoopsArt {
     static let wallZ = 11.0
     static let baselineZ = P.boardZ + 1.2
     static let keyHalf = 1.25
+    /// Free-throw line (stylized: far enough forward that the key ends on screen and wood shows under the ball).
+    static let freeThrowZ = 2.65
 
     static func background(size: CGSize, cam: HoopsCamera, beamY: CGFloat, key: String) -> SKTexture {
         GameArt.texture("hoops-bg-\(key)", size: size, scale: 2) { ctx, rect in
@@ -217,24 +233,27 @@ enum HoopsArt {
             GameArt.linearGradient(ctx, in: adRect, colors: [UIColor(hex: 0x0C0A26), UIColor(hex: 0x1D1650)],
                                    start: CGPoint(x: 0, y: adRect.minY), end: CGPoint(x: 0, y: adRect.maxY))
             let adFont = Theme.font(max(8, adRect.height * 0.55), .black)
-            let words = ["HOOPS", "GAME ROOM", "SWISH!", "HOOPS", "BUCKETS", "GAME ROOM"]
-            var ax: CGFloat = 8
-            var wi = 0
+            func adWords(alpha: CGFloat) {
+                let words = ["HOOPS", "GAME ROOM", "SWISH!", "HOOPS", "BUCKETS", "GAME ROOM"]
+                var ax: CGFloat = 8
+                var wi = 0
+                UIGraphicsPushContext(ctx)
+                while ax < W {
+                    let word = words[wi % words.count]
+                    let color = (wi % 2 == 0 ? orange : UIColor(hex: 0x38B6FF)).withAlphaComponent(alpha)
+                    let attrs: [NSAttributedString.Key: Any] = [.font: adFont, .foregroundColor: color, .kern: 1.5]
+                    let s = NSAttributedString(string: word, attributes: attrs)
+                    let sz = s.size()
+                    ctx.setShadow(offset: .zero, blur: 6, color: color.cgColor)
+                    s.draw(at: CGPoint(x: ax, y: adRect.midY - sz.height / 2))
+                    ax += sz.width + adRect.height * 1.4
+                    wi += 1
+                }
+                UIGraphicsPopContext()
+            }
             ctx.saveGState()
             ctx.clip(to: adRect)
-            while ax < W {
-                let word = words[wi % words.count]
-                let color = wi % 2 == 0 ? orange : UIColor(hex: 0x38B6FF)
-                let attrs: [NSAttributedString.Key: Any] = [.font: adFont, .foregroundColor: color, .kern: 1.5]
-                let s = NSAttributedString(string: word, attributes: attrs)
-                let sz = s.size()
-                UIGraphicsPushContext(ctx)
-                ctx.setShadow(offset: .zero, blur: 6, color: color.cgColor)
-                s.draw(at: CGPoint(x: ax, y: adRect.midY - sz.height / 2))
-                UIGraphicsPopContext()
-                ax += sz.width + adRect.height * 1.4
-                wi += 1
-            }
+            adWords(alpha: 1)
             ctx.restoreGState()
             ctx.setFillColor(UIColor(hex: 0x38B6FF, alpha: 0.8).cgColor)
             ctx.fill(CGRect(x: 0, y: adRect.minY - 1, width: W, height: 1.5))
@@ -272,20 +291,30 @@ enum HoopsArt {
                 k += 1
             }
 
-            // Out of bounds behind the baseline: darker stain.
+            // Out of bounds behind the baseline: a glossy dark apron that mirrors the LED board.
+            let baseY = fp(0, baselineZ).y
             ctx.saveGState()
             polygon(ctx, [fp(-20, baselineZ), fp(20, baselineZ), fp(20, wallZ), fp(-20, wallZ)])
             ctx.clip()
-            GameArt.linearGradient(ctx, in: floorRect, colors: [UIColor(hex: 0x16205A, alpha: 0.92), UIColor(hex: 0x223A8C, alpha: 0.85)],
-                                   start: CGPoint(x: 0, y: wallY), end: CGPoint(x: 0, y: fp(0, baselineZ).y))
+            GameArt.linearGradient(ctx, in: floorRect, colors: [UIColor(hex: 0x120E3A, alpha: 0.95), UIColor(hex: 0x2A2378, alpha: 0.88)],
+                                   start: CGPoint(x: 0, y: wallY), end: CGPoint(x: 0, y: baseY))
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: wallY + 1)
+            ctx.scaleBy(x: 1, y: -0.55)
+            ctx.translateBy(x: 0, y: -wallY)
+            adWords(alpha: 0.13)
+            ctx.restoreGState()
+            GameArt.linearGradient(ctx, in: CGRect(x: 0, y: wallY, width: W, height: baseY - wallY),
+                                   colors: [UIColor(hex: 0x120E3A, alpha: 0), UIColor(hex: 0x1E1860, alpha: 0.85)],
+                                   start: CGPoint(x: 0, y: wallY), end: CGPoint(x: 0, y: baseY))
             ctx.restoreGState()
 
-            // The paint (key).
+            // The paint (key): baseline -> free-throw line, translucent so the grain shows through.
             ctx.saveGState()
-            polygon(ctx, [fp(-keyHalf, -2.4), fp(keyHalf, -2.4), fp(keyHalf, baselineZ), fp(-keyHalf, baselineZ)])
+            polygon(ctx, [fp(-keyHalf, freeThrowZ), fp(keyHalf, freeThrowZ), fp(keyHalf, baselineZ), fp(-keyHalf, baselineZ)])
             ctx.clip()
-            GameArt.linearGradient(ctx, in: floorRect, colors: [paint.shade(-0.25).withAlphaComponent(0.92), paint.withAlphaComponent(0.88)],
-                                   start: CGPoint(x: 0, y: fp(0, baselineZ).y), end: CGPoint(x: 0, y: H))
+            GameArt.linearGradient(ctx, in: floorRect, colors: [paint.shade(-0.3).withAlphaComponent(0.9), paint.withAlphaComponent(0.8)],
+                                   start: CGPoint(x: 0, y: baseY), end: CGPoint(x: 0, y: fp(0, freeThrowZ).y))
             ctx.restoreGState()
 
             // Court lines (thin floor quads so they foreshorten correctly).
@@ -298,10 +327,11 @@ enum HoopsArt {
             }
             ctx.setFillColor(UIColor(white: 1, alpha: 0.9).cgColor)
             line(-20, baselineZ, 20, baselineZ)
-            line(-keyHalf, -2.4, -keyHalf, baselineZ)
-            line(keyHalf, -2.4, keyHalf, baselineZ)
+            line(-keyHalf, freeThrowZ, -keyHalf, baselineZ)
+            line(keyHalf, freeThrowZ, keyHalf, baselineZ)
             for i in 0..<3 {  // lane hash marks
-                let z = baselineZ - 1.6 - Double(i) * 1.1
+                let z = baselineZ - 1.0 - Double(i) * 0.9
+                guard z > freeThrowZ + 0.3 else { continue }
                 line(-keyHalf - 0.22, z, -keyHalf, z)
                 line(keyHalf, z, keyHalf + 0.22, z)
             }
@@ -309,19 +339,20 @@ enum HoopsArt {
             var prev: (Double, Double)? = nil
             for i in 0...28 {
                 let a = Double.pi * Double(i) / 28
-                let pnt = (0.95 * cos(a), P.rimZ - 0.95 * sin(a))
+                let pnt = (0.8 * cos(a), P.rimZ - 0.8 * sin(a))
                 if let q = prev { line(q.0, q.1, pnt.0, pnt.1) }
                 prev = pnt
             }
-            // Free-throw line + half circle near the shooter.
-            line(-keyHalf, 0.35, keyHalf, 0.35)
+            // Free-throw line + the half circle on the shooter's side.
+            line(-keyHalf, freeThrowZ, keyHalf, freeThrowZ)
             prev = nil
-            for i in 0...28 {
-                let a = Double.pi * Double(i) / 28
-                let pnt = (keyHalf * cos(a), 0.35 + keyHalf * sin(a))
+            for i in 0...36 {
+                let a = Double.pi * Double(i) / 36
+                let pnt = (keyHalf * cos(a), freeThrowZ - keyHalf * sin(a))
                 if let q = prev { line(q.0, q.1, pnt.0, pnt.1) }
                 prev = pnt
             }
+
 
             // Gloss: spotlight pools + LED glow reflected near the wall.
             ctx.setBlendMode(.screen)
@@ -770,7 +801,7 @@ enum HoopsArt {
 
     /// Rounded translucent pill (pip tray, banners).
     static func pill(_ size: CGSize, color: UIColor, edge: UIColor) -> SKTexture {
-        GameArt.texture("hoops-pill-\(color.hashValue)-\(edge.hashValue)", size: size) { ctx, rect in
+        GameArt.texture("hoops-pill-\(Int(size.width))x\(Int(size.height))-\(color.hashValue)-\(edge.hashValue)", size: size) { ctx, rect in
             let r = rect.insetBy(dx: 1.5, dy: 1.5)
             ctx.addPath(UIBezierPath(roundedRect: r, cornerRadius: r.height / 2).cgPath)
             ctx.setFillColor(color.cgColor)

@@ -226,7 +226,7 @@ final class HoopsTests: XCTestCase {
         let move = R.Move(sx: 37, sy: 412, ms: 170, t: 55)
         let v = P.launchVelocity(sx: move.sx, sy: move.sy, ms: move.ms)
         XCTAssertEqual([v.x.bitPattern, v.y.bitPattern, v.z.bitPattern],
-                       [4591622356855849505, 4618890943233466189, 4616184066485371077])
+                       [4590322512294538437, 4618885666873598607, 4616178360630694100])
         let shot = P.simulate(move, motion: motion, full: true)
         XCTAssertFalse(shot.made)
         XCTAssertEqual(shot.steps, 513)
@@ -234,7 +234,7 @@ final class HoopsTests: XCTestCase {
         XCTAssertEqual(shot.events.map(\.step), [369])
         let last = shot.frames.last!
         XCTAssertEqual([last.ball.x.bitPattern, last.ball.y.bitPattern, last.ball.z.bitPattern, last.hoopX.bitPattern],
-                       [4594654175155624734, 4611892584762519816, 4618783587573644964, 4603097578092046349])
+                       [4593582934662504571, 4611897111879286202, 4618775903001655432, 4603097578092046349])
         // And the straight flick is a swish that drops through at step 267.
         let s = P.simulate(straight, motion: .still, full: true)
         XCTAssertTrue(s.made && s.swish)
@@ -264,6 +264,33 @@ final class HoopsTests: XCTestCase {
         // Frames start at the release point and are 120 Hz.
         XCTAssertEqual(made.frames.first?.ball, P.release)
         XCTAssertEqual(made.frames.count, made.steps / P.stepsPerFrame + 1)
+    }
+
+    /// Feel: straight flicks at roughly the right speed score often on the static hoop; sloppier flicks less.
+    /// Simulated fingers: flick speed noise (relative) and direction noise (degrees), 100...250 ms flicks.
+    func testStraightFlicksAreForgivingButSkillful() {
+        var rng = SeededRandom(raw: 2024, stream: 5)
+        func rate(_ speedNoise: Double, _ degrees: Double) -> Double {
+            var made = 0
+            let n = 1500
+            for _ in 0..<n {
+                let v = P.idealFlick * max(0.2, 1 + speedNoise * R.gaussian(&rng))
+                let ms = rng.int(in: 100...250)
+                let len = v * Double(ms)
+                let a = degrees * R.gaussian(&rng) * DetMath.pi / 180
+                let m = R.Move(sx: Int((len * DetMath.sin(a)).rounded()),
+                               sy: max(30, min(1100, Int((len * DetMath.cos(a)).rounded()))), ms: ms, t: 0)
+                XCTAssertEqual(R.validate(m, by: 0, in: newMatch()), .ok)
+                if P.simulate(m, motion: .still, full: false).made { made += 1 }
+            }
+            return Double(made) / Double(n)
+        }
+        let steady = rate(0.15, 4), casual = rate(0.2, 5), sloppy = rate(0.3, 7)
+        print("HOOPS-FEEL static make rate steady \(steady) casual \(casual) sloppy \(sloppy)")
+        XCTAssertTrue((0.62...0.9).contains(steady), "steady \(steady)")
+        XCTAssertTrue((0.48...0.72).contains(casual), "casual \(casual)")
+        XCTAssertLessThan(sloppy, 0.5)
+        XCTAssertLessThan(sloppy, casual)
     }
 
     func testMovingHoopNeedsTiming() {
@@ -316,7 +343,7 @@ final class HoopsTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(f, prev)
             prev = f
         }
-        XCTAssertEqual(P.speedFactor(power: 1.1), 1.011, accuracy: 0.001)
+        XCTAssertEqual(P.speedFactor(power: 1.1), 1.0057, accuracy: 0.0005)
         let m = R.swipe(power: 1, lateral: 0.2, ms: 180, t: 7)
         XCTAssertEqual(P.power(sx: m.sx, sy: m.sy, ms: m.ms), 1, accuracy: 0.01)
         XCTAssertEqual(P.lateral(sx: m.sx, sy: m.sy), 0.2, accuracy: 0.01)

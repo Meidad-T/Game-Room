@@ -181,9 +181,9 @@ enum HoopsRules: GameRules {
     // MARK: Bot
 
     /// Bot skill: noise on the flick (relative power) and sideways aim (m at the rim).
-    static let botPowerNoise = 0.14
-    static let botAimNoiseStill = 0.06
-    static let botAimNoiseMoving = 0.11
+    static let botPowerNoise = 0.2
+    static let botAimNoiseStill = 0.08
+    static let botAimNoiseMoving = 0.13
 
     static func botMove(for seat: Seat, in state: State, rng: inout SeededRandom) -> Move {
         let motion = hoopMotion(in: state)
