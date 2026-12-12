@@ -182,7 +182,7 @@ enum HoopsPhysics {
                     if impact > 0 {
                         if !shot.made { touched = true } else if !through { pendingSwish = false }
                         shot.rimHits += impact > 0.3 ? 1 : 0
-                        if impact > 0.3 && step - lastRimEventStep > 12 {
+                        if impact > 0.3 && step - lastRimEventStep > 30 {
                             lastRimEventStep = step
                             shot.events.append(HoopsEvent(step: step, kind: .rim, strength: impact, position: p))
                         }
@@ -204,7 +204,7 @@ enum HoopsPhysics {
                         if !shot.made { touched = true } else if !through { pendingSwish = false }
                         if impact > 0.3 {
                             shot.boardHit = true
-                            if step - lastBoardEventStep > 12 {
+                            if step - lastBoardEventStep > 30 {
                                 lastBoardEventStep = step
                                 shot.events.append(HoopsEvent(step: step, kind: .board, strength: impact, position: p))
                             }

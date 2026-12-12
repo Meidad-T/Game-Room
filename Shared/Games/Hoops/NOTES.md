@@ -43,7 +43,7 @@ Axes: x right, y up (floor y = 0), z forward toward the hoop. Shooter release po
   each frame has `ball` (Vec3) and `hoopX`); runs until 0.6 s after the first floor bounce, ball out of the room
   (|x| > 7, z > 9, z < -4) or 4 s. `full: false` (apply/bot) stops once the outcome is final. Same steps, same outcome (tested).
 - Events (`shot.events`, in order): `.rim` / `.board` / `.floor` (strength = impact speed m/s, only > 0.3/0.4,
-  rim/board deduped within 12 steps) and `.make` (strength 1 = swish, 0 = not). `event.frame` = index in `frames`.
+  rim/board deduped within 30 steps = 0.125 s) and `.make` (strength 1 = swish, 0 = not). `event.frame` = index in `frames`.
   Ideal straight shot: make event at step 267 (1.11 s), first floor bounce ~step 381, total ~525 steps (2.2 s).
 
 ## Hoop motion (rounds >= 2)
@@ -87,7 +87,7 @@ Mapping (HoopsPhysics):
 `botMove`: picks a release tick (static 20...80, moving 20...220), predicts the hoop x at arrival (iterating on
 flight time), searches 15 noise-free flicks with the real simulator (prefers swish), then adds human noise:
 power σ 0.14 (relative), aim σ 0.06 m (static) / 0.11 m (moving). Measured: ~63% static, ~42% moving.
-Bot matches: seat wins roughly even, ~20% go to OT, ~1% draws. Contract test: 40 matches OK, longest URL ~800 chars.
+Bot matches: seat wins even (4000 matches: 1984 / 1994 / 22 draws), ~20% go to OT. Contract test: 40 matches OK, longest URL ~800 chars.
 
 ## Placeholder stage (to be replaced)
 Camera: pinhole at (0, 2.4, -3.5) looking +z; focal fit so release is at 16% and rim at 60% of playArea.
@@ -101,3 +101,16 @@ Outside the repo I used a swiftc harness: compile `Shared/Core/{GameRules,DetMat
 `HoopsPhysics.swift` + `HoopsRules.swift` + a `main.swift` printing power/lateral sweeps and bot rates
 (`swiftc -O -o /tmp/tune ... && /tmp/tune`). Takes < 1 s. Golden values in the test were produced with -O on
 macOS and match Debug on the simulator (bit-exact).
+
+## Known issues / for the owner
+- `NOTES.md` inside `Shared/` is copied into the app bundle root as a resource (synchronized folder). If several
+  games each have a `NOTES.md`, the merged build will fail with "Multiple commands produce .../NOTES.md".
+  Needs a core/project fix (membership exception for `*.md` under Shared) — not done here (ownership rules).
+- In this agent sandbox `tools/test.sh` fails with "Failed to connect to ... testmanagerd.unix-domain.socket:
+  Operation not permitted" (sandboxed script). The identical `xcodebuild ... test` command run directly passes
+  (27 tests, hoops SELFTEST OK).
+
+## Ideas for the art stage
+- Throttle "CLANK" popups (one per shot is plenty); use `.rim` strength for haptic intensity.
+- Ball spin: compute in the stage from launch velocity (backspin ~ -v.z / r), it is not simulated.
+- Replays: optionally animate the hoop gliding for min(t/60, 1.5) s before the release so the friend sees the timing.

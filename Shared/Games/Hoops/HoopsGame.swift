@@ -21,8 +21,17 @@ final class HoopsGame: NSObject, GamePlugin {
                                colors: [UIColor(white: 1, alpha: 0.35), UIColor(white: 1, alpha: 0)])
         ctx.restoreGState()
 
+        // Court floor band with a free-throw arc.
+        let floorTop = rect.minY + h * 0.74
+        GameArt.linearGradient(ctx, in: CGRect(x: rect.minX, y: floorTop, width: w, height: rect.maxY - floorTop),
+                               colors: [UIColor(hex: 0xC8641E), UIColor(hex: 0x8E3A0B)],
+                               start: CGPoint(x: 0, y: floorTop), end: CGPoint(x: 0, y: rect.maxY))
+        ctx.setStrokeColor(UIColor(white: 1, alpha: 0.75).cgColor)
+        ctx.setLineWidth(w * 0.025)
+        ctx.strokeEllipse(in: CGRect(x: rect.midX - w * 0.34, y: floorTop + h * 0.06, width: w * 0.68, height: h * 0.3))
+
         // Backboard.
-        let board = CGRect(x: rect.minX + w * 0.2, y: rect.minY + h * 0.1, width: w * 0.6, height: h * 0.36)
+        let board = CGRect(x: rect.minX + w * 0.14, y: rect.minY + h * 0.12, width: w * 0.72, height: h * 0.4)
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: h * 0.02), blur: h * 0.04, color: UIColor(white: 0, alpha: 0.3).cgColor)
         ctx.addPath(UIBezierPath(roundedRect: board, cornerRadius: w * 0.05).cgPath)
@@ -40,9 +49,9 @@ final class HoopsGame: NSObject, GamePlugin {
 
         // Net (drawn before the front rim).
         let rimY = board.maxY - h * 0.03
-        let rimW = w * 0.36, rimH = h * 0.075
+        let rimW = w * 0.42, rimH = h * 0.085
         let rim = CGRect(x: rect.midX - rimW / 2, y: rimY - rimH / 2, width: rimW, height: rimH)
-        let netBottom = rimY + h * 0.2
+        let netBottom = rimY + h * 0.24
         ctx.setStrokeColor(UIColor(white: 1, alpha: 0.95).cgColor)
         ctx.setLineWidth(w * 0.014)
         ctx.setLineCap(.round)
@@ -66,7 +75,7 @@ final class HoopsGame: NSObject, GamePlugin {
         ctx.setLineWidth(w * 0.03)
         ctx.strokeEllipse(in: rim)
 
-        let ballR = w * 0.2
+        let ballR = w * 0.21
         let ball = CGPoint(x: rect.midX + w * 0.02, y: rimY - ballR * 0.55)
         drawBall(ctx, center: ball, radius: ballR)
 
