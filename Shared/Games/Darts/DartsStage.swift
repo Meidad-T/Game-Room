@@ -99,9 +99,10 @@ final class DartsStage: GameStage<DartsRules> {
         board.zPosition = 0
         world.addChild(board)
         bedGlow.zPosition = 1
-        bedGlow.fillColor = UIColor(white: 1, alpha: 0.3)
-        bedGlow.strokeColor = UIColor(white: 1, alpha: 0.85)
-        bedGlow.lineWidth = 1.5
+        bedGlow.fillColor = UIColor(hex: 0xFFE07A, alpha: 0.38)
+        bedGlow.strokeColor = UIColor(hex: 0xFFF4C8)
+        bedGlow.lineWidth = 2
+        bedGlow.glowWidth = 2
         bedGlow.isHidden = true
         world.addChild(bedGlow)
         dartLayer.zPosition = 5
@@ -135,6 +136,7 @@ final class DartsStage: GameStage<DartsRules> {
             let d = SKSpriteNode()
             d.anchorPoint = CGPoint(x: 0.5, y: 0.5)
             d.zRotation = -0.5
+            d.zPosition = 1          // the host ignores sibling order: children need explicit z
             card.addChild(d)
             cardDarts.append(d)
         }
@@ -142,6 +144,7 @@ final class DartsStage: GameStage<DartsRules> {
             l.fontName = Theme.skFontName(.heavy)
             l.horizontalAlignmentMode = .left
             l.verticalAlignmentMode = .center
+            l.zPosition = 2
             card.addChild(l)
         }
         cardCaption.fontSize = 12
@@ -312,16 +315,18 @@ final class DartsStage: GameStage<DartsRules> {
         let rot = lean(at: node.position, dart: d)
         let shadow = SKSpriteNode(texture: shadowTexture, size: dartSize)
         shadow.anchorPoint = CGPoint(x: 0.5, y: 1)
-        shadow.alpha = 0.42
-        shadow.zRotation = rot + 0.38
-        shadow.yScale = 0.82
-        shadow.position = CGPoint(x: dartSize.width * 0.12, y: -dartSize.width * 0.08)
+        shadow.alpha = 0.55
+        shadow.zRotation = rot + 0.42
+        shadow.yScale = 0.8
+        shadow.position = CGPoint(x: dartSize.width * 0.18, y: -dartSize.width * 0.1)
         shadow.name = "shadow"
+        shadow.zPosition = 0
         node.addChild(shadow)
         let dart = SKSpriteNode(texture: dartTexture(seat), size: dartSize)
         dart.anchorPoint = CGPoint(x: 0.5, y: 1)      // the texture's tip is at the top: anchor = tip
         dart.zRotation = rot
         dart.name = "dart"
+        dart.zPosition = 1
         dart.colorBlendFactor = 0
         node.addChild(dart)
         return node
@@ -711,6 +716,11 @@ final class DartsStage: GameStage<DartsRules> {
     }
 
     override func update(_ currentTime: TimeInterval) {
+        #if DEBUG
+        // -dartsSlowmo 0.15 : slow motion for inspecting the flight/impact in screenshots.
+        let slow = UserDefaults.standard.double(forKey: "dartsSlowmo")
+        if slow > 0 && speed != CGFloat(slow) && speed <= 1 { speed = CGFloat(slow) }
+        #endif
         guard let t0 = holdStart else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let h = Int((now - t0) * P.tickRate)
