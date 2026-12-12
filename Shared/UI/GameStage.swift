@@ -1,0 +1,119 @@
+import UIKit
+import SpriteKit
+
+/// Base class for a game's screen. Subclass it once per game:
+///
+///     final class HoopsStage: GameStage<HoopsRules> { ... }
+///
+/// The host owns the match flow (replays, sending, results, HUD). The stage only:
+///  1. draws a state                      -> override `show(_:)`
+///  2. animates one move                  -> override `animate(_:by:from:to:isReplay:completion:)`
+///  3. turns touches into moves           -> call `submit(_:)` when `isInputEnabled`
+///
+/// The SAME `animate` is used for your own moves and for watching your friend's turn, so a move always
+/// looks the same everywhere. For physics games, re-run your deterministic simulation inside
+/// `animate` to get the exact trajectory `Rules.apply` computed.
+///
+/// Coordinates: scene size == view size in points, origin bottom-left (`anchorPoint = .zero`).
+/// Keep important content inside `playArea` (the HUD covers the top, panels may cover the bottom).
+/// When the user taps "Skip" during a replay the host raises `speed` — if you animate in `update(_:)`
+/// multiply your dt by `speed`.
+open class GameStage<R: GameRules>: SKScene {
+    /// Seat of the person holding the phone (nil when spectating).
+    public internal(set) var localSeat: Seat?
+    /// True when the local player may act. Ignore touches when false.
+    public private(set) var isInputEnabled = false
+    /// The latest state handed to `show` or `animate` (after the move).
+    public internal(set) var shownState: R.State?
+    /// Area not covered by the HUD (top) and panels (bottom), in scene coordinates.
+    public private(set) var playArea: CGRect = .zero
+    /// Display labels per seat (e.g. ["You", "Friend"]).
+    public internal(set) var playerNames: [String] = []
+
+    var submitHandler: ((R.Move) -> Void)?
+    var insets: UIEdgeInsets = .zero { didSet { if insets != oldValue { relayout() } } }
+    private var didSetUp = false
+
+    public override init(size: CGSize) {
+        super.init(size: size)
+        scaleMode = .resizeFill
+        anchorPoint = .zero
+        backgroundColor = Theme.backgroundBottom
+    }
+
+    public override convenience init() { self.init(size: CGSize(width: 390, height: 760)) }
+
+    public required init?(coder aDecoder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    // MARK: Overridables
+
+    /// Build your nodes. Called once, when the stage first has its real size.
+    open func setUp() {}
+
+    /// The size or `playArea` changed — reposition nodes. Called after `setUp` and on every change.
+    open func layoutStage() {}
+
+    /// Jump to `state` without animation.
+    open func show(_ state: R.State) {}
+
+    /// Animate `move` by `seat` turning `before` into `after`; call `completion` exactly once when done.
+    /// Default: jump to `after`.
+    open func animate(_ move: R.Move, by seat: Seat, from before: R.State, to after: R.State,
+                      isReplay: Bool, completion: @escaping () -> Void) {
+        show(after)
+        completion()
+    }
+
+    /// `isInputEnabled` changed (show/hide aim guides, "your turn" hints...).
+    open func inputEnabledChanged() {}
+
+    // MARK: For subclasses
+
+    /// Hand a move made by the local player to the host. Ignored if input is disabled or the move is illegal.
+    public final func submit(_ move: R.Move) {
+        guard isInputEnabled else { return }
+        submitHandler?(move)
+    }
+
+    /// Color of a seat (consistent with the HUD).
+    public func color(for seat: Seat) -> UIColor { Theme.seatColor(seat) }
+
+    /// Light haptic helpers.
+    public func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
+        UIImpactFeedbackGenerator(style: style).impactOccurred()
+    }
+
+    // MARK: Host plumbing
+
+    func setInputEnabled(_ on: Bool) {
+        guard on != isInputEnabled else { return }
+        isInputEnabled = on
+        inputEnabledChanged()
+    }
+
+    open override func didMove(to view: SKView) {
+        super.didMove(to: view)
+        relayout()
+    }
+
+    open override func didChangeSize(_ oldSize: CGSize) {
+        super.didChangeSize(oldSize)
+        relayout()
+    }
+
+    private func relayout() {
+        guard size.width > 10, size.height > 10, view != nil else { return }
+        playArea = CGRect(x: insets.left, y: insets.bottom, width: max(1, size.width - insets.left - insets.right),
+                          height: max(1, size.height - insets.top - insets.bottom))
+        if !didSetUp {
+            didSetUp = true
+            setUp()
+            layoutStage()
+            if let s = shownState { show(s) }
+        } else {
+            layoutStage()
+        }
+    }
+
+    var isSetUp: Bool { didSetUp }
+}

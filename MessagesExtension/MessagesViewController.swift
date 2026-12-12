@@ -1,0 +1,185 @@
+import UIKit
+import Messages
+
+/// The iMessage app. Compact = game picker; expanded = the game. Implements `MatchTransport`, so games
+/// never import Messages.
+final class MessagesViewController: MSMessagesAppViewController, MatchTransport {
+    private let background = RoomBackgroundView()
+    private var picker: GamePickerView?
+    private var header: UILabel?
+    private var host: UIViewController?
+    private var pendingLaunch: (AnyGame, MatchLaunch)?
+    /// Session per match so a new turn replaces the old bubble (older ones collapse in the transcript).
+    private var sessions: [String: MSSession] = [:]
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        background.frame = view.bounds
+        background.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(background)
+    }
+
+    // MARK: Lifecycle
+
+    override func willBecomeActive(with conversation: MSConversation) {
+        super.willBecomeActive(with: conversation)
+        if let message = conversation.selectedMessage, presentationStyle != .compact {
+            open(message)
+        } else {
+            showPicker()
+        }
+    }
+
+    override func didSelect(_ message: MSMessage, conversation: MSConversation) {
+        super.didSelect(message, conversation: conversation)
+        open(message)
+    }
+
+    override func willTransition(to presentationStyle: MSMessagesAppPresentationStyle) {
+        super.willTransition(to: presentationStyle)
+        if presentationStyle == .compact, host != nil { showPicker() }
+    }
+
+    override func didTransition(to presentationStyle: MSMessagesAppPresentationStyle) {
+        super.didTransition(to: presentationStyle)
+        if presentationStyle == .expanded, let (game, launch) = pendingLaunch {
+            pendingLaunch = nil
+            present(game, launch)
+        }
+    }
+
+    override func didStartSending(_ message: MSMessage, conversation: MSConversation) {
+        super.didStartSending(message, conversation: conversation)
+    }
+
+    // MARK: Screens
+
+    private func showPicker() {
+        removeHost()
+        guard picker == nil else { return }
+        let title = UILabel()
+        title.text = "Game Room"
+        title.font = Theme.font(20, .black)
+        title.textColor = .white
+        let p = GamePickerView(games: GameCatalog.visible)
+        p.onPick = { [weak self] game in self?.pick(game) }
+        for v in [title, p] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        NSLayoutConstraint.activate([
+            title.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            title.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            p.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
+            p.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            p.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            p.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        picker = p
+        header = title
+    }
+
+    private func removePicker() {
+        picker?.removeFromSuperview(); picker = nil
+        header?.removeFromSuperview(); header = nil
+    }
+
+    private func removeHost() {
+        guard let h = host else { return }
+        h.willMove(toParent: nil)
+        h.view.removeFromSuperview()
+        h.removeFromParent()
+        host = nil
+    }
+
+    private func pick(_ game: AnyGame) {
+        // An unsent turn of this game in this chat must be finished first (no rerolling a bad turn).
+        if let p = MatchStore.shared.unsentTurn(game: game.id, conversation: conversationKey) {
+            launch(game, .resume(p))
+        } else {
+            launch(game, .new())
+        }
+    }
+
+    private func open(_ message: MSMessage) {
+        guard let url = message.url else { return }
+        guard let id = MatchPacket.gameID(in: url), let game = GameCatalog.game(id: id) else {
+            showError("This game needs a newer version of Game Room.")
+            return
+        }
+        if let s = message.session, let matchID = matchID(url) { sessions[matchID] = s }
+        launch(game, .open(url))
+    }
+
+    private func launch(_ game: AnyGame, _ launch: MatchLaunch) {
+        if presentationStyle == .expanded {
+            present(game, launch)
+        } else {
+            pendingLaunch = (game, launch)
+            requestPresentationStyle(.expanded)
+        }
+    }
+
+    private func present(_ game: AnyGame, _ launch: MatchLaunch) {
+        removePicker()
+        removeHost()
+        let vc = game.makeHost(launch, transport: self)
+        addChild(vc)
+        vc.view.frame = view.bounds
+        vc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(vc.view)
+        vc.didMove(toParent: self)
+        host = vc
+    }
+
+    private func showError(_ text: String) {
+        removePicker(); removeHost()
+        let label = UILabel()
+        label.text = text
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        label.font = Theme.font(18, .bold)
+        label.textColor = .white
+        label.frame = view.bounds.insetBy(dx: 30, dy: 30)
+        label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(label)
+    }
+
+    private func matchID(_ url: URL) -> String? {
+        // The match id lives inside the signed payload; peek cheaply by decoding (already verified by the host).
+        guard let packet = try? MatchPacket.open(url),
+              let obj = try? JSONSerialization.jsonObject(with: packet.json) as? [String: Any] else { return nil }
+        return obj["i"] as? String
+    }
+
+    // MARK: MatchTransport
+
+    var localPlayerID: String { activeConversation?.localParticipantIdentifier.uuidString ?? "local" }
+    var conversationKey: String { localPlayerID }
+    var sendTitle: String { "Send" }
+
+    func displayName(seat: Seat, playerID: String, isLocal: Bool) -> String { isLocal ? "You" : "Friend" }
+
+    func deliver(_ turn: OutgoingTurn) {
+        guard let conversation = activeConversation else { return }
+        let session = sessions[turn.matchID] ?? MSSession()
+        sessions[turn.matchID] = session
+        let layout = MSMessageTemplateLayout()
+        layout.image = turn.bubble.image
+        layout.caption = turn.bubble.caption
+        layout.subcaption = turn.bubble.subcaption
+        layout.trailingCaption = turn.bubble.trailingCaption
+        let message = MSMessage(session: session)
+        message.url = turn.url
+        message.layout = layout
+        message.summaryText = turn.bubble.summary
+        conversation.insert(message) { error in
+            if let error { NSLog("GameRoom insert failed: \(error)") }
+        }
+        requestPresentationStyle(.compact)
+    }
+
+    func closeGame() { requestPresentationStyle(.compact) }
+
+    func startNewMatch(gameID: String) {
+        guard let game = GameCatalog.game(id: gameID) else { return }
+        present(game, .new())
+    }
+}

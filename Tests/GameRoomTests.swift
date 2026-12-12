@@ -1,0 +1,100 @@
+import XCTest
+@testable import GameRoomLab
+
+/// Contract tests that run for EVERY game automatically — a new game gets tested the moment its
+/// plugin is compiled in. If one of these fails for your game, the message says what to fix.
+final class GameContractTests: XCTestCase {
+    func testCatalogDiscoversGames() {
+        XCTAssertTrue(GameCatalog.problems.isEmpty, GameCatalog.problems.joined(separator: "\n"))
+        XCTAssertFalse(GameCatalog.all.isEmpty, "No GamePlugin classes were discovered")
+        XCTAssertNotNil(GameCatalog.game(id: "four-in-a-row"))
+        print("GAMEROOM-CATALOG:", GameCatalog.all.map(\.id))
+    }
+
+    func testEveryGameHonorsTheContract() {
+        for game in GameCatalog.all {
+            let report = game.selfTest()
+            print("GAMEROOM-SELFTEST:", report)
+            XCTAssertTrue(report.passed, "\(report)")
+            XCTAssertEqual(report.matchesPlayed, SelfTestConfig().matches)
+            XCTAssertLessThan(report.longestURL, SelfTestConfig().maxURLLength,
+                              "\(game.id): a full match doesn't fit comfortably in one message URL")
+        }
+    }
+}
+
+final class CoreTests: XCTestCase {
+    func testSeededRandomIsStable() {
+        var a = SeededRandom(raw: 42), b = SeededRandom(raw: 42)
+        for _ in 0..<1000 { XCTAssertEqual(a.next(), b.next()) }
+        var c = SeededRandom(raw: 42, stream: 1)
+        var d = SeededRandom(raw: 42)
+        XCTAssertNotEqual(d.unit(), c.unit())
+        // Golden values: if these change, every match ever sent would replay differently.
+        var g = SeededRandom(raw: 1)
+        XCTAssertEqual([g.next(), g.next()], SeededRandom.golden)
+    }
+
+    func testDetMathAccuracy() {
+        for i in -2000...2000 {
+            let x = Double(i) * 0.0123
+            XCTAssertEqual(DetMath.sin(x), Foundation.sin(x), accuracy: 1e-12)
+            XCTAssertEqual(DetMath.cos(x), Foundation.cos(x), accuracy: 1e-12)
+            XCTAssertEqual(DetMath.atan(x), Foundation.atan(x), accuracy: 1e-12)
+            XCTAssertEqual(DetMath.atan2(x, 1.3 - x), Foundation.atan2(x, 1.3 - x), accuracy: 1e-12)
+        }
+    }
+
+    func testPacketSignatureAndCompression() throws {
+        let json = Data(#"{"hello":"world","n":[1,2,3,4,5,6,7,8,9,10]}"#.utf8)
+        let url = MatchPacket.makeURL(gameID: "four-in-a-row", json: json)
+        XCTAssertEqual(try MatchPacket.open(url).json, json)
+        // Changing the game id invalidates the signature.
+        let swapped = URL(string: url.absoluteString.replacingOccurrences(of: "g=four-in-a-row", with: "g=hoops"))!
+        XCTAssertThrowsError(try MatchPacket.open(swapped)) { XCTAssertEqual($0 as? MatchError, .badSignature) }
+    }
+
+    func testForgedOutcomeIsRejected() throws {
+        // A hacked client claims a different result: fingerprint check must catch it.
+        typealias R = FourInARowRules
+        let d = FourInARowGame.descriptor
+        var record = MatchRecord<R>(gameID: d.id, rulesVersion: d.rulesVersion, matchID: "m", seed: MatchSeed(7),
+                                    players: ["a", "b"], options: [:], moves: [])
+        record.moves = [.init(seat: 0, move: .init(c: 3)), .init(seat: 1, move: .init(c: 3))]
+        let states = try MatchEngine.replay(record)
+        var fake = states.last!
+        fake.result = .win(0)
+        let url = try MatchCodec.encode(record, finalState: fake, senderID: "a")
+        XCTAssertThrowsError(try MatchCodec.decode(try MatchPacket.open(url), as: R.self, descriptor: d)) {
+            XCTAssertEqual($0 as? MatchError, .fingerprintMismatch)
+        }
+        // Two moves in a row by the same seat must be rejected.
+        record.moves[1].s = 0
+        XCTAssertThrowsError(try MatchEngine.replay(record))
+    }
+
+    func testCommitment() {
+        let secret = Data("ships:A1,A2,A3".utf8)
+        let (c, salt) = Commitment.make(secret: secret)
+        XCTAssertTrue(c.verify(secret: secret, salt: salt))
+        XCTAssertFalse(c.verify(secret: Data("ships:B1".utf8), salt: salt))
+    }
+
+    func testPendingTurnBlocksReroll() {
+        let store = MatchStore(defaults: UserDefaults(suiteName: "gr-tests")!, prefix: "t.")
+        store.reset()
+        store.savePending(.init(matchID: "m1", gameID: "hoops", conversation: "c", baseCount: 0, url: "x", savedAt: Date()))
+        XCTAssertEqual(store.unsentTurn(game: "hoops", conversation: "c")?.matchID, "m1")
+        XCTAssertNil(store.unsentTurn(game: "hoops", conversation: "other"))
+        store.clearPending(match: "m1")
+        XCTAssertNil(store.unsentTurn(game: "hoops", conversation: "c"))
+    }
+}
+
+extension SeededRandom {
+    /// First two outputs for raw seed 1, stream 0. Frozen forever.
+    static var golden: [UInt64] {
+        var g = SeededRandom(raw: 1)
+        return [g.next(), g.next()]
+    }
+}

@@ -1,0 +1,102 @@
+import UIKit
+import ObjectiveC
+
+/// Type-erased game. Everything outside a game's own folder talks to games through this.
+public final class AnyGame {
+    public let descriptor: GameDescriptor
+    public var id: String { descriptor.id }
+
+    private let _host: @MainActor (MatchLaunch, MatchTransport, MatchStore, HostOptions) -> UIViewController
+    private let _icon: @MainActor (CGContext, CGRect) -> Void
+    private let _selfTest: (SelfTestConfig) -> SelfTestReport
+
+    public init<P: GamePlugin>(_ plugin: P.Type) {
+        descriptor = P.descriptor
+        _host = { launch, transport, store, options in
+            GameHostViewController<P>(launch: launch, transport: transport, store: store, options: options)
+        }
+        _icon = { ctx, rect in P.drawIcon(in: ctx, rect: rect) }
+        _selfTest = { config in SelfTest.run(P.Rules.self, descriptor: P.descriptor, config: config) }
+    }
+
+    /// Full-screen game UI for a new or received match.
+    @MainActor public func makeHost(_ launch: MatchLaunch, transport: MatchTransport,
+                                    store: MatchStore = .shared, options: HostOptions = HostOptions()) -> UIViewController {
+        _host(launch, transport, store, options)
+    }
+
+    @MainActor public func drawIcon(in ctx: CGContext, rect: CGRect) { _icon(ctx, rect) }
+
+    /// Plays bot-vs-bot matches and checks the game contract (used by unit tests + Lab).
+    public func selfTest(_ config: SelfTestConfig = SelfTestConfig()) -> SelfTestReport { _selfTest(config) }
+}
+
+/// How the host should open a match.
+public enum MatchLaunch {
+    /// Start a new match; the local player takes seat 0 and plays first.
+    case new(options: [String: String] = [:], seed: MatchSeed? = nil)
+    /// Open a match from a message URL (received or our own sent one).
+    case open(URL)
+    /// Continue an unsent local turn.
+    case resume(MatchStore.Pending)
+}
+
+/// Debug/automation switches for the host (Lab uses these; the extension uses defaults).
+public struct HostOptions {
+    public enum Autoplay { case off, localSeat }
+    public var autoplay: Autoplay = .off
+    /// Seconds to wait before a bot move / auto-send.
+    public var autoDelay: TimeInterval = 0.6
+    /// Automatically deliver the turn when it's complete (Lab autoplay).
+    public var autoSend = false
+    public init() {}
+}
+
+/// Finds every `GamePlugin` compiled into this binary. No registration list anywhere.
+public enum GameCatalog {
+    /// All games (including hidden ones), sorted for display.
+    public static let all: [AnyGame] = discover()
+
+    /// Games the picker shows to players.
+    public static var visible: [AnyGame] { all.filter { !$0.descriptor.isHidden } }
+
+    public static func game(id: String) -> AnyGame? { all.first { $0.id == id } }
+
+    /// Problems found during discovery (duplicate ids, bad ids). Tests assert this is empty.
+    public private(set) static var problems: [String] = []
+
+    private static func discover() -> [AnyGame] {
+        var info = Dl_info()
+        let handle = UnsafeRawPointer(#dsohandle)
+        guard dladdr(handle, &info) != 0, let image = info.dli_fname else { return [] }
+        var count: UInt32 = 0
+        guard let names = objc_copyClassNamesForImage(image, &count) else { return [] }
+        defer { free(UnsafeMutableRawPointer(mutating: names)) }
+
+        var found: [AnyGame] = []
+        var seen = Set<String>()
+        var issues: [String] = []
+        for i in 0..<Int(count) {
+            guard let cls = objc_getClass(names[i]) as? AnyClass,
+                  let registrant = cls as? GameRegistrant.Type else { continue }
+            let game = registrant.registration
+            let id = game.id
+            if !isValidID(id) { issues.append("Game id \"\(id)\" must be lowercase letters, digits and dashes.") }
+            if seen.contains(id) { issues.append("Duplicate game id \"\(id)\" (\(NSStringFromClass(cls))).") ; continue }
+            seen.insert(id)
+            found.append(game)
+        }
+        problems = issues
+        let order = GameCategory.allCases
+        return found.sorted {
+            let a = order.firstIndex(of: $0.descriptor.category)!, b = order.firstIndex(of: $1.descriptor.category)!
+            if a != b { return a < b }
+            if $0.descriptor.sortKey != $1.descriptor.sortKey { return $0.descriptor.sortKey < $1.descriptor.sortKey }
+            return $0.descriptor.name < $1.descriptor.name
+        }
+    }
+
+    static func isValidID(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 32 && id.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
+    }
+}

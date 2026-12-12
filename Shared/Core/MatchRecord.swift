@@ -1,0 +1,243 @@
+import Foundation
+import Compression
+import CryptoKit
+
+/// One move in the match log, tagged with the seat that made it.
+public struct SeatedMove<Move: Codable & Equatable>: Codable, Equatable {
+    public var s: Seat
+    public var m: Move
+    public init(seat: Seat, move: Move) { s = seat; m = move }
+    public var seat: Seat { s }
+    public var move: Move { m }
+}
+
+/// The full, replayable history of a match. This (and only this) travels inside the iMessage.
+/// The current state is never sent — every phone rebuilds it from the seed + moves.
+public struct MatchRecord<R: GameRules>: Equatable {
+    public var gameID: String
+    public var rulesVersion: Int
+    public var matchID: String
+    public var seed: MatchSeed
+    /// Participant id per seat ("" = seat not claimed yet).
+    public var players: [String]
+    public var options: [String: String]
+    public var moves: [SeatedMove<R.Move>]
+
+    public var setup: MatchSetup { MatchSetup(seed: seed, seats: players.count, options: options) }
+}
+
+/// Why a received message could not be opened.
+public enum MatchError: Error, Equatable, CustomStringConvertible {
+    case badPacket(String)
+    case badSignature
+    case unknownGame(String)
+    case rulesVersionMismatch(theirs: Int, ours: Int)
+    case outOfTurn(index: Int)
+    case illegalMove(index: Int, reason: String)
+    case fingerprintMismatch
+    case forgedSeat
+
+    public var description: String {
+        switch self {
+        case .badPacket(let why): return "Damaged message (\(why))."
+        case .badSignature: return "This move was changed after it was sent."
+        case .unknownGame(let id): return "Unknown game \"\(id)\". Update Game Room to play it."
+        case .rulesVersionMismatch(let theirs, let ours):
+            return theirs > ours ? "Your friend has a newer Game Room. Update the app to keep playing."
+                                 : "Your friend needs to update Game Room to keep playing."
+        case .outOfTurn(let i): return "Move \(i + 1) was played out of turn."
+        case .illegalMove(let i, let reason): return "Move \(i + 1) isn't allowed: \(reason)"
+        case .fingerprintMismatch: return "The results in this message don't match the moves. It may come from a modified app."
+        case .forgedSeat: return "This message contains moves for you that you didn't make."
+        }
+    }
+
+    /// True for errors that mean someone tampered with the match (shown with a warning style).
+    public var isTamper: Bool {
+        switch self {
+        case .badSignature, .outOfTurn, .illegalMove, .fingerprintMismatch, .forgedSeat: return true
+        default: return false
+        }
+    }
+}
+
+/// Re-runs matches move by move. This is the anti-cheat heart of Game Room: a friend's phone can
+/// only send INPUTS; the outcome of every input is recomputed here by our own rules.
+public enum MatchEngine {
+    /// Rebuilds all states (`states[0]` = initial, `states[i]` = after move i).
+    /// Throws if any move is out of turn or illegal.
+    public static func replay<R: GameRules>(_ record: MatchRecord<R>) throws -> [R.State] {
+        var states: [R.State] = [R.newMatch(record.setup)]
+        states.reserveCapacity(record.moves.count + 1)
+        for (i, entry) in record.moves.enumerated() {
+            let state = states[states.count - 1]
+            guard case .turn(let seat) = R.phase(of: state), seat == entry.s else { throw MatchError.outOfTurn(index: i) }
+            if case .illegal(let why) = R.validate(entry.m, by: entry.s, in: state) {
+                throw MatchError.illegalMove(index: i, reason: why)
+            }
+            states.append(R.apply(entry.m, by: entry.s, to: state))
+        }
+        return states
+    }
+
+    /// Short hash of a state's fingerprint (sent with every packet, re-checked by the receiver).
+    public static func fingerprintHash<R: GameRules>(_ rules: R.Type, _ state: R.State) -> String {
+        let digest = SHA256.hash(data: Data(R.fingerprint(of: state).utf8))
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+// MARK: - Wire format
+
+/// JSON layout inside the message (short keys keep URLs small).
+struct WireMatch<Move: Codable & Equatable>: Codable {
+    var f: Int                    // wire format version
+    var g: String                 // game id
+    var r: Int                    // rules version
+    var i: String                 // match id
+    var s: MatchSeed              // seed
+    var p: [String]               // players by seat
+    var o: [String: String]?      // options
+    var m: [SeatedMove<Move>]     // moves
+    var h: String                 // fingerprint hash of the final state
+    var b: String?                // participant id of whoever produced this packet
+    var x: Int?                   // sender device integrity flags (see DeviceIntegrity)
+}
+
+/// What a decoded packet tells us besides the moves.
+public struct PacketInfo {
+    public var senderID: String?
+    public var senderIntegrityFlags: Int
+}
+
+public enum MatchCodec {
+    public static let wireFormat = 1
+
+    static func encode<R: GameRules>(_ record: MatchRecord<R>, finalState: R.State, senderID: String) throws -> URL {
+        let wire = WireMatch<R.Move>(
+            f: wireFormat, g: record.gameID, r: record.rulesVersion, i: record.matchID, s: record.seed,
+            p: record.players, o: record.options.isEmpty ? nil : record.options, m: record.moves,
+            h: MatchEngine.fingerprintHash(R.self, finalState), b: senderID,
+            x: DeviceIntegrity.flags == 0 ? nil : DeviceIntegrity.flags)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        let json = try enc.encode(wire)
+        return MatchPacket.makeURL(gameID: record.gameID, json: json)
+    }
+
+    /// Decodes + fully verifies a packet for game `R`. Returns the record and every rebuilt state.
+    static func decode<R: GameRules>(_ packet: MatchPacket, as rules: R.Type, descriptor: GameDescriptor) throws
+        -> (record: MatchRecord<R>, states: [R.State], info: PacketInfo) {
+        let wire: WireMatch<R.Move>
+        do { wire = try JSONDecoder().decode(WireMatch<R.Move>.self, from: packet.json) }
+        catch { throw MatchError.badPacket("unreadable moves") }
+        guard wire.f <= wireFormat else { throw MatchError.rulesVersionMismatch(theirs: 999, ours: 0) }
+        guard wire.g == descriptor.id else { throw MatchError.badPacket("game mismatch") }
+        guard wire.r == descriptor.rulesVersion else {
+            throw MatchError.rulesVersionMismatch(theirs: wire.r, ours: descriptor.rulesVersion)
+        }
+        guard wire.p.count == descriptor.seats else { throw MatchError.badPacket("seat count") }
+        guard wire.i.count <= 64, wire.p.allSatisfy({ $0.count <= 64 }) else { throw MatchError.badPacket("ids") }
+        let record = MatchRecord<R>(gameID: wire.g, rulesVersion: wire.r, matchID: wire.i, seed: wire.s,
+                                    players: wire.p, options: wire.o ?? [:], moves: wire.m)
+        let states = try MatchEngine.replay(record)
+        guard MatchEngine.fingerprintHash(R.self, states[states.count - 1]) == wire.h else {
+            throw MatchError.fingerprintMismatch
+        }
+        return (record, states, PacketInfo(senderID: wire.b, senderIntegrityFlags: wire.x ?? 0))
+    }
+}
+
+/// The signed, compressed envelope carried in `MSMessage.url`:
+/// `https://<host>/play?g=<game>&v=1&d=<base64url(zlib(json))>&t=<hmac>`
+public struct MatchPacket {
+    public let gameID: String
+    public let json: Data
+
+    /// Base URL used for message links. If someone opens it outside iMessage (e.g. on a Mac without
+    /// the app) it lands on this page. Change in one place when the website exists.
+    public static var baseURL = "https://gameroom.app/play"
+
+    /// Hard cap for decompressed payloads (protects against zip bombs).
+    static let maxJSONBytes = 512 * 1024
+
+    public static func makeURL(gameID: String, json: Data) -> URL {
+        let d = Base64URL.encode(Zlib.compress(json))
+        var c = URLComponents(string: baseURL)!
+        c.queryItems = [
+            URLQueryItem(name: "g", value: gameID),
+            URLQueryItem(name: "v", value: String(MatchCodec.wireFormat)),
+            URLQueryItem(name: "d", value: d),
+            URLQueryItem(name: "t", value: PacketSigner.sign(gameID: gameID, payload: d)),
+        ]
+        return c.url!
+    }
+
+    /// Peeks at the game id without verifying anything (used to pick the right game type).
+    public static func gameID(in url: URL) -> String? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "g" })?.value
+    }
+
+    /// Verifies the signature and decompresses. Throws `MatchError`.
+    public static func open(_ url: URL) throws -> MatchPacket {
+        guard let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else {
+            throw MatchError.badPacket("no data")
+        }
+        func value(_ n: String) -> String? { items.first(where: { $0.name == n })?.value }
+        guard let g = value("g"), let d = value("d"), let t = value("t") else { throw MatchError.badPacket("missing fields") }
+        guard PacketSigner.verify(gameID: g, payload: d, tag: t) else { throw MatchError.badSignature }
+        guard let compressed = Base64URL.decode(d), let json = Zlib.decompress(compressed, limit: maxJSONBytes) else {
+            throw MatchError.badPacket("corrupt")
+        }
+        return MatchPacket(gameID: g, json: json)
+    }
+}
+
+// MARK: - Helpers
+
+enum Base64URL {
+    static func encode(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    static func decode(_ s: String) -> Data? {
+        var b = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while b.count % 4 != 0 { b += "=" }
+        return Data(base64Encoded: b)
+    }
+}
+
+enum Zlib {
+    static func compress(_ data: Data) -> Data {
+        let capacity = data.count + 1024
+        var out = Data(count: capacity)
+        let n = out.withUnsafeMutableBytes { dst in
+            data.withUnsafeBytes { src in
+                compression_encode_buffer(dst.bindMemory(to: UInt8.self).baseAddress!, capacity,
+                                          src.bindMemory(to: UInt8.self).baseAddress!, data.count,
+                                          nil, COMPRESSION_ZLIB)
+            }
+        }
+        precondition(n > 0, "zlib compression failed")
+        out.count = n
+        return out
+    }
+
+    static func decompress(_ data: Data, limit: Int) -> Data? {
+        guard !data.isEmpty else { return nil }
+        var out = Data(count: limit)
+        let n = out.withUnsafeMutableBytes { dst in
+            data.withUnsafeBytes { src in
+                compression_decode_buffer(dst.bindMemory(to: UInt8.self).baseAddress!, limit,
+                                          src.bindMemory(to: UInt8.self).baseAddress!, data.count,
+                                          nil, COMPRESSION_ZLIB)
+            }
+        }
+        guard n > 0, n < limit else { return nil }
+        out.count = n
+        return out
+    }
+}
