@@ -6,10 +6,9 @@ import Foundation
 /// (no double-out). Below 0 = BUST: the turn ends and the score reverts to the start of that turn.
 /// After `maxRounds` rounds each, the lower remaining score wins (equal = draw).
 ///
-/// A Move is the RAW throw input: finger aim point (board units) + hold time (60 Hz ticks).
-/// apply() adds the seeded hand sway for that hold time and a small seeded scatter, then scores the
-/// landing (see DartsPhysics). The stage shows the reticle at aim + sway(h) live, so what the player
-/// sees is where the dart goes (minus the scatter).
+/// A Move is the RAW throw input: the flick's release velocity as a swipe vector (sx, sy) in 1/1000 of the
+/// scene height over `ms` milliseconds. apply() maps it to an aim point (slope -> sideways, release speed ->
+/// height), adds a small seeded scatter and scores the landing (see DartsPhysics).
 enum DartsRules: GameRules {
     static let startScore = 301
     static let dartsPerTurn = 3
@@ -43,17 +42,18 @@ enum DartsRules: GameRules {
         var darts: [[Dart]]
         /// Per seat: did the most recent turn bust?
         var busted: [Bool]
-        /// Darts thrown in the whole match (selects the sway/scatter random stream of the next dart).
+        /// Darts thrown in the whole match (selects the scatter random stream of the next dart).
         var thrown: Int
         var result: MatchResult?
     }
 
     struct Move: Codable, Equatable {
-        /// Finger aim point in board units (1000 = outer double radius), y up. |x|,|y| <= 1600.
-        var x: Int
-        var y: Int
-        /// Hold time in 60 Hz ticks, 6...1200.
-        var h: Int
+        /// Release velocity of the flick as a swipe vector in 1/1000 of the scene height, + = right. -1500...1500.
+        var sx: Int
+        /// Upward component, 1/1000 of the scene height. 30...1500.
+        var sy: Int
+        /// Milliseconds the vector was measured over (the stage sends 80). 20...1500.
+        var ms: Int
     }
 
     // MARK: GameRules
@@ -69,17 +69,20 @@ enum DartsRules: GameRules {
         guard state.result == nil else { return .illegal("game over") }
         guard seat == state.next else { return .illegal("not your turn") }
         guard state.dartInTurn >= 0, state.dartInTurn < dartsPerTurn else { return .illegal("no darts left") }
-        // No abs(): abs(Int.min) traps, and a forged message must never crash the receiver.
-        let lim = DartsPhysics.maxAim
-        guard move.x >= -lim, move.x <= lim, move.y >= -lim, move.y <= lim else { return .illegal("aim off the wall") }
-        guard move.h >= DartsPhysics.minHold else { return .illegal("released too fast") }
-        guard move.h <= DartsPhysics.maxHold else { return .illegal("held too long") }
+        // Range checks first (no abs(): abs(Int.min) traps, and a forged message must never crash the receiver).
+        // After them every product below is < 2^31, so the speed check can't overflow.
+        let P = DartsPhysics.self
+        guard P.msRange.contains(move.ms) else { return .illegal("flick duration out of range") }
+        guard P.syRange.contains(move.sy) else { return .illegal("flick must go up") }
+        guard P.sxRange.contains(move.sx) else { return .illegal("flick too wide") }
+        let maxLen = P.maxFlickSpeed * move.ms
+        guard move.sx * move.sx + move.sy * move.sy <= maxLen * maxLen else { return .illegal("faster than a finger") }
         return .ok
     }
 
     /// The throw this move produces in `state` (same function the stage uses to animate it).
     static func simulate(_ move: Move, in state: State) -> DartsThrow {
-        DartsPhysics.simulateThrow(x: move.x, y: move.y, h: move.h, seed: state.seed, dart: state.thrown)
+        DartsPhysics.simulateThrow(sx: move.sx, sy: move.sy, ms: move.ms, seed: state.seed, dart: state.thrown)
     }
 
     static func apply(_ move: Move, by seat: Seat, to state: State) -> State {
@@ -201,8 +204,9 @@ enum DartsRules: GameRules {
 
     // MARK: Bot
 
-    /// Bot hand error (board units, ~1 sd per axis), drawn per dart.
-    static let botSigma = (65.0, 120.0)
+    /// Bot hand error per dart: stroke slope sd (dx/dy) and relative release-speed sd, each drawn per dart.
+    static let botRatioSigma = (0.03, 0.05)
+    static let botSpeedSigma = (0.06, 0.08)
 
     /// Picks a sensible bed: treble 20 while far out, then checkout-minded targets.
     static func botTarget(remaining rem: Int, rng: inout SeededRandom) -> (n: Int, m: Int) {
@@ -218,20 +222,15 @@ enum DartsRules: GameRules {
     static func botMove(for seat: Seat, in state: State, rng: inout SeededRandom) -> Move {
         let rem = seat < state.remaining.count ? state.remaining[seat] : startScore
         let bed = botTarget(remaining: rem, rng: &rng)
-        let target = DartsPhysics.target(n: bed.n, m: bed.m)
-        // Release time: usually inside the steady window, sometimes lingering into fatigue.
-        var h = rng.int(in: 40...150)
-        if rng.chance(0.08) { h = rng.int(in: 150...330) }
-        // The bot watches the reticle and corrects most (not all) of the sway with its finger,
-        // plus a roughly Gaussian hand error.
-        let sway = DartsPhysics.sway(seed: state.seed, dart: state.thrown).offset(ticks: h)
-        let correction = rng.double(0.65, 1.0)
-        let sigma = rng.double(botSigma.0, botSigma.1)
+        // The flick that would land on the bed's center, then a human hand: a slightly-off stroke angle and
+        // a slightly-off release speed (roughly Gaussian).
+        let ideal = DartsPhysics.flick(toward: DartsPhysics.target(n: bed.n, m: bed.m))
+        let ratioSigma = rng.double(botRatioSigma.0, botRatioSigma.1)
+        let speedSigma = rng.double(botSpeedSigma.0, botSpeedSigma.1)
         func gauss() -> Double { (rng.unit() + rng.unit() + rng.unit() - 1.5) * 2 }
-        let aim = target - sway * correction + Vec2(gauss() * sigma, gauss() * sigma)
-        let lim = Double(DartsPhysics.maxAim)
-        return Move(x: Fixed.q(DetMath.clamp(aim.x, -lim, lim), 1),
-                    y: Fixed.q(DetMath.clamp(aim.y, -lim, lim), 1),
-                    h: min(DartsPhysics.maxHold, max(DartsPhysics.minHold, h)))
+        let ratio = ideal.ratio + gauss() * ratioSigma
+        let speed = ideal.speed * max(0.5, 1 + gauss() * speedSigma)
+        let w = DartsPhysics.swipe(ratio: ratio, speed: speed)
+        return Move(sx: w.sx, sy: w.sy, ms: w.ms)
     }
 }

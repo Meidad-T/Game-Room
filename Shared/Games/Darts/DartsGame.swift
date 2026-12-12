@@ -5,8 +5,8 @@ final class DartsGame: NSObject, GamePlugin {
     typealias Rules = DartsRules
 
     static let descriptor = GameDescriptor(
-        id: "darts", name: "Darts", tagline: "Race from 301 to exactly zero. Steady hand, perfect release.",
-        category: .sports, rulesVersion: 1, accent: 0xE33B4E, sortKey: 20)
+        id: "darts", name: "Darts", tagline: "Race from 301 to exactly zero. Flick to throw.",
+        category: .sports, rulesVersion: 2, accent: 0xE33B4E, sortKey: 20)
 
     static func makeStage() -> GameStage<DartsRules> { DartsStage() }
 
