@@ -413,3 +413,50 @@ enum EightBallPhysics {
         return best
     }
 }
+
+/// What the aim guide shows: where the cue ball would first touch something along the aim line.
+struct EightBallAimPreview: Equatable {
+    /// Cue ball center at the moment of contact (the "ghost ball").
+    var ghost: Vec2
+    /// Object ball hit first (nil = the cue ball reaches a cushion first).
+    var ball: Int?
+    /// Object ball direction right after contact (unit). Draw it SHORT.
+    var objectDir: Vec2?
+    /// Cue ball direction right after contact, before spin bends it (unit; nil for a full hit). Draw it SHORT.
+    var cueDir: Vec2?
+}
+
+extension EightBallPhysics {
+    /// Straight-line cast of the cue ball along `aim` (unit) — pure geometry for the aim guide and the bot.
+    static func aimPreview(positions: [Vec2], onTable: [Bool], cue: Vec2, aim: Vec2) -> EightBallAimPreview {
+        let R = EightBallTable.ballRadius, D = 2 * R
+        var bestT = Double.infinity
+        var hit: Int? = nil
+        for i in 1..<EightBallTable.ballCount where onTable[i] {
+            let m = cue - positions[i]
+            let b = m.dot(aim)
+            let c = m.lengthSquared - D * D
+            if c > 0 && b > 0 { continue }          // ball is behind us
+            let disc = b * b - c
+            if disc < 0 { continue }
+            let t = -b - disc.squareRoot()
+            if t >= -1e-9 && t < bestT { bestT = t; hit = i }
+        }
+        // Cushion (ball-center rectangle) along the ray.
+        var wallT = Double.infinity
+        let W = EightBallTable.width, L = EightBallTable.length
+        if aim.x > 1e-12 { wallT = min(wallT, (W - R - cue.x) / aim.x) }
+        if aim.x < -1e-12 { wallT = min(wallT, (R - cue.x) / aim.x) }
+        if aim.y > 1e-12 { wallT = min(wallT, (L - R - cue.y) / aim.y) }
+        if aim.y < -1e-12 { wallT = min(wallT, (R - cue.y) / aim.y) }
+        wallT = max(0, wallT)
+        guard let ball = hit, bestT <= wallT else {
+            return EightBallAimPreview(ghost: cue + aim * wallT, ball: nil, objectDir: nil, cueDir: nil)
+        }
+        let ghost = cue + aim * max(0, bestT)
+        let n = (positions[ball] - ghost).normalized
+        let tangent = aim - n * aim.dot(n)
+        return EightBallAimPreview(ghost: ghost, ball: ball, objectDir: n,
+                                   cueDir: tangent.length > 1e-3 ? tangent.normalized : nil)
+    }
+}

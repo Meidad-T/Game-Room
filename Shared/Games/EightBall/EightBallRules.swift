@@ -300,6 +300,11 @@ enum EightBallRules: GameRules {
         return nil
     }
 
+    /// Aim guide for `state` (optionally with the cue ball at a ball-in-hand spot).
+    static func aimPreview(_ state: State, aim: Vec2, cueAt: Vec2? = nil) -> EightBallAimPreview {
+        EightBallPhysics.aimPreview(positions: state.pos, onTable: state.on, cue: cueAt ?? state.pos[0], aim: aim.normalized)
+    }
+
     /// Convenience for the stage's legal/illegal tint while dragging the cue ball.
     static func canPlaceCue(at p: Vec2, in state: State) -> Bool {
         state.bih != 0 && placementProblem(p, kitchen: state.bih == 2, in: state) == nil

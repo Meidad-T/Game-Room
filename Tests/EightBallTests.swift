@@ -135,6 +135,22 @@ final class EightBallTests: XCTestCase {
         XCTAssertTrue(miss.outcome.railAfterContact)
     }
 
+    func testAimPreviewMatchesGhostBallGeometry() {
+        let s = custom([0: cueSpot, 1: objSpot, 9: Vec2(1, 2)])
+        let straight = R.aimPreview(s, aim: Vec2(-1, -1))
+        XCTAssertEqual(straight.ball, 1)
+        XCTAssertNil(straight.cueDir, "full hit: no tangent line")
+        XCTAssertEqual(straight.objectDir!.x, -0.7071, accuracy: 1e-3)
+        XCTAssertEqual((straight.ghost - objSpot).length, 2 * T.ballRadius, accuracy: 1e-9)
+        let cut = R.aimPreview(s, aim: EightBallBot.rotate(Vec2(-1, -1).normalized, 0.05))
+        XCTAssertEqual(cut.ball, 1)
+        XCTAssertNotNil(cut.cueDir)
+        XCTAssertEqual(cut.cueDir!.dot(cut.objectDir!), 0, accuracy: 1e-9, "90 degree rule")
+        let away = R.aimPreview(s, aim: Vec2(1, 0))
+        XCTAssertNil(away.ball)
+        XCTAssertEqual(away.ghost.x, T.width - T.ballRadius, accuracy: 1e-9)
+    }
+
     func testNaturalRollFollowsAndBallsStayOnTable() {
         let s = custom([0: cueSpot, 1: objSpot, 9: Vec2(1, 2)])
         let follow = R.resolve(shot(Vec2(-1, -1), 300), by: 0, in: s).outcome
