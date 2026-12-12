@@ -263,8 +263,8 @@ final class DartsTests: XCTestCase {
     // MARK: Flick -> landing mapping
 
     func testStraightMediumFlickHitsTheBull() {
-        // 240/1000 of the screen over 80 ms = 3 screen heights per second = idealSpeed: dead center.
-        let a = P.aim(sx: 0, sy: 240, ms: 80)
+        // 208/1000 of the screen over 80 ms = 2.6 screen heights per second = idealSpeed: dead center.
+        let a = P.aim(sx: 0, sy: 208, ms: 80)
         XCTAssertEqual(a.speed, P.idealSpeed, accuracy: 1e-12)
         XCTAssertEqual(a.aim.x, 0, accuracy: 1e-9)
         XCTAssertEqual(a.aim.y, 0, accuracy: 1e-9)
@@ -272,13 +272,13 @@ final class DartsTests: XCTestCase {
         for k in 0..<200 {
             var s = newState(MatchSeed(UInt64(k) &* 7919 &+ 3))
             s.thrown = k % 45
-            let t = R.simulate(R.Move(sx: 0, sy: 240, ms: 80), in: s)
+            let t = R.simulate(R.Move(sx: 0, sy: 208, ms: 80), in: s)
             XCTAssertTrue(t.hit.isBull, "seed \(k): \(t.x),\(t.y)")
             XCTAssertLessThanOrEqual(abs(t.scatter.x), P.scatter)
             XCTAssertLessThanOrEqual(abs(t.scatter.y), P.scatter)
         }
         // Speed is |v| / ms: the same flick measured over twice the time with twice the vector lands the same.
-        XCTAssertEqual(P.aim(sx: 30, sy: 480, ms: 160).aim, P.aim(sx: 15, sy: 240, ms: 80).aim)
+        XCTAssertEqual(P.aim(sx: 30, sy: 416, ms: 160).aim, P.aim(sx: 15, sy: 208, ms: 80).aim)
     }
 
     func testHarderFlicksGoHigherSofterFlicksDropLow() {
@@ -288,14 +288,14 @@ final class DartsTests: XCTestCase {
             XCTAssertGreaterThan(y, last, "monotonic at sy \(sy)")
             last = y
         }
-        // 1 screen height / s (a third of the ideal): u = -0.5 -> one radius low (the bottom double).
-        XCTAssertEqual(P.aim(sx: 0, sy: 80, ms: 80).aim.y, -1000, accuracy: 1e-9)
+        // A third of the ideal speed: u = -0.5 -> about one radius low (the bottom double).
+        XCTAssertEqual(P.aim(sx: 0, sy: 69, ms: 80).aim.y, -1000, accuracy: 10)
         XCTAssertEqual(P.score(x: 0, y: -976), DartsHit(n: 3, m: 2))
-        // A harder flick (~5.6 sh/s) reaches the treble 20, ~8.7 sh/s the double 20, harder goes over the top.
+        // A harder flick (~4.8 sh/s) reaches the treble 20, ~7.5 sh/s the double 20, harder goes over the top.
         let t20 = P.flick(toward: P.target(n: 20, m: 3))
         XCTAssertEqual(t20.ratio, 0, accuracy: 1e-12)
-        XCTAssertEqual(t20.speed, 5.6, accuracy: 0.1)
-        XCTAssertEqual(P.flick(toward: P.target(n: 20, m: 2)).speed, 8.7, accuracy: 0.15)
+        XCTAssertEqual(t20.speed, 4.83, accuracy: 0.1)
+        XCTAssertEqual(P.flick(toward: P.target(n: 20, m: 2)).speed, 7.54, accuracy: 0.15)
         let hard = P.aim(sx: 0, sy: 1500, ms: 80)
         XCTAssertTrue(P.score(x: 0, y: Int(hard.aim.y)).isMiss)
         XCTAssertLessThanOrEqual(hard.aim.y, Double(P.maxDrop) * 1000)
@@ -451,20 +451,20 @@ final class DartsTests: XCTestCase {
     /// Frozen outcome. If this fails, old matches would replay differently: bump rulesVersion.
     func testGoldenThrow() {
         let s = newState(MatchSeed(0x5EED))
-        let t = R.simulate(R.Move(sx: 0, sy: 448, ms: 80), in: s)
+        let t = R.simulate(R.Move(sx: 0, sy: 386, ms: 80), in: s)
         print("DARTS-GOLDEN:", t.x, t.y, t.hit, t.aim, t.scatter)
         XCTAssertEqual(t.x, DartsTests.goldenX)
         XCTAssertEqual(t.y, DartsTests.goldenY)
         XCTAssertEqual(t.hit, DartsTests.goldenHit)
-        let s2 = R.apply(R.Move(sx: -40, sy: 251, ms: 80), by: 0, to: R.apply(R.Move(sx: 0, sy: 448, ms: 80), by: 0, to: s))
+        let s2 = R.apply(R.Move(sx: -40, sy: 218, ms: 80), by: 0, to: R.apply(R.Move(sx: 0, sy: 386, ms: 80), by: 0, to: s))
         print("DARTS-GOLDEN2:", s2.darts[0].map { "\($0.x),\($0.y),\($0.n)x\($0.m)" }, s2.remaining)
         XCTAssertEqual(s2.darts[0].map { [$0.x, $0.y, $0.n, $0.m] }, DartsTests.golden2)
     }
 
     static let goldenX = 2
-    static let goldenY = 608
+    static let goldenY = 603
     static let goldenHit = DartsHit(n: 20, m: 3)
-    static let golden2: [[Int]] = [[2, 608, 20, 3], [-321, 66, 14, 1]]
+    static let golden2: [[Int]] = [[2, 603, 20, 3], [-369, 73, 14, 1]]
 
     // MARK: Physics sanity
 

@@ -113,7 +113,7 @@ enum DartsPhysics {
     // MARK: Flick -> aim mapping (changing any of these changes outcomes: bump rulesVersion)
 
     /// Release speed (screen heights / s) that lands on the bull's height.
-    static let idealSpeed = 3.0
+    static let idealSpeed = 2.6
     /// Vertical reach: y = u * gainY (outer-double radii) with u = (p - 1) / (p + 1), p = speed / idealSpeed.
     static let gainY = 2.0
     /// Sideways reach: x = (sx / sy) * gainX (outer-double radii). ~5 degrees of stroke angle ≈ one segment at T20.

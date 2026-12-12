@@ -160,3 +160,9 @@ wins [73, 47] (seat 0 throws first). Contract test: 40 matches, wins [23, 17], l
 ## Golden
 seed 0x5EED, first dart Move(0, 448, 80) → aim (0, 604.65), lands (2, 608) = T20. Second Move(-40, 251, 80) →
 (-321, 66) = 14. If you change ANY physics constant, these change → bump rulesVersion and update the golden test.
+
+## 2026-12-12 lead tuning after merge
+- idealSpeed 3.0 -> 2.6 (bull ≈ 2.6, T20 ≈ 4.8, D20 ≈ 7.5 screen heights/s) and stage autoRelease 0.18 -> 0.45 of the
+  scene height: darts now fire on LIFT for almost every flick, so FlickTracker measures the near-peak release speed
+  (an early auto-release measured the accelerating start of the stroke and made T20 nearly unreachable).
+  Cancel-by-Messages still throws via flicks.cancel(). Golden refreshed.

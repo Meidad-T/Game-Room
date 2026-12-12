@@ -14,7 +14,7 @@ final class DartsStage: GameStage<DartsRules> {
     /// A flick may start anywhere in the lower part of the play area (fraction of its height).
     static let flickZone: CGFloat = 0.55
     /// Upward travel (fraction of the scene height) after which the throw fires before lift-off.
-    static let autoRelease: CGFloat = 0.18
+    static let autoRelease: CGFloat = 0.45
     /// The dart in hand follows the finger by this fraction of the drag, up to `followMax` × its height.
     static let followGain: CGFloat = 0.5
     static let followMax: CGFloat = 0.45
