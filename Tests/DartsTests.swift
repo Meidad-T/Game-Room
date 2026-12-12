@@ -207,6 +207,11 @@ final class DartsTests: XCTestCase {
         s = miss(miss(miss(s)))
         XCTAssertEqual(R.phase(of: s), .finished(.win(0)))
         XCTAssertEqual(R.scoreboard(of: s).status, "15 rounds played")
+        // The board keeps showing the final turn (seat 1's three misses), not an empty board.
+        XCTAssertEqual(R.boardDarts(s).seat, 1)
+        XCTAssertEqual(R.boardDarts(s).darts.count, 3)
+        XCTAssertEqual(R.dartsLeft(s), 0)
+        XCTAssertEqual(R.validate(R.Move(x: 0, y: 0, h: 60), by: 1, in: s), .illegal("game over"))
 
         var t = newState()
         t.round = R.maxRounds
@@ -222,6 +227,21 @@ final class DartsTests: XCTestCase {
         u.round = R.maxRounds
         u = miss(miss(miss(u)))
         XCTAssertEqual(R.phase(of: u), .turn(1))
+    }
+
+    func testAllMissesEndInADrawAtTheRoundCap() {
+        var s = newState()
+        var darts = 0
+        while case .turn = R.phase(of: s) {
+            s = miss(s)
+            darts += 1
+            if darts > 200 { XCTFail("no round cap"); break }
+        }
+        XCTAssertEqual(darts, R.maxRounds * R.dartsPerTurn * 2)
+        XCTAssertEqual(R.phase(of: s), .finished(.draw))
+        XCTAssertEqual(s.remaining, [301, 301])
+        XCTAssertEqual(s.round, R.maxRounds)
+        XCTAssertEqual(R.scoreboard(of: s).status, "15 rounds played")
     }
 
     // MARK: Validation
@@ -242,6 +262,8 @@ final class DartsTests: XCTestCase {
         XCTAssertFalse(R.validate(R.Move(x: 0, y: 0, h: 0), by: 0, in: s).isOK)
         XCTAssertFalse(R.validate(R.Move(x: 0, y: 0, h: -60), by: 0, in: s).isOK)
         XCTAssertFalse(R.validate(R.Move(x: 0, y: 0, h: 1201), by: 0, in: s).isOK)
+        XCTAssertFalse(R.validate(R.Move(x: Int.max, y: Int.min, h: Int.max), by: 0, in: s).isOK)
+        XCTAssertFalse(R.validate(R.Move(x: 0, y: 0, h: Int.min), by: 0, in: s).isOK)
         // Wrong turn phase: after seat 0's three darts it's seat 1's turn.
         let after = miss(miss(miss(s)))
         XCTAssertFalse(R.validate(ok, by: 0, in: after).isOK)

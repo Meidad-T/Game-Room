@@ -646,6 +646,11 @@ final class DartsStage: GameStage<DartsRules> {
                 self?.finishAnimation()
             }]), withKey: "settle")
         } else {
+            if let result = after.result, !checkout {
+                // Round cap reached: the host's panel names the winner; the board just calls time.
+                popup(result == .draw ? "DRAW!" : "GAME OVER!", at: CGPoint(x: center.x, y: center.y - outer * 0.2),
+                      size: 40, fill: Theme.gold, rise: 30, hold: 1.2, delay: bust ? 0.7 : 0.35)
+            }
             run(.sequence([.wait(forDuration: after.result != nil ? 1.0 : 0.3), .run { [weak self] in
                 self?.finishAnimation()
             }]), withKey: "settle")
@@ -910,7 +915,7 @@ final class DartsStage: GameStage<DartsRules> {
                 ("T20 • 60", Vec2(0, 605), 32, Theme.gold), ("D16 • 32", Vec2(-560, -830), 30, UIColor(hex: 0x7CF0A6)),
                 ("BULL!", Vec2(0, 0), 38, Theme.gold),
                 ("MISS", Vec2(900, 1100), 24, UIColor(white: 0.75, alpha: 1)), ("BUST!", Vec2(500, -420), 40, Theme.danger),
-                ("TON 140!", Vec2(0, -700), 40, Theme.gold)]
+                ("TON 140!", Vec2(0, -700), 40, Theme.gold), ("CHECKOUT!", Vec2(0, 330), 40, Theme.gold)]
             popup("5", at: scenePoint(Vec2(-260, 760)), size: 30, fill: .white, outline: color(for: 1).shade(-0.45), rise: 0, hold: 60)
             for (text, at, size, fill) in samples {
                 popup(text, at: scenePoint(at), size: size, fill: fill, rise: 0, hold: 60)

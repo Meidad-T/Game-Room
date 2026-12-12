@@ -21,8 +21,28 @@ id `darts`, rulesVersion 1, accent 0xE33B4E, sortKey 20, category .sports.
     gloss/chevron, edge-on center flight); dart shadow; reticle; soft dot; ring; outlined glossy popup text; panel.
   - `DartsStage.swift` — full stage (see "Stage" below). `DartsGame.drawIcon` — final icon (red spotlight backdrop,
     board w/o numbers + band dots, big gold dart in the bull, sparkle).
-- Next (stage 3/3, polish): sound? (none in core), maybe a chalkboard prop / lamp, idle "your turn" nudge animation,
-  iPad/landscape check, more bespoke 180 / checkout celebration, reduce per-frame SKShapeNode path churn if needed.
+- Stage 3 (polish + verification): DONE. See `README.md` (rules as implemented, controls, tuning, anti-cheat).
+  - Board fits the screen: band radius `min(0.445 w, 0.33 h)`, surround `DartsArt.surroundScale` = 1.075 (was 0.47 / 1.1,
+    which clipped the surround at the screen edges).
+  - Card: wider (min(w - 32, 320)), result slots on the right (one per dart: "T20" gold / "D16" green / "5" white /
+    "–"; the dart in hand's slot has a seat-colored edge), caption shortens long names with "…" (`setCaption`).
+    Final caption: "NAME CHECKED OUT!" or "FINAL • 15 ROUNDS"; total = that turn's points.
+  - Flight launches on screen under the finger (x from the move's aim, so replays match), big near the camera,
+    flyer z 18 inside dartLayer so it passes over the card.
+  - Single-score popups are white with a seat-colored outline (a white "5" next to the board's "5" was confusing).
+  - Round-cap finish shows "GAME OVER!" / "DRAW!"; `R.boardDarts` now keeps the final turn's darts after the cap
+    (was an empty board + "0" when reopening a finished capped match). Test added.
+  - Robustness: the move's completion is stored in `pendingCompletion`; `finishAnimation()` calls it once.
+    `layoutStage` → `abortAnimation()` mid-animation (iMessage resize) cancels the "preroll"/"settle" actions and
+    calls the completion async, so the host can never hang on a removed flyer. `beginHold` ignores a second touch.
+  - DEBUG flags cached (no UserDefaults read per frame). New flags: `-dartsDemo fx`, `-dartsArea WxH`.
+  - Verified: iPhone SE (375x547 play area) and SE iMessage-expanded (375x470) via `-dartsArea`; everything fits.
+- Ideas for later: sound (none in core yet), iPad/landscape layout, a lamp/chalkboard prop in the empty wall space on
+  tall phones, a bespoke 180 celebration.
+- KNOWN (core, not fixable here): every game's `NOTES.md`/`README.md` is copied to the app bundle root by the
+  synchronized `Shared` folder, so two games with a `NOTES.md` fail the build ("Multiple commands produce …/NOTES.md").
+  The project needs a membership exception for `*.md`. Also the HUD chip squeezes the player name ("Playe…")
+  when the detail is long ("T20 T20 20").
 
 ## Stage (DartsStage)
 - Scene graph: wall (z -10) | world (board z0, bedGlow z1, dartLayer z5: pins + flyer/ghost) — `world` is what shakes |
@@ -78,8 +98,8 @@ offset = A(h) * (0.62 sin(w1 h + p1) + 0.38 sin(w2 h + p2)) per axis (independen
 - `DartsSway.amplitude(ticks:)` is handy for a UI "steadiness" meter (reticle grows/turns red with fatigue).
 
 ## Stage input mapping (implemented in DartsStage, keep it)
-- Layout: number band radius `outer = min(playArea.w * 0.47, playArea.h * 0.33)`, double radius R = outer / 1.32,
-  `ppu = R / 1000` points per unit, board center at (playArea.midX, playArea.minY + 0.60 * playArea.h).
+- Layout: number band radius `outer = min(area.w * 0.445, area.h * 0.33)`, double radius R = outer / 1.32,
+  `ppu = R / 1000` points per unit, board center at (area.midX, area.minY + 0.60 * area.h) (`area` = playArea unless -dartsArea).
 - `aim(forFinger:)`: board = ((p.x - cx)/ppu, (p.y + 70 - cy)/ppu), clamp ±1600, `Fixed.q(_, 1)`.
 - touchesBegan → `beginHold(at:time: touch.timestamp)` (stores sway = sway(seed, state.thrown));
   `update()` computes h = Int((systemUptime - t0) * 60) and draws the reticle at scene(aim + sway.offset(h));
@@ -96,6 +116,8 @@ offset = A(h) * (0.62 sin(w1 h + p1) + 0.38 sin(w2 h + p2)) per axis (independen
 - `-dartsDemo aim` — on the first local turn (0.3 s after input is enabled), starts a hold with the finger 70 pt under T20 and never releases
   (shows the live reticle + sway/fatigue).
 - `-dartsDemo throw` — same, releases after 1.3 s through `endHold` (the touch path) — repeats for each dart.
+- `-dartsDemo fx` — every popup style at once, frozen (fxLayer paused) for art review.
+- `-dartsArea 375x500` — lay out in a smaller bottom-centered rect (blue outline) to check SE / iMessage expanded.
   e.g. `NOBUILD=1 SIM_UDID=... tools/run_lab.sh -game darts -dartsDemo throw -seed 5eed`
 
 ## Rules details

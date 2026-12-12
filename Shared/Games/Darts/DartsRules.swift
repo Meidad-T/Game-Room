@@ -171,10 +171,12 @@ enum DartsRules: GameRules {
     /// True when the match ended by someone reaching exactly 0.
     static func isCheckout(_ state: State) -> Bool { state.result != nil && state.remaining.contains(0) }
 
-    /// The darts that are currently in the board: the active turn's darts (or the winning turn's).
+    /// The darts that are currently in the board: the active turn's darts, the winning (checkout) turn's,
+    /// or — after the round cap — the match's final turn (thrown by `next`, which the cap leaves unchanged).
     static func boardDarts(_ state: State) -> (seat: Seat, darts: [Dart]) {
         if case .win(let w)? = state.result, isCheckout(state) { return (w, state.darts[w]) }
-        if state.result == nil && state.dartInTurn > 0 { return (state.next, state.darts[state.next]) }
+        if state.result != nil { return (state.next, state.darts[state.next]) }
+        if state.dartInTurn > 0 { return (state.next, state.darts[state.next]) }
         return (state.next, [])
     }
 
