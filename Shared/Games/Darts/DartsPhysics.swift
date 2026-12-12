@@ -1,13 +1,17 @@
 import Foundation
 
-// Darts physics: board geometry, scoring, hand sway, scatter and the (cosmetic) flight path.
+// Darts physics: board geometry, scoring, the flick -> landing mapping, scatter and the (cosmetic) flight path.
 //
 // UNITS: "board units". 1000 board units = radius of the OUTER edge of the double ring.
-// x grows to the right, y grows UP (toward the 20), origin = bullseye. Time: hold ticks at 60 Hz.
+// x grows to the right, y grows UP (toward the 20), origin = bullseye.
+// A throw is a FLICK: the release-velocity vector (sx, sy) in 1/1000 of the scene height over `ms` milliseconds
+// (the stage always sends the vector over the last 80 ms). Its slope sx/sy aims sideways, its speed
+// |(sx, sy)| / ms (screen heights per second) aims up/down: a medium flick hits the bull, harder goes up toward
+// the 20, softer drops low.
 //
 // Everything that decides an outcome is pure Swift: integer geometry for rings, DetMath.atan2 for the
-// segment angle, DetMath.sin for the sway curve and SeededRandom for every random parameter. The stage
-// MUST call these same functions (sway(for:dart:), simulateThrow) so what it draws is what apply() scored.
+// segment angle, + - * / squareRoot for the flick mapping and SeededRandom for the scatter. The stage MUST call
+// these same functions (simulateThrow via DartsRules.simulate) so what it draws is what apply() scored.
 
 /// Where a dart landed on the board.
 struct DartsHit: Codable, Equatable {
@@ -47,46 +51,14 @@ struct DartsHit: Codable, Equatable {
     }
 }
 
-/// Per-dart hand-sway curve. Built from the match seed + dart index, so both phones get the same one.
-/// `offset(ticks:)` is what the stage adds to the finger aim live, and what apply() adds at release.
-struct DartsSway: Equatable {
-    // Settle-in: the reticle starts displaced (arm still rising) and glides onto the aim point.
-    var settle: Vec2
-    // Wobble: two sinusoids per axis (slow drift + faster tremor). Angular speeds in rad/tick.
-    var wx1: Double, wx2: Double, px1: Double, px2: Double
-    var wy1: Double, wy2: Double, py1: Double, py2: Double
-
-    /// Wobble amplitude in board units after `h` ticks of holding (steady, then fatigue after ~2.5 s).
-    static func amplitude(ticks h: Int) -> Double {
-        let P = DartsPhysics.self
-        let t = Double(max(0, h)) / P.tickRate
-        guard t > P.fatigueStart else { return P.swayBase }
-        let u = t - P.fatigueStart
-        return min(P.swayMax, P.swayBase + P.fatigueLinear * u + P.fatigueQuad * u * u)
-    }
-
-    /// Settle-in weight: 1 at touch-down, eases to 0 at `settleTicks`.
-    static func settleWeight(ticks h: Int) -> Double {
-        let k = 1.0 - Double(max(0, h)) / Double(DartsPhysics.settleTicks)
-        return k > 0 ? k * k * k : 0
-    }
-
-    /// Sway offset (board units) after holding for `h` ticks.
-    func offset(ticks h: Int) -> Vec2 {
-        let t = Double(max(0, h))
-        let a = DartsSway.amplitude(ticks: h)
-        let sx = 0.62 * DetMath.sin(wx1 * t + px1) + 0.38 * DetMath.sin(wx2 * t + px2)
-        let sy = 0.62 * DetMath.sin(wy1 * t + py1) + 0.38 * DetMath.sin(wy2 * t + py2)
-        return Vec2(sx * a, sy * a) + settle * DartsSway.settleWeight(ticks: h)
-    }
-}
-
 /// Everything that happened to one throw (for apply() and for the stage's animation).
 struct DartsThrow: Equatable {
-    /// Finger aim point (from the move), board units.
+    /// Release speed of the flick, screen heights per second.
+    var speed: Double
+    /// Sideways slope of the stroke (dx / dy), clamped to ±`maxRatio`.
+    var ratio: Double
+    /// Where the flick sends the dart before the scatter (board units).
     var aim: Vec2
-    /// Hand sway at release.
-    var sway: Vec2
     /// Small seeded release scatter.
     var scatter: Vec2
     /// Where the dart sticks (quantized to whole board units — scoring uses exactly this point).
@@ -94,8 +66,6 @@ struct DartsThrow: Equatable {
     var y: Int
     var hit: DartsHit
     var landing: Vec2 { Vec2(Double(x), Double(y)) }
-    /// Point the reticle showed at release (aim + sway) — what the player saw.
-    var reticle: Vec2 { aim + sway }
 }
 
 /// One sample of the (cosmetic, but deterministic) flight animation.
@@ -129,38 +99,42 @@ enum DartsPhysics {
 
     // MARK: Input limits (validated)
 
-    static let maxAim = 1600
-    static let minHold = 6
-    static let maxHold = 1200
+    /// Sideways swipe component (1/1000 scene height), + = right.
+    static let sxRange = -1500...1500
+    /// Upward swipe component (1/1000 scene height); must go up.
+    static let syRange = 30...1500
+    /// Duration the swipe vector was measured over (ms). The stage always sends `flickMs`.
+    static let msRange = 20...1500
+    /// Fastest finger: 20 screen heights per second (|(sx, sy)| / ms <= 20).
+    static let maxFlickSpeed = 20
+    /// The stage measures the release velocity over this window and sends it as (sx, sy, ms = flickMs).
+    static let flickMs = 80
 
-    // MARK: Sway / scatter tuning
+    // MARK: Flick -> aim mapping (changing any of these changes outcomes: bump rulesVersion)
 
-    static let tickRate = 60.0
-    /// Steady wobble amplitude (board units) for the first `fatigueStart` seconds.
-    static let swayBase = 30.0
-    static let fatigueStart = 2.5
-    static let fatigueLinear = 16.0     // + units per second after fatigueStart
-    static let fatigueQuad = 10.0       // + units per second^2 after fatigueStart
-    static let swayMax = 280.0
-    /// Settle-in: initial offset magnitude range and how long it takes to glide in.
-    static let settleMin = 55.0
-    static let settleMax = 100.0
-    static let settleTicks = 36
-    /// Slow drift / fast tremor frequencies (Hz).
-    static let driftHz = (0.32, 0.55)
-    static let tremorHz = (1.05, 1.60)
-    /// Release scatter: triangular distribution in [-scatter, scatter] per axis.
+    /// Release speed (screen heights / s) that lands on the bull's height.
+    static let idealSpeed = 3.0
+    /// Vertical reach: y = u * gainY (outer-double radii) with u = (p - 1) / (p + 1), p = speed / idealSpeed.
+    static let gainY = 2.0
+    /// Sideways reach: x = (sx / sy) * gainX (outer-double radii). ~5 degrees of stroke angle ≈ one segment at T20.
+    static let gainX = 2.0
+    /// Slope clamp (≈ 39 degrees off vertical): keeps even wild flicks on screen (|x| <= 1.6 radii).
+    static let maxRatio = 0.8
+    /// Vertical clamp (radii) — only reachable with forged slow durations; keeps landings near the board.
+    static let maxDrop = 1.6
+    /// Release scatter: triangular distribution in [-scatter, scatter] per axis (board units, 2% of the radius).
     static let scatter = 20.0
 
     // MARK: Flight (cosmetic, for the stage)
 
+    static let tickRate = 60.0
     static let flightTicks = 18                 // 0.3 s at 60 Hz
     static let flightArc = 140.0                // board units of lift at the peak
-    static let flightStartScale = 2.6
+    /// Largest draw scale of the dart in hand / at release, relative to a stuck dart (near the camera).
+    static let flightStartScale = 1.6
 
     // MARK: Random streams
 
-    static func swayStream(_ dart: Int) -> UInt64 { 0xDA27_5A00_0000 &+ UInt64(dart) }
     static func scatterStream(_ dart: Int) -> UInt64 { 0xDA27_5C00_0000 &+ UInt64(dart) }
 
     // MARK: Scoring
@@ -208,21 +182,57 @@ enum DartsPhysics {
         }
     }
 
-    // MARK: Sway + scatter
+    // MARK: Flick + scatter
 
-    /// The sway curve for the `dart`-th dart of the match (0-based, counts both players' darts).
-    static func sway(seed: MatchSeed, dart: Int) -> DartsSway {
-        var r = SeededRandom(seed: seed, stream: swayStream(dart))
-        let tick = DetMath.twoPi / tickRate        // rad/tick for 1 Hz
-        let mag = r.double(settleMin, settleMax)
-        let dir = -DetMath.halfPi + r.jitter(0.9)  // mostly from below: the arm rising into the throw
-        let settle = Vec2(DetMath.cos(dir) * mag, DetMath.sin(dir) * mag)
-        return DartsSway(
-            settle: settle,
-            wx1: r.double(driftHz.0, driftHz.1) * tick, wx2: r.double(tremorHz.0, tremorHz.1) * tick,
-            px1: r.double(0, DetMath.twoPi), px2: r.double(0, DetMath.twoPi),
-            wy1: r.double(driftHz.0, driftHz.1) * tick, wy2: r.double(tremorHz.0, tremorHz.1) * tick,
-            py1: r.double(0, DetMath.twoPi), py2: r.double(0, DetMath.twoPi))
+    /// Where a flick sends the dart (board units), before the scatter.
+    /// `speed` = |(sx, sy)| / ms in screen heights per second, `ratio` = clamp(sx / sy).
+    static func aim(sx: Int, sy: Int, ms: Int) -> (aim: Vec2, speed: Double, ratio: Double) {
+        let fx = Double(sx), fy = Double(max(1, sy)), t = Double(max(1, ms))
+        let ratio = DetMath.clamp(fx / fy, -maxRatio, maxRatio)
+        let speed = (fx * fx + fy * fy).squareRoot() / t
+        let p = speed / idealSpeed
+        let u = (p - 1) / (p + 1)
+        let x = ratio * gainX
+        let y = DetMath.clamp(u * gainY, -maxDrop, maxDrop)
+        return (Vec2(x * unitsPerRadius, y * unitsPerRadius), speed, ratio)
+    }
+
+    /// The flick (slope, release speed in screen heights / s) whose noise-free aim is `target` (board units).
+    /// Exact inverse of `aim` inside the reachable range.
+    static func flick(toward target: Vec2) -> (ratio: Double, speed: Double) {
+        let ratio = DetMath.clamp(target.x / unitsPerRadius / gainX, -maxRatio, maxRatio)
+        let u = DetMath.clamp(target.y / unitsPerRadius / gainY, -0.95, 0.95)
+        let p = (1 + u) / (1 - u)
+        return (ratio, p * idealSpeed)
+    }
+
+    /// Quantized, always-valid swipe (sx, sy, ms = flickMs) for a stroke slope and release speed (screen heights / s).
+    static func swipe(ratio: Double, speed: Double) -> (sx: Int, sy: Int, ms: Int) {
+        let ms = flickMs
+        let r = DetMath.clamp(ratio.isFinite ? ratio : 0, -maxRatio, maxRatio)
+        let s = DetMath.clamp(speed.isFinite ? speed : idealSpeed, 0, Double(maxFlickSpeed))
+        let len = s * Double(ms)
+        let dy = len / (1 + r * r).squareRoot()
+        return clampSwipe(sx: r * dy, sy: dy, ms: ms)
+    }
+
+    /// Rounds a swipe vector (1/1000 scene heights) into the validated ranges, scaling it down if it is faster
+    /// than a finger. Used by the stage (real flicks) and the bot.
+    static func clampSwipe(sx rawX: Double, sy rawY: Double, ms: Int) -> (sx: Int, sy: Int, ms: Int) {
+        let t = min(msRange.upperBound, max(msRange.lowerBound, ms))
+        var x = rawX.isFinite ? DetMath.clamp(rawX, Double(sxRange.lowerBound), Double(sxRange.upperBound)) : 0
+        var y = rawY.isFinite ? DetMath.clamp(rawY, Double(syRange.lowerBound), Double(syRange.upperBound))
+                              : Double(syRange.lowerBound)
+        let maxLen = Double(maxFlickSpeed * t)
+        let len = (x * x + y * y).squareRoot()
+        if len > maxLen { x *= maxLen / len; y *= maxLen / len }
+        var sx = Int(x.rounded()), sy = max(syRange.lowerBound, Int(y.rounded()))
+        // Rounding may poke just past the finger limit: trim the larger component (all values <= 1500 here).
+        let lim2 = maxFlickSpeed * t * maxFlickSpeed * t
+        while sx * sx + sy * sy > lim2 {
+            if sy > syRange.lowerBound && sy >= Int(sx.magnitude) { sy -= 1 } else if sx != 0 { sx += sx > 0 ? -1 : 1 } else { break }
+        }
+        return (sx, sy, t)
     }
 
     /// Small release scatter for the `dart`-th dart (triangular, ±`scatter` per axis).
@@ -234,13 +244,13 @@ enum DartsPhysics {
     }
 
     /// THE throw simulation. apply() uses it; the stage re-runs it to animate the same landing.
-    static func simulateThrow(x: Int, y: Int, h: Int, seed: MatchSeed, dart: Int) -> DartsThrow {
-        let aim = Vec2(Double(x), Double(y))
-        let sw = sway(seed: seed, dart: dart).offset(ticks: h)
+    /// `dart` = darts thrown in the match so far (selects the scatter stream).
+    static func simulateThrow(sx: Int, sy: Int, ms: Int, seed: MatchSeed, dart: Int) -> DartsThrow {
+        let a = aim(sx: sx, sy: sy, ms: ms)
         let sc = scatter(seed: seed, dart: dart)
-        let p = aim + sw + sc
+        let p = a.aim + sc
         let lx = Int(p.x.rounded()), ly = Int(p.y.rounded())
-        return DartsThrow(aim: aim, sway: sw, scatter: sc, x: lx, y: ly, hit: score(x: lx, y: ly))
+        return DartsThrow(speed: a.speed, ratio: a.ratio, aim: a.aim, scatter: sc, x: lx, y: ly, hit: score(x: lx, y: ly))
     }
 
     // MARK: Flight path (cosmetic)

@@ -11,13 +11,29 @@ final class DartsTests: XCTestCase {
         R.newMatch(MatchSetup(seed: seed ?? self.seed, seats: 2))
     }
 
-    /// The raw input that lands (within rounding) on `target` for the next dart of `state`:
-    /// the finger compensates the sway and the scatter exactly (only possible in tests — the scatter is unseen).
-    private func move(toHit target: Vec2, in state: R.State, h: Int = 90) -> R.Move {
-        let sw = P.sway(seed: state.seed, dart: state.thrown).offset(ticks: h)
-        let sc = P.scatter(seed: state.seed, dart: state.thrown)
-        let a = target - sw - sc
-        return R.Move(x: Fixed.q(a.x, 1), y: Fixed.q(a.y, 1), h: h)
+    /// A legal straight flick (used where only the turn/game checks matter).
+    private let anyFlick = R.Move(sx: 0, sy: 240, ms: 80)
+
+    /// True when the swipe fields are in range (state-independent part of validate).
+    private func inRange(_ m: R.Move) -> Bool { R.validate(m, by: 0, in: newState()) == .ok }
+
+    /// The best quantized flick whose landing for the next dart of `state` is closest to `target`.
+    /// `cheat` compensates the hidden scatter exactly (only possible in tests); otherwise it's the noise-free flick.
+    private func move(toHit target: Vec2, in state: R.State, cheat: Bool = true) -> R.Move {
+        let sc = cheat ? P.scatter(seed: state.seed, dart: state.thrown) : .zero
+        let f = P.flick(toward: target - sc)
+        let w = P.swipe(ratio: f.ratio, speed: f.speed)
+        var best = R.Move(sx: w.sx, sy: w.sy, ms: w.ms), bestD = Double.infinity
+        for dx in -3...3 {
+            for dy in -3...3 {
+                let m = R.Move(sx: w.sx + dx, sy: w.sy + dy, ms: w.ms)
+                guard inRange(m) else { continue }
+                let p = cheat ? R.simulate(m, in: state).landing : P.aim(sx: m.sx, sy: m.sy, ms: m.ms).aim
+                let d = (p - target).length
+                if d < bestD { bestD = d; best = m }
+            }
+        }
+        return best
     }
 
     private func throwAt(_ n: Int, _ m: Int, _ state: R.State) -> R.State {
@@ -183,8 +199,8 @@ final class DartsTests: XCTestCase {
         XCTAssertEqual(R.boardDarts(s).seat, 1)
         XCTAssertEqual(R.boardDarts(s).darts.count, 1)
         // No more moves.
-        XCTAssertEqual(R.validate(R.Move(x: 0, y: 0, h: 60), by: 1, in: s), .illegal("game over"))
-        XCTAssertEqual(R.validate(R.Move(x: 0, y: 0, h: 60), by: 0, in: s), .illegal("game over"))
+        XCTAssertEqual(R.validate(anyFlick, by: 1, in: s), .illegal("game over"))
+        XCTAssertEqual(R.validate(anyFlick, by: 0, in: s), .illegal("game over"))
     }
 
     func testCheckoutOnThirdDartNoDoubleOutNeeded() {
@@ -211,7 +227,7 @@ final class DartsTests: XCTestCase {
         XCTAssertEqual(R.boardDarts(s).seat, 1)
         XCTAssertEqual(R.boardDarts(s).darts.count, 3)
         XCTAssertEqual(R.dartsLeft(s), 0)
-        XCTAssertEqual(R.validate(R.Move(x: 0, y: 0, h: 60), by: 1, in: s), .illegal("game over"))
+        XCTAssertEqual(R.validate(anyFlick, by: 1, in: s), .illegal("game over"))
 
         var t = newState()
         t.round = R.maxRounds
@@ -244,26 +260,155 @@ final class DartsTests: XCTestCase {
         XCTAssertEqual(R.scoreboard(of: s).status, "15 rounds played")
     }
 
+    // MARK: Flick -> landing mapping
+
+    func testStraightMediumFlickHitsTheBull() {
+        // 240/1000 of the screen over 80 ms = 3 screen heights per second = idealSpeed: dead center.
+        let a = P.aim(sx: 0, sy: 240, ms: 80)
+        XCTAssertEqual(a.speed, P.idealSpeed, accuracy: 1e-12)
+        XCTAssertEqual(a.aim.x, 0, accuracy: 1e-9)
+        XCTAssertEqual(a.aim.y, 0, accuracy: 1e-9)
+        // Only the small scatter remains: always in the bull.
+        for k in 0..<200 {
+            var s = newState(MatchSeed(UInt64(k) &* 7919 &+ 3))
+            s.thrown = k % 45
+            let t = R.simulate(R.Move(sx: 0, sy: 240, ms: 80), in: s)
+            XCTAssertTrue(t.hit.isBull, "seed \(k): \(t.x),\(t.y)")
+            XCTAssertLessThanOrEqual(abs(t.scatter.x), P.scatter)
+            XCTAssertLessThanOrEqual(abs(t.scatter.y), P.scatter)
+        }
+        // Speed is |v| / ms: the same flick measured over twice the time with twice the vector lands the same.
+        XCTAssertEqual(P.aim(sx: 30, sy: 480, ms: 160).aim, P.aim(sx: 15, sy: 240, ms: 80).aim)
+    }
+
+    func testHarderFlicksGoHigherSofterFlicksDropLow() {
+        var last = -Double.infinity
+        for sy in stride(from: 30, through: 1500, by: 5) {
+            let y = P.aim(sx: 0, sy: sy, ms: 80).aim.y
+            XCTAssertGreaterThan(y, last, "monotonic at sy \(sy)")
+            last = y
+        }
+        // 1 screen height / s (a third of the ideal): u = -0.5 -> one radius low (the bottom double).
+        XCTAssertEqual(P.aim(sx: 0, sy: 80, ms: 80).aim.y, -1000, accuracy: 1e-9)
+        XCTAssertEqual(P.score(x: 0, y: -976), DartsHit(n: 3, m: 2))
+        // A harder flick (~5.6 sh/s) reaches the treble 20, ~8.7 sh/s the double 20, harder goes over the top.
+        let t20 = P.flick(toward: P.target(n: 20, m: 3))
+        XCTAssertEqual(t20.ratio, 0, accuracy: 1e-12)
+        XCTAssertEqual(t20.speed, 5.6, accuracy: 0.1)
+        XCTAssertEqual(P.flick(toward: P.target(n: 20, m: 2)).speed, 8.7, accuracy: 0.15)
+        let hard = P.aim(sx: 0, sy: 1500, ms: 80)
+        XCTAssertTrue(P.score(x: 0, y: Int(hard.aim.y)).isMiss)
+        XCTAssertLessThanOrEqual(hard.aim.y, Double(P.maxDrop) * 1000)
+        // The softest legal flick sticks in the wall below the board.
+        XCTAssertLessThan(P.aim(sx: 0, sy: 30, ms: 80).aim.y, -Double(P.boardEdge))
+    }
+
+    func testFlickAngleAimsSideways() {
+        var last = -Double.infinity
+        for sx in stride(from: -190, through: 190, by: 5) {
+            let x = P.aim(sx: sx, sy: 240, ms: 80).aim.x
+            XCTAssertGreaterThan(x, last)
+            XCTAssertEqual(x > 0, sx > 0)
+            last = x
+        }
+        XCTAssertEqual(P.aim(sx: 60, sy: 240, ms: 80).aim.x, 500, accuracy: 1e-9)       // slope 0.25 * gain 2
+        // At the treble-20 speed: straight = 20, ~2 degrees still 20, ~5 degrees = the neighbour segment.
+        func seg(_ degrees: Double) -> Int {
+            let w = P.swipe(ratio: Foundation.tan(degrees * .pi / 180), speed: 5.6)
+            let a = P.aim(sx: w.sx, sy: w.sy, ms: w.ms).aim
+            return P.segment(x: Int(a.x.rounded()), y: Int(a.y.rounded()))
+        }
+        XCTAssertEqual(seg(0), 20)
+        XCTAssertEqual(seg(2), 20)
+        XCTAssertEqual(seg(-2), 20)
+        XCTAssertEqual(seg(5), 1)
+        XCTAssertEqual(seg(-5), 5)
+        // Wild sideways flicks are clamped (they stay on screen) and miss.
+        let wild = P.aim(sx: 1500, sy: 300, ms: 80)
+        XCTAssertEqual(wild.ratio, P.maxRatio)
+        XCTAssertEqual(wild.aim.x, P.maxRatio * P.gainX * 1000, accuracy: 1e-9)
+        XCTAssertTrue(P.score(x: Int(wild.aim.x), y: Int(wild.aim.y)).isMiss)
+    }
+
+    func testInverseMappingRoundTrips() {
+        for n in P.segments + [25] {
+            for m in (n == 25 ? [1, 2] : [1, 2, 3]) {
+                let target = P.target(n: n, m: m)
+                let f = P.flick(toward: target)
+                let w = P.swipe(ratio: f.ratio, speed: f.speed)
+                let mv = R.Move(sx: w.sx, sy: w.sy, ms: w.ms)
+                XCTAssertTrue(inRange(mv), "\(n)x\(m) -> \(mv)")
+                let a = P.aim(sx: w.sx, sy: w.sy, ms: w.ms).aim
+                XCTAssertLessThan((a - target).length, 16, "\(n)x\(m)")
+                XCTAssertEqual(P.score(x: Int(a.x.rounded()), y: Int(a.y.rounded())), DartsHit(n: n, m: m))
+            }
+        }
+        // swipe() always returns a legal move, even for silly inputs.
+        for (r, sp) in [(0.0, 0.0), (5.0, 50.0), (-5.0, 1e9), (.nan, .nan), (0.3, -.infinity), (0.0, 20.0)] {
+            let w = P.swipe(ratio: r, speed: sp)
+            XCTAssertTrue(inRange(R.Move(sx: w.sx, sy: w.sy, ms: w.ms)), "\(r) \(sp)")
+        }
+        // clampSwipe scales a too-fast vector down to the finger limit.
+        let c = P.clampSwipe(sx: 3000, sy: 3000, ms: 80)
+        XCTAssertTrue(inRange(R.Move(sx: c.sx, sy: c.sy, ms: c.ms)))
+        XCTAssertEqual(c.sx, c.sy)
+    }
+
+    func testStageTurnsAFlickIntoTheMove() {
+        // A straight flick released at 3 scene heights per second -> (0, 240, 80): the bull.
+        let stage = DartsStage(size: CGSize(width: 390, height: 800))
+        let f = FlickTracker.Flick(direction: CGVector(dx: 0, dy: 1), speed: 2400, start: .zero, end: CGPoint(x: 0, y: 150),
+                                   length: 150, duration: 0.1, trigger: .lift)
+        XCTAssertEqual(stage.move(for: f), R.Move(sx: 0, sy: 240, ms: 80))
+        // Same flick on a smaller screen (same screen heights / s) = same move: fair across phone sizes.
+        let small = DartsStage(size: CGSize(width: 320, height: 500))
+        let g = FlickTracker.Flick(direction: CGVector(dx: 0.6, dy: 0.8), speed: 1500, start: .zero, end: CGPoint(x: 60, y: 80),
+                                   length: 100, duration: 0.1, trigger: .cancelled)
+        XCTAssertEqual(small.move(for: g), R.Move(sx: 144, sy: 192, ms: 80))
+        // Absurdly fast: clamped to a legal move.
+        let fast = FlickTracker.Flick(direction: CGVector(dx: 0, dy: 1), speed: 1e7, start: .zero, end: CGPoint(x: 0, y: 150),
+                                      length: 150, duration: 0.01, trigger: .autoRelease)
+        XCTAssertTrue(inRange(stage.move(for: fast)))
+    }
+
     // MARK: Validation
 
     func testValidateRejections() {
         let s = newState()
-        let ok = R.Move(x: 0, y: 600, h: 90)
+        let ok = anyFlick
         XCTAssertEqual(R.validate(ok, by: 0, in: s), .ok)
-        XCTAssertEqual(R.validate(R.Move(x: 1600, y: -1600, h: 6), by: 0, in: s), .ok)
-        XCTAssertEqual(R.validate(R.Move(x: -1600, y: 1600, h: 1200), by: 0, in: s), .ok)
+        XCTAssertEqual(R.validate(R.Move(sx: -1500, sy: 30, ms: 1500), by: 0, in: s), .ok)
+        XCTAssertEqual(R.validate(R.Move(sx: 1500, sy: 1500, ms: 1500), by: 0, in: s), .ok)
+        XCTAssertEqual(R.validate(R.Move(sx: 0, sy: 30, ms: 20), by: 0, in: s), .ok)
+        XCTAssertEqual(R.validate(R.Move(sx: 0, sy: 1500, ms: 75), by: 0, in: s), .ok)        // exactly 20 sh/s
+        XCTAssertFalse(R.validate(R.Move(sx: 1, sy: 1500, ms: 75), by: 0, in: s).isOK, "faster than a finger")
+        XCTAssertFalse(R.validate(R.Move(sx: 0, sy: 1500, ms: 74), by: 0, in: s).isOK, "faster than a finger")
+        XCTAssertFalse(R.validate(R.Move(sx: 1000, sy: 1000, ms: 70), by: 0, in: s).isOK, "faster than a finger")
         XCTAssertFalse(R.validate(ok, by: 1, in: s).isOK, "wrong seat")
-        XCTAssertFalse(R.validate(R.Move(x: 1601, y: 0, h: 90), by: 0, in: s).isOK)
-        XCTAssertFalse(R.validate(R.Move(x: -1601, y: 0, h: 90), by: 0, in: s).isOK)
-        XCTAssertFalse(R.validate(R.Move(x: 0, y: 1601, h: 90), by: 0, in: s).isOK)
-        XCTAssertFalse(R.validate(R.Move(x: 0, y: -1601, h: 90), by: 0, in: s).isOK)
-        XCTAssertFalse(R.validate(R.Move(x: 0, y: Int.min, h: 90), by: 0, in: s).isOK)
-        XCTAssertFalse(R.validate(R.Move(x: 0, y: 0, h: 5), by: 0, in: s).isOK)
-        XCTAssertFalse(R.validate(R.Move(x: 0, y: 0, h: 0), by: 0, in: s).isOK)
-        XCTAssertFalse(R.validate(R.Move(x: 0, y: 0, h: -60), by: 0, in: s).isOK)
-        XCTAssertFalse(R.validate(R.Move(x: 0, y: 0, h: 1201), by: 0, in: s).isOK)
-        XCTAssertFalse(R.validate(R.Move(x: Int.max, y: Int.min, h: Int.max), by: 0, in: s).isOK)
-        XCTAssertFalse(R.validate(R.Move(x: 0, y: 0, h: Int.min), by: 0, in: s).isOK)
+        XCTAssertFalse(R.validate(R.Move(sx: 1501, sy: 240, ms: 80), by: 0, in: s).isOK)
+        XCTAssertFalse(R.validate(R.Move(sx: -1501, sy: 240, ms: 80), by: 0, in: s).isOK)
+        XCTAssertFalse(R.validate(R.Move(sx: 0, sy: 29, ms: 80), by: 0, in: s).isOK)
+        XCTAssertFalse(R.validate(R.Move(sx: 0, sy: 0, ms: 80), by: 0, in: s).isOK)
+        XCTAssertFalse(R.validate(R.Move(sx: 0, sy: -240, ms: 80), by: 0, in: s).isOK, "downward flick")
+        XCTAssertFalse(R.validate(R.Move(sx: 0, sy: 1501, ms: 1500), by: 0, in: s).isOK)
+        XCTAssertFalse(R.validate(R.Move(sx: 0, sy: 240, ms: 19), by: 0, in: s).isOK)
+        XCTAssertFalse(R.validate(R.Move(sx: 0, sy: 240, ms: 0), by: 0, in: s).isOK)
+        XCTAssertFalse(R.validate(R.Move(sx: 0, sy: 240, ms: -80), by: 0, in: s).isOK)
+        XCTAssertFalse(R.validate(R.Move(sx: 0, sy: 240, ms: 1501), by: 0, in: s).isOK)
+        // Hostile extremes in every field (must not trap: abs(Int.min) / Int overflow would crash the receiver).
+        let extremes = [Int.min, Int.min + 1, -Int(Int32.max), Int(Int32.max), 999_999_999, Int.max - 1, Int.max]
+        for e in extremes {
+            XCTAssertFalse(R.validate(R.Move(sx: e, sy: 240, ms: 80), by: 0, in: s).isOK, "sx \(e)")
+            XCTAssertFalse(R.validate(R.Move(sx: 0, sy: e, ms: 80), by: 0, in: s).isOK, "sy \(e)")
+            XCTAssertFalse(R.validate(R.Move(sx: 0, sy: 240, ms: e), by: 0, in: s).isOK, "ms \(e)")
+            XCTAssertFalse(R.validate(R.Move(sx: e, sy: e, ms: e), by: 0, in: s).isOK, "all \(e)")
+        }
+        for e in [-1, 0] {
+            XCTAssertFalse(R.validate(R.Move(sx: 0, sy: e, ms: 80), by: 0, in: s).isOK, "sy \(e)")
+            XCTAssertFalse(R.validate(R.Move(sx: 0, sy: 240, ms: e), by: 0, in: s).isOK, "ms \(e)")
+        }
+        XCTAssertFalse(R.validate(R.Move(sx: Int.max, sy: Int.min, ms: Int.max), by: 0, in: s).isOK)
+        XCTAssertFalse(R.validate(R.Move(sx: Int.min, sy: Int.max, ms: Int.min), by: 0, in: s).isOK)
         // Wrong turn phase: after seat 0's three darts it's seat 1's turn.
         let after = miss(miss(miss(s)))
         XCTAssertFalse(R.validate(ok, by: 0, in: after).isOK)
@@ -275,86 +420,82 @@ final class DartsTests: XCTestCase {
     }
 
     func testMoveWireKeys() throws {
-        let json = String(data: try JSONEncoder().encode(R.Move(x: -12, y: 605, h: 90)), encoding: .utf8) ?? ""
+        let json = String(data: try JSONEncoder().encode(R.Move(sx: -12, sy: 448, ms: 80)), encoding: .utf8) ?? ""
         let back = try JSONDecoder().decode(R.Move.self, from: Data(json.utf8))
-        XCTAssertEqual(back, R.Move(x: -12, y: 605, h: 90))
-        XCTAssertTrue(json.contains("\"h\":90"))
+        XCTAssertEqual(back, R.Move(sx: -12, sy: 448, ms: 80))
+        XCTAssertTrue(json.contains("\"sx\":-12"))
+        XCTAssertTrue(json.contains("\"ms\":80"))
     }
 
     // MARK: Determinism
 
     func testSimulationIsDeterministic() {
         let s = newState()
-        let mv = R.Move(x: 13, y: 598, h: 117)
+        let mv = R.Move(sx: 13, sy: 431, ms: 80)
         XCTAssertEqual(R.simulate(mv, in: s), R.simulate(mv, in: s))
         XCTAssertEqual(R.apply(mv, by: 0, to: s), R.apply(mv, by: 0, to: s))
-        XCTAssertEqual(P.sway(seed: seed, dart: 4), P.sway(seed: seed, dart: 4))
-        XCTAssertNotEqual(P.sway(seed: seed, dart: 4), P.sway(seed: seed, dart: 5))
-        XCTAssertNotEqual(P.sway(seed: seed, dart: 0), P.sway(seed: MatchSeed(0xDA27_0002), dart: 0))
-        // The stage's per-tick reticle uses the same curve apply() uses.
-        let sw = P.sway(seed: s.seed, dart: s.thrown)
+        XCTAssertEqual(P.scatter(seed: seed, dart: 4), P.scatter(seed: seed, dart: 4))
+        XCTAssertNotEqual(P.scatter(seed: seed, dart: 4), P.scatter(seed: seed, dart: 5))
+        XCTAssertNotEqual(P.scatter(seed: seed, dart: 0), P.scatter(seed: MatchSeed(0xDA27_0002), dart: 0))
+        // Landing = round(aim + scatter of this dart index); apply stores exactly that point.
         let t = R.simulate(mv, in: s)
-        XCTAssertEqual(t.sway, sw.offset(ticks: mv.h))
-        XCTAssertEqual(t.reticle, Vec2(13, 598) + sw.offset(ticks: mv.h))
+        let p = P.aim(sx: 13, sy: 431, ms: 80).aim + P.scatter(seed: s.seed, dart: s.thrown)
+        XCTAssertEqual(t.x, Int(p.x.rounded()))
+        XCTAssertEqual(t.y, Int(p.y.rounded()))
+        let after = R.apply(mv, by: 0, to: s)
+        XCTAssertEqual(after.darts[0].last.map { [$0.x, $0.y, $0.n, $0.m] }, [t.x, t.y, t.hit.n, t.hit.m])
+        // The next dart uses the next scatter stream.
+        XCTAssertEqual(R.simulate(mv, in: after).scatter, P.scatter(seed: s.seed, dart: 1))
     }
 
     /// Frozen outcome. If this fails, old matches would replay differently: bump rulesVersion.
     func testGoldenThrow() {
         let s = newState(MatchSeed(0x5EED))
-        let t = R.simulate(R.Move(x: 0, y: 605, h: 90), in: s)
-        print("DARTS-GOLDEN:", t.x, t.y, t.hit, t.sway, t.scatter)
+        let t = R.simulate(R.Move(sx: 0, sy: 448, ms: 80), in: s)
+        print("DARTS-GOLDEN:", t.x, t.y, t.hit, t.aim, t.scatter)
         XCTAssertEqual(t.x, DartsTests.goldenX)
         XCTAssertEqual(t.y, DartsTests.goldenY)
         XCTAssertEqual(t.hit, DartsTests.goldenHit)
-        let s2 = R.apply(R.Move(x: -210, y: 330, h: 400), by: 0, to: R.apply(R.Move(x: 0, y: 605, h: 90), by: 0, to: s))
+        let s2 = R.apply(R.Move(sx: -40, sy: 251, ms: 80), by: 0, to: R.apply(R.Move(sx: 0, sy: 448, ms: 80), by: 0, to: s))
         print("DARTS-GOLDEN2:", s2.darts[0].map { "\($0.x),\($0.y),\($0.n)x\($0.m)" }, s2.remaining)
         XCTAssertEqual(s2.darts[0].map { [$0.x, $0.y, $0.n, $0.m] }, DartsTests.golden2)
     }
 
-    static let goldenX = -23
-    static let goldenY = 621
+    static let goldenX = 2
+    static let goldenY = 608
     static let goldenHit = DartsHit(n: 20, m: 3)
-    static let golden2: [[Int]] = [[-23, 621, 20, 3], [-161, 369, 5, 1]]
+    static let golden2: [[Int]] = [[2, 608, 20, 3], [-321, 66, 14, 1]]
 
     // MARK: Physics sanity
 
-    func testSwayShape() {
-        for k in 0..<50 {
-            let sw = P.sway(seed: MatchSeed(UInt64(k) &* 7919 &+ 3), dart: k)
-            let m0 = sw.settle.length
-            XCTAssertTrue(m0 >= P.settleMin && m0 <= P.settleMax)
-            XCTAssertLessThan(sw.settle.y, 0, "settle-in comes from below")
-            for h in stride(from: P.settleTicks, through: 150, by: 3) {
-                let o = sw.offset(ticks: h)
-                XCTAssertLessThanOrEqual(abs(o.x), P.swayBase + 1e-9)
-                XCTAssertLessThanOrEqual(abs(o.y), P.swayBase + 1e-9)
-            }
-            // Continuous: no jumps bigger than a few units per tick in the steady window.
-            for h in 0..<150 {
-                XCTAssertLessThan((sw.offset(ticks: h + 1) - sw.offset(ticks: h)).length, 12)
-            }
-        }
-        XCTAssertEqual(DartsSway.amplitude(ticks: 0), P.swayBase)
-        XCTAssertEqual(DartsSway.amplitude(ticks: 150), P.swayBase)
-        XCTAssertGreaterThan(DartsSway.amplitude(ticks: 240), P.swayBase * 2)
-        XCTAssertGreaterThan(DartsSway.amplitude(ticks: 300), DartsSway.amplitude(ticks: 240))
-        XCTAssertEqual(DartsSway.amplitude(ticks: 1200), P.swayMax)
-    }
-
-    func testPerfectReleaseHitsTreble20AndWallMisses() {
+    func testNoiseFreeTrebleFlickHitsT20AndWildFlicksMiss() {
         for k in 0..<200 {
             var s = newState(MatchSeed(UInt64(k) &* 104_729 &+ 11))
             s.thrown = k % 40
-            // Finger compensates the visible sway exactly; only the hidden scatter remains (<= 20 units).
-            let h = 60 + k % 90
-            let sw = P.sway(seed: s.seed, dart: s.thrown).offset(ticks: h)
-            let aim = P.target(n: 20, m: 3) - sw
-            let t = R.simulate(R.Move(x: Fixed.q(aim.x, 1), y: Fixed.q(aim.y, 1), h: h), in: s)
-            XCTAssertEqual(t.hit, DartsHit(n: 20, m: 3), "seed \(k)")
-            XCTAssertLessThanOrEqual(abs(t.scatter.x), P.scatter)
-            // Aiming at the wall always misses.
-            let wall = R.simulate(R.Move(x: 0, y: 1500, h: h), in: s)
-            XCTAssertTrue(wall.hit.isMiss)
+            // The best noise-free flick at the T20 center; only the hidden scatter (<= 20 units) remains.
+            let mv = move(toHit: P.target(n: 20, m: 3), in: s, cheat: false)
+            let t = R.simulate(mv, in: s)
+            XCTAssertEqual(t.hit, DartsHit(n: 20, m: 3), "seed \(k): \(mv) -> \(t.x),\(t.y)")
+            // Over the top, into the floor, far sideways: the wall.
+            for wild in [R.Move(sx: 0, sy: 1500, ms: 80), R.Move(sx: 0, sy: 30, ms: 80), R.Move(sx: 1500, sy: 300, ms: 80),
+                         R.Move(sx: -400, sy: 240, ms: 80)] {
+                XCTAssertTrue(R.simulate(wild, in: s).hit.isMiss, "\(wild)")
+            }
+        }
+    }
+
+    func testEveryLegalMoveLandsNearTheBoard() {
+        let s = newState()
+        let lim = Int(P.maxDrop * 1000) + Int(P.scatter) + 1
+        for sx in [-1500, -700, 0, 700, 1500] {
+            for sy in [30, 31, 240, 800, 1500] {
+                for ms in [20, 75, 80, 300, 1500] {
+                    let mv = R.Move(sx: sx, sy: sy, ms: ms)
+                    guard R.validate(mv, by: 0, in: s) == .ok else { continue }
+                    let t = R.simulate(mv, in: s)
+                    XCTAssertTrue(t.x >= -lim && t.x <= lim && t.y >= -lim && t.y <= lim, "\(mv) -> \(t.x),\(t.y)")
+                }
+            }
         }
     }
 

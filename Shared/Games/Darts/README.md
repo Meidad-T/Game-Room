@@ -1,9 +1,9 @@
 # Darts (301)
 
-`id "darts"` · category `.sports` · accent `0xE33B4E` · sortKey 20 · rulesVersion 1
+`id "darts"` · category `.sports` · accent `0xE33B4E` · sortKey 20 · rulesVersion 2
 
-Files: `DartsRules.swift` (rules + bot), `DartsPhysics.swift` (board geometry, scoring, sway, scatter,
-flight), `DartsStage.swift` (SpriteKit stage), `DartsArt.swift` (CoreGraphics art), `DartsGame.swift`
+Files: `DartsRules.swift` (rules + bot), `DartsPhysics.swift` (board geometry, scoring, flick → landing mapping,
+scatter, flight), `DartsStage.swift` (SpriteKit stage), `DartsArt.swift` (CoreGraphics art), `DartsGame.swift`
 (plugin + icon). Tests: `Tests/DartsTests.swift`. Working notes for the next developer: `NOTES.md`.
 
 ## Rules (as implemented)
@@ -21,67 +21,80 @@ flight), `DartsStage.swift` (SpriteKit stage), `DartsArt.swift` (CoreGraphics ar
 - HUD: score = remaining points; detail = that seat's latest turn ("T20 5 D3", "+ BUST");
   status "Round 3 • Dart 2 of 3", then "Checkout • Round N" or "15 rounds played".
 
-## Controls
+## Controls — flick up to throw
 
-1. **Touch and hold anywhere.** A reticle appears 70 pt **above** your finger and follows it; the bed
-   under the reticle lights up with a tag ("T20", "D16", "BULL", "OFF").
-2. While you hold, your hand **sways** along a curve unique to this dart: first the arm settles in (the
-   reticle glides up onto your aim over ~0.6 s), then it wobbles gently; after ~2.5 s fatigue sets in and
-   the wobble grows (reticle turns orange → red, hint "ARM GETTING TIRED!").
-3. **Release to throw.** The dart lands where the reticle was, plus a tiny hidden release scatter
-   (≤ 20 board units ≈ 2–3 pt). Skill = steering with your finger and timing the release.
-   A tap shorter than 0.1 s does nothing; holding 20 s throws automatically.
+Built for iMessage: no press-and-hold, no long drags (moving a held finger used to trigger Messages' own
+swipe gesture and collapse the game).
+
+1. A dart **rests at the bottom center**, standing on the turn card. Hint: "FLICK UP TO THROW".
+2. **Flick up** — the touch can start anywhere in the lower 55 % of the play area (on or near the dart is
+   natural). While the finger moves, the dart follows it a little and tilts along the stroke (visual only).
+3. The throw fires on lift-off, or **early** once the finger has travelled 18 % of the screen height
+   upward (auto-release — instant, and it beats Messages' gesture), or when Messages cancels the touch
+   mid-flick. Not a flick (a tap, a slow drag, sideways/downward) → the dart slides back and the hint bounces.
+4. **Angle aims sideways, speed aims up/down**: a straight medium flick (≈ 3 screen heights per second at
+   release) hits the bull, a harder one goes up toward the 20 / T20 (≈ 5.6 sh/s) and the double 20 (≈ 8.7),
+   a softer one drops low (≈ 1 sh/s = the double 3). About 5° of stroke angle moves one segment at the treble ring.
 
 The bottom card shows the darts still in hand (seat-colored), whose turn it is, the running turn total,
 one result slot per dart ("T20", "5", "–", the next dart's slot outlined), and a gold "OUT: T17" tag
-when one dart can finish.
+(right-aligned above the card) when one dart can finish. The bed that was hit lights up for a moment.
 
 ## Tuning constants (DartsPhysics — changing any of them changes outcomes: bump rulesVersion + golden test)
 
 | constant | value | meaning |
 |---|---|---|
 | board units | 1000 = outer edge of the double ring | x right, y up, origin = bull |
-| `maxAim` | 1600 | validated aim range per axis |
-| `minHold` / `maxHold` | 6 / 1200 ticks (60 Hz) | 0.1 s … 20 s |
-| `swayBase` | 30 units | steady wobble amplitude (per axis, peak) |
-| `fatigueStart` | 2.5 s | then + 16 u/s + 10 u/s², capped at `swayMax` 280 |
-| `settleMin…Max`, `settleTicks` | 55–100 units, 36 ticks | settle-in offset (from below) and its glide time |
-| `driftHz`, `tremorHz` | 0.32–0.55, 1.05–1.60 Hz | the two sway sinusoids per axis (0.62 / 0.38 mix) |
-| `scatter` | 20 units | triangular release scatter per axis |
-| `flightTicks`, `flightArc`, `flightStartScale` | 18, 140 u, 2.6 | cosmetic flight (not scored) |
+| `idealSpeed` | 3.0 screen heights / s | release speed that lands at the bull's height |
+| `gainY` | 2.0 radii | y = u · gainY, u = (p − 1)/(p + 1), p = speed / idealSpeed |
+| `gainX` | 2.0 radii | x = clamp(sx / sy, ±maxRatio) · gainX |
+| `maxRatio` | 0.8 (≈ 39°) | slope clamp — even wild sideways flicks stay on screen (\|x\| ≤ 1.6 radii) |
+| `maxDrop` | 1.6 radii | y clamp (only reachable with forged slow durations) |
+| `scatter` | 20 units (2 % of the radius) | triangular seeded release scatter per axis |
+| `sxRange` / `syRange` / `msRange` | −1500…1500 / 30…1500 / 20…1500 | validated move fields |
+| `maxFlickSpeed` | 20 screen heights / s | \|(sx, sy)\| / ms limit |
+| `flickMs` | 80 | the stage always sends the release velocity over the last 80 ms |
+| `flightTicks`, `flightArc`, `flightStartScale` | 18, 140 u, 1.6 | cosmetic flight (not scored) |
 
-Stage-only (cosmetic, change freely): `reticleLift` 70 pt; band radius `min(0.445 w, 0.33 h)` of the
-play area, board center at 60 % of its height; surround = 1.075 × band (`DartsArt.surroundScale`);
-dart sprite 0.24 R × 0.52 R; bot/friend pre-roll 0.55 s (0.4 s on replays); end-of-turn pause ~1 s.
+Stage-only (cosmetic or input feel, change freely — no rulesVersion bump): `flickZone` 0.55 of the play
+area height, `autoRelease` 0.18 × scene height, drag follow 0.5 × finger travel capped at 0.45 × the dart's
+height; FlickTracker defaults otherwise (min release speed 220 pt/s, min length 24 pt, ≥ 25 % upward).
+Band radius `min(0.445 w, 0.33 h)` of the play area, board center at 60 % of its height; surround = 1.075 × band
+(`DartsArt.surroundScale`); stuck dart 0.24 R × 0.52 R, dart in hand 1.15–1.6 × that (as big as fits between the
+card and the board); bot/friend pre-roll: the dart rises into the hand (0.42 s, 0.3 s on replays), then a 0.12 s
+flick along the move's stroke; end-of-turn pause ~1 s.
 
 Bot (`DartsRules.botMove`): T20 while > 60 left (12 % T19), then checkout-minded targets (bull at 50,
-single ≤ 20, treble/double finishes, set-up singles leaving 40 or 20). Release 40–150 ticks (8 %: 150–330),
-corrects 65–100 % of the visible sway, Gaussian-ish hand error σ 65–120 units. ≈ 20 points per dart,
-matches last ~5–7 rounds, both seats win.
+single ≤ 20, treble/double finishes, set-up singles leaving 40 or 20). It inverts the mapping
+(`DartsPhysics.flick(toward:)`) and adds a human hand: stroke slope error σ 0.03–0.05 and release-speed error
+σ 6–8 % (drawn per dart, Gaussian-ish). ≈ 24 points per dart while > 100 left, ~18 % T20, matches end with a
+checkout in ~4–6 rounds, both seats win (seat 0, who throws first, ~60 %).
 
 ## Anti-cheat notes
 
-- **Move = raw input only**: `{ x, y, h }` — the finger aim point in board units (already offset by the
-  70 pt reticle lift) and the hold time in 60 Hz ticks. No outcome is ever sent.
-- `apply()` computes `landing = aim + sway(h) + scatter`, rounds it to whole units and scores it.
-  `sway` comes from `SeededRandom(seed, stream: 0xDA275A000000 + darts thrown in the match)`, `scatter`
-  from stream `0xDA275C000000 + …`, so both phones compute the identical landing and a resent/forged
-  move can't re-roll the wobble. Only `DetMath.sin/cos/atan2` and plain arithmetic; no clocks.
-- `validate()`: game not over, correct seat, < 3 darts in the turn, −1600 ≤ x, y ≤ 1600 (written without
-  `abs()` so `Int.min` can't trap), 6 ≤ h ≤ 1200.
+- **Move = raw input only**: `{ sx, sy, ms }` — the flick's release velocity as a swipe vector in 1/1000 of the
+  scene height over `ms` milliseconds (fair across phone sizes). No outcome is ever sent.
+- `apply()` computes `landing = aim(sx, sy, ms) + scatter`, rounds it to whole units and scores it. The
+  scatter comes from `SeededRandom(seed, stream: 0xDA275C000000 + darts thrown in the match)`, so both phones
+  compute the identical landing and a resent/forged move can't re-roll it. Only `+ − × ÷ squareRoot`, `DetMath`
+  and integer ring tests; no OS trig, no clocks.
+- `validate()`: game not over, correct seat, < 3 darts in the turn, `sx` −1500…1500, `sy` 30…1500 (must go up),
+  `ms` 20…1500, and `sx² + sy² ≤ (20 · ms)²` (no finger is faster than 20 screen heights per second). The range
+  checks come first (no `abs()`, so `Int.min` can't trap) and bound every product below 2³¹, so nothing overflows.
 - The fingerprint covers phase, round, dart index, darts thrown, remaining scores and every stuck dart
   (x:y:n×m) plus bust flags.
-- The stage never decides anything: `animate()` re-runs `DartsRules.simulate` (the same function
-  `apply()` uses) for the live throw and for the friend's replay, and the live reticle is drawn at exactly
-  `aim + sway(h)`.
-- A cheat that is *not* preventable here: a modified client could compute the perfect `aim` to cancel
-  the (seeded, visible) sway at release. The hidden ±20-unit scatter keeps even that from being a
-  guaranteed treble on the ring edges, and the `senderLooksModified` HUD warning is the core's job.
+- The stage never decides anything: `animate()` re-runs `DartsRules.simulate` (the same function `apply()`
+  uses) for the live throw and for the friend's replay.
+- Not preventable here: a modified client can send the perfect (sx, sy) for T20 every time. The hidden ±20-unit
+  scatter keeps even that from being a guaranteed treble on the ring edges, and the `senderLooksModified` HUD
+  warning is the core's job.
 
 ## DEBUG launch flags (Lab)
 
-- `-dartsDemo aim` — starts a hold with the reticle on T20 and never releases (reticle, sway, fatigue).
-- `-dartsDemo throw` — same, but releases after 1.3 s through the touch path, for every dart.
+- `-dartsDemo flick` — every local dart is thrown by a scripted flick through `release(_:)`, the same code path
+  real touches use (drag follow animated first). Default script: T20 (0°, 5.6 sh/s), bull (0°, 3.0),
+  T19 (−5.3°, 1.66). Override with `-dartsDemoAngle 4` (degrees, + = right) and `-dartsDemoSpeed 4.2` (sh/s).
+- `-dartsDemo drag` — freezes a drag in progress (dart follow + tilt), for screenshots.
 - `-dartsDemo fx` — shows every popup style at once, frozen (art review).
 - `-dartsSlowmo 0.12` — scene speed for inspecting the flight/impact in screenshots.
 - `-dartsArea 375x500` — lays the stage out in a smaller rect (outlined in blue) to check iPhone SE /

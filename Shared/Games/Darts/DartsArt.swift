@@ -197,8 +197,8 @@ enum DartsArt {
         ctx.restoreGState()
     }
 
-    /// The bed outline (scene-agnostic, UIKit coords) used for the aim highlight. `hit` from DartsPhysics.score,
-    /// `r` = radius of the aimed point in board units (picks the inner vs outer single).
+    /// The bed outline (scene-agnostic, UIKit coords) used for the landing highlight. `hit` from DartsPhysics.score,
+    /// `r` = radius of the landing point in board units (picks the inner vs outer single).
     static func bedPath(hit: DartsHit, radiusUnits r: Double, center c: CGPoint, ppu u: CGFloat) -> CGPath? {
         let P = DartsPhysics.self
         if hit.isMiss { return nil }
@@ -445,31 +445,7 @@ enum DartsArt {
 
     // MARK: UI bits
 
-    /// White aiming reticle (tinted by the stage): four arcs with ticks and a center pip.
-    static func drawReticle(_ ctx: CGContext, rect: CGRect) {
-        let c = CGPoint(x: rect.midX, y: rect.midY)
-        let r = rect.width * 0.3
-        ctx.setLineCap(.round)
-        for (col, lw) in [(UIColor(white: 0, alpha: 0.55), rect.width * 0.075), (UIColor.white, rect.width * 0.04)] {
-            ctx.setStrokeColor(col.cgColor)
-            ctx.setLineWidth(lw)
-            for q in 0..<4 {
-                let a0 = CGFloat(q) * .pi / 2 + 0.28, a1 = a0 + .pi / 2 - 0.56
-                ctx.addArc(center: c, radius: r, startAngle: a0, endAngle: a1, clockwise: false)
-                ctx.strokePath()
-                let a = CGFloat(q) * .pi / 2
-                ctx.move(to: CGPoint(x: c.x + cos(a) * r * 0.55, y: c.y + sin(a) * r * 0.55))
-                ctx.addLine(to: CGPoint(x: c.x + cos(a) * r * 1.45, y: c.y + sin(a) * r * 1.45))
-                ctx.strokePath()
-            }
-        }
-        ctx.setFillColor(UIColor(white: 0, alpha: 0.6).cgColor)
-        ctx.fillEllipse(in: circle(c, rect.width * 0.065))
-        ctx.setFillColor(UIColor.white.cgColor)
-        ctx.fillEllipse(in: circle(c, rect.width * 0.04))
-    }
-
-    /// Soft round blob (particles, finger marker, glows).
+    /// Soft round blob (particles, glows).
     static func drawSoftDot(_ ctx: CGContext, rect: CGRect) {
         let c = CGPoint(x: rect.midX, y: rect.midY)
         GameArt.radialGradient(ctx, center: c, radius: rect.width / 2,

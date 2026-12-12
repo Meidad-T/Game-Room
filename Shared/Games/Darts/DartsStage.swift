@@ -1,17 +1,23 @@
 import SpriteKit
 
-/// Darts stage: bar wall + spotlight, the board, hold-to-aim reticle with live hand sway, darts that fly
-/// in from the camera, thunk + wobble + shadow, popups, a turn card with darts left and the turn total.
+/// Darts stage: bar wall + spotlight, the board, a dart in hand you FLICK up to throw, darts that fly in from
+/// the release point, thunk + wobble + shadow, popups, a turn card with darts left and the turn total.
 ///
-/// Determinism: the stage never decides anything. animate() re-runs `DartsRules.simulate` (the same
-/// function apply() uses) and the live reticle is drawn at exactly `aim + DartsPhysics.sway(...).offset(h)`.
-/// Everything else (particles, wobble, shake) is cosmetic.
+/// Input: `FlickTracker` (release speed over the last 80 ms, fires early on a long flick, survives Messages
+/// cancelling the touch). The flick becomes a raw `Move { sx, sy, ms }`; nothing is decided here.
+/// Determinism: animate() re-runs `DartsRules.simulate` (the same function apply() uses) for the landing.
+/// Everything else (drag follow, particles, wobble, shake) is cosmetic.
 final class DartsStage: GameStage<DartsRules> {
     typealias R = DartsRules
     typealias P = DartsPhysics
 
-    /// The reticle is drawn this many points above the finger.
-    static let reticleLift: CGFloat = 70
+    /// A flick may start anywhere in the lower part of the play area (fraction of its height).
+    static let flickZone: CGFloat = 0.55
+    /// Upward travel (fraction of the scene height) after which the throw fires before lift-off.
+    static let autoRelease: CGFloat = 0.18
+    /// The dart in hand follows the finger by this fraction of the drag, up to `followMax` × its height.
+    static let followGain: CGFloat = 0.5
+    static let followMax: CGFloat = 0.45
 
     // Scene graph.
     private let wall = SKSpriteNode()
@@ -20,9 +26,6 @@ final class DartsStage: GameStage<DartsRules> {
     private let bedGlow = SKShapeNode()
     private let dartLayer = SKNode()
     private let fxLayer = SKNode()
-    private let reticle = SKSpriteNode()
-    private let bedTag = SKSpriteNode()
-    private let fingerMark = SKSpriteNode()
     private let card = SKSpriteNode()
     private var cardDarts: [SKSpriteNode] = []
     private let cardCaption = SKLabelNode()
@@ -31,6 +34,12 @@ final class DartsStage: GameStage<DartsRules> {
     private var cardSlotLabels: [SKLabelNode] = []
     private let outTag = SKSpriteNode()
     private let hint = SKLabelNode()
+    /// The dart in hand: `hand` sits at the rest point (and does the reload rise), `handBody` carries the
+    /// drag follow + tilt, its sprite's anchor is the tip.
+    private let hand = SKNode()
+    private let handBody = SKNode()
+    private let handSprite = SKSpriteNode()
+    private let handShadow = SKSpriteNode()
 
     /// Board center (scene points) and points per board unit.
     private var center = CGPoint.zero
@@ -39,16 +48,23 @@ final class DartsStage: GameStage<DartsRules> {
     private var dartSize = CGSize(width: 20, height: 50)
     private var cardSeat: Seat = -1
 
-    // Hold state.
-    private var holdStart: TimeInterval?
-    private var finger = CGPoint.zero
-    private var sway: DartsSway?
+    // Dart in hand / flick state.
+    private let flicks = FlickTracker()
+    private var trackedTouch: UITouch?
+    private var dragOrigin = CGPoint.zero
+    private var restPoint = CGPoint.zero        // tip of the resting dart
+    private var restScale: CGFloat = 1.5        // its size relative to a stuck dart
+    private var handSeat: Seat = -1
+    private var flickTop: CGFloat = 0           // touches must start below this y
     private var flying = false
-    private var shownBed: (hit: DartsHit, inner: Bool)?
-    /// The move the local player just released (its reticle was already on screen: no pre-roll).
+    /// The move the local player just flicked and where the dart was when it left the hand (no pre-roll for it).
     private var liveMove: R.Move?
+    private var liveRelease: HandPose?
     /// Completion of the move being animated (called exactly once, also if a relayout aborts the animation).
     private var pendingCompletion: (() -> Void)?
+
+    /// Where the dart in hand is drawn: tip point (scene), rotation, scale relative to a stuck dart.
+    private struct HandPose { var point: CGPoint; var rotation: CGFloat; var scale: CGFloat }
 
     #if DEBUG
     private let debugSlowmo = UserDefaults.standard.double(forKey: "dartsSlowmo")
@@ -77,11 +93,13 @@ final class DartsStage: GameStage<DartsRules> {
     func scenePoint(_ b: Vec2) -> CGPoint { CGPoint(x: center.x + CGFloat(b.x) * ppu, y: center.y + CGFloat(b.y) * ppu) }
     func boardPoint(_ p: CGPoint) -> Vec2 { Vec2(Double((p.x - center.x) / ppu), Double((p.y - center.y) / ppu)) }
 
-    /// Finger location -> quantized aim (board units), clamped to the legal range.
-    func aim(forFinger p: CGPoint) -> (x: Int, y: Int) {
-        let b = boardPoint(CGPoint(x: p.x, y: p.y + DartsStage.reticleLift))
-        let lim = Double(P.maxAim)
-        return (Fixed.q(DetMath.clamp(b.x, -lim, lim), 1), Fixed.q(DetMath.clamp(b.y, -lim, lim), 1))
+    /// A flick -> the raw move: its release velocity over the 80 ms window as a swipe vector in 1/1000 of the
+    /// scene height (fair across phone sizes), rounded into the validated ranges.
+    func move(for f: FlickTracker.Flick) -> R.Move {
+        let h = max(1, size.height)
+        let v = f.vector(over: Double(P.flickMs) / 1000)
+        let w = P.clampSwipe(sx: Double(v.dx / h * 1000), sy: Double(v.dy / h * 1000), ms: P.flickMs)
+        return R.Move(sx: w.sx, sy: w.sy, ms: w.ms)
     }
 
     // MARK: Textures
@@ -125,7 +143,7 @@ final class DartsStage: GameStage<DartsRules> {
         board.zPosition = 0
         world.addChild(board)
         bedGlow.zPosition = 1
-        bedGlow.fillColor = UIColor(hex: 0xFFE07A, alpha: 0.38)
+        bedGlow.fillColor = UIColor(hex: 0xFFE07A, alpha: 0.32)
         bedGlow.strokeColor = UIColor(hex: 0xFFF4C8)
         bedGlow.lineWidth = 2
         bedGlow.glowWidth = 2
@@ -136,25 +154,19 @@ final class DartsStage: GameStage<DartsRules> {
         fxLayer.zPosition = 30
         addChild(fxLayer)
 
-        reticle.texture = GameArt.texture("darts-reticle", size: CGSize(width: 56, height: 56)) { ctx, rect in
-            DartsArt.drawReticle(ctx, rect: rect)
-        }
-        reticle.size = CGSize(width: 56, height: 56)
-        reticle.colorBlendFactor = 1
-        reticle.zPosition = 40
-        reticle.isHidden = true
-        addChild(reticle)
-        bedTag.zPosition = 41
-        bedTag.isHidden = true
-        addChild(bedTag)
-        fingerMark.texture = dotTexture
-        fingerMark.size = CGSize(width: 54, height: 54)
-        fingerMark.color = .white
-        fingerMark.colorBlendFactor = 1
-        fingerMark.alpha = 0.22
-        fingerMark.zPosition = 39
-        fingerMark.isHidden = true
-        addChild(fingerMark)
+        // The dart in hand floats above the card (z 24 > card 20, hint 22).
+        hand.zPosition = 24
+        hand.isHidden = true
+        addChild(hand)
+        hand.addChild(handBody)
+        handShadow.texture = shadowTexture
+        handShadow.anchorPoint = CGPoint(x: 0.5, y: 1)
+        handShadow.alpha = 0.45
+        handShadow.zPosition = 0
+        handBody.addChild(handShadow)
+        handSprite.anchorPoint = CGPoint(x: 0.5, y: 1)      // tip
+        handSprite.zPosition = 1
+        handBody.addChild(handSprite)
 
         card.zPosition = 20
         addChild(card)
@@ -215,7 +227,7 @@ final class DartsStage: GameStage<DartsRules> {
     }
 
     override func layoutStage() {
-        cancelHold()
+        cancelDrag()
         abortAnimation()
         let area = self.area
         let edgeFrac = CGFloat(P.boardEdge) / CGFloat(P.unitsPerRadius)
@@ -263,9 +275,24 @@ final class DartsStage: GameStage<DartsRules> {
             slot.position = CGPoint(x: cardW / 2 - 14 - slotW / 2 - fromRight * (slotW + slotGap), y: -9)
         }
         captionWidth = cardW / 2 - 14 - textX
-        outTag.position = CGPoint(x: area.midX, y: cardY + cardH / 2 + 12)
         hint.position = CGPoint(x: area.midX, y: max(area.minY + 12, cardY - cardH / 2 - 20))
         cardSeat = -1
+
+        // The dart in hand stands on the card, tip up; as big as fits under the board (it may overlap the
+        // surround on short screens — it's in front, near the camera).
+        let cardTop = cardY + cardH / 2
+        let room = surroundBottom + dartSize.height * 0.25 - (cardTop + 6)
+        restScale = min(P.flightStartScale, max(1.15, room / dartSize.height))
+        restPoint = CGPoint(x: area.midX, y: cardTop + 6 + dartSize.height * restScale)
+        hand.removeAllActions()
+        hand.alpha = 1
+        hand.position = restPoint
+        handSprite.size = CGSize(width: dartSize.width * restScale, height: dartSize.height * restScale)
+        handShadow.size = handSprite.size
+        handShadow.position = CGPoint(x: handSprite.size.width * 0.22, y: -handSprite.size.width * 0.12)
+        handShadow.zRotation = 0.12
+        flickTop = area.minY + area.height * DartsStage.flickZone
+        flicks.autoReleaseDistance = size.height * DartsStage.autoRelease
         #if DEBUG
         if DartsStage.debugArea != nil { debugFrame.path = CGPath(rect: area, transform: nil) }
         #endif
@@ -281,6 +308,7 @@ final class DartsStage: GameStage<DartsRules> {
         for d in b.darts { dartLayer.addChild(makePin(seat: b.seat, dart: d)) }
         let seat = state.result == nil ? state.next : b.seat
         updateCard(seat: seat, darts: b.darts, busted: false, left: R.dartsLeft(state), state: state)
+        if trackedTouch == nil && !flying { refreshHand(animated: false) }
         updateHint()
     }
 
@@ -347,6 +375,9 @@ final class DartsStage: GameStage<DartsRules> {
             let (t, s) = textTexture("OUT: \(out)", size: 15, fill: Theme.gold, key: "out")
             outTag.texture = t
             outTag.size = s
+            // Right-aligned above the card (the dart in hand stands in the middle).
+            outTag.position = CGPoint(x: card.position.x + card.size.width / 2 - s.width / 2 - 2,
+                                      y: card.position.y + card.size.height / 2 + s.height / 2 + 2)
             outTag.isHidden = false
         } else {
             outTag.isHidden = true
@@ -399,20 +430,25 @@ final class DartsStage: GameStage<DartsRules> {
 
     private func updateHint() {
         hint.removeAllActions()
+        hint.setScale(1)
         guard isInputEnabled, shownState?.result == nil else { hint.text = ""; return }
-        if holdStart != nil {
-            hint.text = "RELEASE TO THROW"
-            hint.alpha = 1
-        } else {
-            hint.text = "TOUCH & HOLD TO AIM"
-            hint.fontColor = UIColor(white: 1, alpha: 0.85)
-            hint.alpha = 1
-            hint.run(.repeatForever(.sequence([.fadeAlpha(to: 0.45, duration: 0.7), .fadeAlpha(to: 1, duration: 0.7)])))
-        }
+        hint.text = "FLICK UP TO THROW"
+        hint.fontColor = UIColor(white: 1, alpha: 0.85)
+        hint.alpha = 1
+        hint.run(.repeatForever(.sequence([.fadeAlpha(to: 0.45, duration: 0.7), .fadeAlpha(to: 1, duration: 0.7)])), withKey: "pulse")
+    }
+
+    /// A touch that didn't make a flick: bounce the hint.
+    private func nudgeHint() {
+        guard isInputEnabled, !(hint.text ?? "").isEmpty else { return }
+        hint.removeAction(forKey: "nudge")
+        hint.alpha = 1
+        hint.run(.sequence([.scale(to: 1.22, duration: 0.09), .scale(to: 1, duration: 0.16)]), withKey: "nudge")
     }
 
     override func inputEnabledChanged() {
-        if !isInputEnabled { cancelHold() }
+        if !isInputEnabled { cancelDrag() }
+        if !flying { refreshHand(animated: isInputEnabled) }
         updateHint()
         #if DEBUG
         runDemoIfRequested()
@@ -456,9 +492,10 @@ final class DartsStage: GameStage<DartsRules> {
 
     override func animate(_ move: R.Move, by seat: Seat, from before: R.State, to after: R.State,
                           isReplay: Bool, completion: @escaping () -> Void) {
-        let live = liveMove == move
+        let release = liveMove == move ? liveRelease : nil
         liveMove = nil
-        cancelHold()
+        liveRelease = nil
+        cancelDrag(snap: false)
         flying = true
         pendingCompletion = completion
         // Board shows the thrower's turn so far (clears the previous turn on the first dart).
@@ -469,62 +506,54 @@ final class DartsStage: GameStage<DartsRules> {
         let t = R.simulate(move, in: before)
         let left = R.dartsLeft(before)
         updateCard(seat: seat, darts: before.dartInTurn == 0 ? [] : before.darts[seat], busted: false, left: left, state: before)
-        // The dart leaves the card.
-        let idx = R.dartsPerTurn - left      // icons are used up from the left
-        if idx >= 0 && idx < cardDarts.count {
-            cardDarts[idx].run(.group([.fadeAlpha(to: 0.18, duration: 0.15), .sequence([.scale(to: 1.3, duration: 0.07), .scale(to: 1, duration: 0.1)])]))
+        let throwIt: (HandPose) -> Void = { [weak self] pose in
+            guard let self else { return }
+            // The dart leaves the hand (and the card).
+            self.hideHand()
+            let idx = R.dartsPerTurn - left      // icons are used up from the left
+            if idx >= 0 && idx < self.cardDarts.count {
+                self.cardDarts[idx].run(.group([.fadeAlpha(to: 0.18, duration: 0.15),
+                                                .sequence([.scale(to: 1.3, duration: 0.07), .scale(to: 1, duration: 0.1)])]))
+            }
+            self.fly(t, from: pose, seat: seat, before: before, after: after)
         }
-        let throwIt: () -> Void = { [weak self] in self?.fly(t, seat: seat, before: before, after: after) }
-        if live {
-            throwIt()
+        if let pose = release {
+            throwIt(pose)              // our own flick: the dart is already where the finger let it go
         } else {
-            preRoll(t, move: move, sway: P.sway(seed: before.seed, dart: before.thrown), seat: seat,
-                    duration: isReplay ? 0.4 : 0.55, then: throwIt)
+            preRoll(move, seat: seat, isReplay: isReplay, then: throwIt)
         }
     }
 
-    /// For moves we did not watch live (friend's replay, bot): show the last moments of the aim —
-    /// the same reticle path the thrower saw (aim + sway) gliding into the release point.
-    private func preRoll(_ t: DartsThrow, move: R.Move, sway sw: DartsSway, seat: Seat, duration: Double,
-                         then: @escaping () -> Void) {
-        let aim = t.aim
-        let span = 30
-        reticle.removeAllActions()
-        reticle.color = color(for: seat).shade(0.35)
-        reticle.isHidden = false
-        reticle.alpha = 0
-        reticle.setScale(1.4)
-        let place: (Int) -> Void = { [weak self] h in
+    /// For moves we did not flick ourselves (friend's replay, bot): the thrower's dart rises into the hand,
+    /// then makes the same little flick along the move's stroke and leaves from there.
+    private func preRoll(_ move: R.Move, seat: Seat, isReplay: Bool, then: @escaping (HandPose) -> Void) {
+        let ready = !hand.isHidden && hand.alpha > 0.95 && handSeat == seat && hand.action(forKey: "reload") == nil
+        if !ready { showHand(seat: seat, animated: true) }
+        let len = max(1, hypot(CGFloat(move.sx), CGFloat(move.sy)))
+        let dir = CGVector(dx: CGFloat(move.sx) / len, dy: CGFloat(move.sy) / len)
+        let reach = handSprite.size.height * DartsStage.followMax
+        let flick = SKAction.customAction(withDuration: 0.12) { [weak self] _, e in
+            let k = min(1, e / 0.12)
+            let ease = k * k
+            self?.setFollow(CGVector(dx: dir.dx * reach * ease, dy: dir.dy * reach * ease), direction: dir)
+        }
+        let wait = ready ? 0.12 : (isReplay ? 0.3 : 0.42)
+        run(.sequence([.wait(forDuration: wait), flick, .run { [weak self] in
             guard let self else { return }
-            self.reticle.position = self.scenePoint(aim + sw.offset(ticks: h))
-        }
-        let h1 = move.h
-        place(max(0, h1 - span))
-        reticle.run(.group([.fadeIn(withDuration: 0.12), .scale(to: 1, duration: 0.18)]))
-        let follow = SKAction.customAction(withDuration: duration) { _, elapsed in
-            let k = min(1, Double(elapsed) / duration)
-            place(max(0, h1 - span + Int((Double(span) * k).rounded())))
-        }
-        run(.sequence([follow, .run { [weak self] in
-            self?.reticle.isHidden = true
-            self?.reticle.removeAllActions()
-            then()
+            then(self.handPose)
         }]), withKey: "preroll")
     }
 
-    private func fly(_ t: DartsThrow, seat: Seat, before: R.State, after: R.State) {
+    private func fly(_ t: DartsThrow, from pose: HandPose, seat: Seat, before: R.State, after: R.State) {
         let landing = scenePoint(t.landing)
-        // Launch from the thrower's hand: under the finger (derived from the move, so replays match),
-        // low on the screen, big (near the camera) and mostly visible.
-        let area = self.area
-        let fingerX = scenePoint(t.aim).x
-        let sx = min(max(fingerX * 0.7 + center.x * 0.3, area.minX + dartSize.width * 1.5), area.maxX - dartSize.width * 1.5)
-        let start = CGPoint(x: sx, y: area.minY + dartSize.height * 1.55)
+        let start = pose.point
         let d = R.Dart(x: t.x, y: t.y, n: t.hit.n, m: t.hit.m)
         let rest = lean(at: landing, dart: d)
         let flyer = SKSpriteNode(texture: dartTexture(seat), size: dartSize)
         flyer.anchorPoint = CGPoint(x: 0.5, y: 1)
         flyer.position = start
+        flyer.zRotation = pose.rotation
+        flyer.setScale(pose.scale)
         flyer.zPosition = 18          // above the turn card (z 20 = dartLayer 5 + 18 > 20)
         dartLayer.addChild(flyer)
         let ghost = SKSpriteNode(texture: shadowTexture, size: dartSize)
@@ -536,6 +565,7 @@ final class DartsStage: GameStage<DartsRules> {
         let ppu = self.ppu
         let duration = Double(P.flightTicks) / P.tickRate
         let ws = dartSize.width
+        let startScale = pose.scale, startRot = pose.rotation
         let pos: (Double) -> CGPoint = { tt in
             let f = P.flightFrame(t: tt)
             let k = CGFloat(f.progress)
@@ -544,23 +574,25 @@ final class DartsStage: GameStage<DartsRules> {
         let flight = SKAction.customAction(withDuration: duration) { node, elapsed in
             let tt = min(1, Double(elapsed) / duration)
             let f = P.flightFrame(t: tt)
-            let p = pos(tt), q = pos(max(0, tt - 0.04))
+            let p = pos(tt)
+            let a = pos(min(tt, 0.96)), b = pos(min(tt, 0.96) + 0.04)
             node.position = p
-            let velRot = atan2(-(p.x - q.x), max(1, p.y - q.y))
+            // Nose along the velocity (turning from the hand's tilt), then settling into the stuck lean.
+            let velRot = atan2(-(b.x - a.x), max(1, b.y - a.y))
+            let early = CGFloat(min(1, tt / 0.15))
             let blend = CGFloat(max(0, min(1, (f.progress - 0.55) / 0.45)))
+            let k = CGFloat(1 - f.progress)
             if let s = node as? SKSpriteNode {
-                // Extra near-camera size at release for depth (cosmetic, on top of the flight frame's scale).
-                let near = 1 + 0.15 * CGFloat((1 - f.progress) * (1 - f.progress))
-                s.zRotation = velRot * (1 - blend) + rest * blend
-                s.xScale = CGFloat(f.scale) * near
-                s.yScale = CGFloat(f.scale) * near * (1 - 0.22 * CGFloat(abs(f.pitch)))
+                s.zRotation = (startRot * (1 - early) + velRot * early) * (1 - blend) + rest * blend
+                let scale = 1 + (startScale - 1) * k * k          // near the camera -> board size
+                s.xScale = scale
+                s.yScale = scale * (1 - 0.22 * CGFloat(abs(f.pitch)) * early)
             }
             // Shadow converges on the landing point as the dart arrives.
-            let k = CGFloat(f.progress)
-            ghost.position = CGPoint(x: landing.x + (1 - k) * ws * 3.2, y: landing.y - (1 - k) * ws * 2.4)
-            ghost.alpha = 0.4 * k * k
+            ghost.position = CGPoint(x: landing.x + k * ws * 3.2, y: landing.y - k * ws * 2.4)
+            ghost.alpha = 0.4 * (1 - k) * (1 - k)
             ghost.zRotation = rest + 0.38
-            ghost.setScale(CGFloat(f.scale) * 0.9)
+            ghost.setScale((1 + (startScale - 1) * k * k) * 0.9)
         }
         flyer.run(.sequence([flight, .run { [weak self] in
             flyer.removeFromParent()
@@ -589,6 +621,7 @@ final class DartsStage: GameStage<DartsRules> {
         let big = hit.m >= 2 || bust || checkout
         shake(big ? 4 : 2.5)
         dust(at: p, onBoard: !hit.isMiss || t.landing.length <= Double(P.boardEdge))
+        highlightBed(hit, radius: t.landing.length, bust: bust)
 
         // Popup + flash + haptics.
         if checkout {
@@ -671,8 +704,7 @@ final class DartsStage: GameStage<DartsRules> {
         guard pendingCompletion != nil || flying else { return }
         removeAction(forKey: "preroll")
         removeAction(forKey: "settle")
-        reticle.removeAllActions()
-        reticle.isHidden = true
+        hideHand()
         flying = false
         guard let c = pendingCompletion else { return }
         pendingCompletion = nil
@@ -680,6 +712,23 @@ final class DartsStage: GameStage<DartsRules> {
     }
 
     // MARK: Effects (cosmetic)
+
+    /// Lights up the bed that was hit for a moment (gold, red on a bust).
+    private func highlightBed(_ hit: DartsHit, radius r: Double, bust: Bool) {
+        bedGlow.removeAllActions()
+        guard let path = DartsArt.bedPath(hit: hit, radiusUnits: r, center: .zero, ppu: ppu) else {
+            bedGlow.isHidden = true
+            return
+        }
+        var tr = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: center.x, ty: center.y)
+        bedGlow.path = path.copy(using: &tr)
+        let col = bust ? Theme.danger : (hit.m == 2 || hit.isOuterBull ? UIColor(hex: 0x7CF0A6) : UIColor(hex: 0xFFE07A))
+        bedGlow.fillColor = col.withAlphaComponent(0.34)
+        bedGlow.strokeColor = col.mix(.white, 0.6)
+        bedGlow.isHidden = false
+        bedGlow.alpha = 1
+        bedGlow.run(.sequence([.wait(forDuration: 0.35), .fadeOut(withDuration: 0.5), .hide()]))
+    }
 
     private func popup(_ text: String, at p: CGPoint, size: CGFloat, fill: UIColor, outline: UIColor = UIColor(hex: 0x1A0E08),
                        rise: CGFloat, hold: Double, delay: Double = 0) {
@@ -786,88 +835,118 @@ final class DartsStage: GameStage<DartsRules> {
         }
     }
 
-    // MARK: Input (hold to aim, release to throw)
+    // MARK: Dart in hand
 
-    func beginHold(at p: CGPoint, time: TimeInterval) {
-        guard isInputEnabled, !flying, holdStart == nil, let s = shownState, s.result == nil else { return }
-        holdStart = time
-        finger = p
-        sway = P.sway(seed: s.seed, dart: s.thrown)
-        reticle.isHidden = false
-        reticle.alpha = 1
-        reticle.removeAllActions()
-        reticle.setScale(1.5)
-        reticle.run(.scale(to: 1, duration: 0.12))
-        fingerMark.isHidden = false
-        shownBed = nil
-        updateReticle(ticks: 0)
-        updateHint()
-        haptic(.light)
+    private var handPose: HandPose {
+        HandPose(point: handBody.convert(CGPoint.zero, to: self), rotation: handBody.zRotation, scale: restScale)
     }
 
-    func moveHold(to p: CGPoint) { if holdStart != nil { finger = p } }
+    /// Shows the dart in hand when the local player may throw. When input turns off it stays while the same
+    /// seat is still up (a bot / our own move is about to throw it) and goes away otherwise.
+    private func refreshHand(animated: Bool) {
+        guard let s = shownState, s.result == nil else { return hideHand() }
+        if isInputEnabled {
+            if hand.isHidden || handSeat != s.next { showHand(seat: s.next, animated: animated) }
+        } else if handSeat != s.next {
+            hideHand()
+        }
+    }
 
-    func endHold(at p: CGPoint, time: TimeInterval) {
-        guard let t0 = holdStart else { return }
-        finger = p
-        let h = min(P.maxHold, Int((time - t0) * P.tickRate))
-        cancelHold()
-        updateHint()
-        guard h >= P.minHold else { return }      // an accidental tap — no throw
-        let a = aim(forFinger: p)
-        let move = R.Move(x: a.x, y: a.y, h: h)
+    private func hideHand() {
+        hand.removeAllActions()
+        hand.isHidden = true
+    }
+
+    /// The dart in hand for `seat`, at rest; `animated` = reload (rises up from the card).
+    private func showHand(seat: Seat, animated: Bool) {
+        if seat != handSeat {
+            handSeat = seat
+            handSprite.texture = dartTexture(seat)
+        }
+        hand.removeAllActions()
+        handBody.removeAllActions()
+        setFollow(.zero, direction: nil)
+        hand.isHidden = false
+        if animated {
+            hand.alpha = 0
+            hand.position = CGPoint(x: restPoint.x, y: restPoint.y - 28)
+            let rise = SKAction.move(to: restPoint, duration: 0.22)
+            rise.timingMode = .easeOut
+            hand.run(.group([rise, .fadeIn(withDuration: 0.16)]), withKey: "reload")
+        } else {
+            hand.alpha = 1
+            hand.position = restPoint
+        }
+    }
+
+    /// Drag follow: offset of the dart from its rest point (points) and tilt toward the stroke direction.
+    private func setFollow(_ offset: CGVector, direction: CGVector?) {
+        handBody.position = CGPoint(x: offset.dx, y: offset.dy)
+        if let d = direction, d.dy > 0.05 {
+            handBody.zRotation = max(-0.55, min(0.55, -atan2(d.dx, d.dy) * 0.8))
+        } else if direction == nil {
+            handBody.zRotation = 0
+        }
+    }
+
+    /// The finger moved: the dart follows a little (capped), tilting along the stroke.
+    private func dragTo(_ p: CGPoint) {
+        let d = CGVector(dx: p.x - dragOrigin.x, dy: p.y - dragOrigin.y)
+        let maxLen = handSprite.size.height * DartsStage.followMax
+        var o = CGVector(dx: d.dx * DartsStage.followGain, dy: d.dy * DartsStage.followGain)
+        let len = hypot(o.dx, o.dy)
+        if len > maxLen { o = CGVector(dx: o.dx * maxLen / len, dy: o.dy * maxLen / len) }
+        o.dy = max(o.dy, -maxLen * 0.3)           // pulling down only dips it a little
+        let dl = hypot(d.dx, d.dy)
+        setFollow(o, direction: dl > 10 ? CGVector(dx: d.dx / dl, dy: d.dy / dl) : CGVector(dx: 0, dy: 1))
+    }
+
+    /// Not a flick (or the throw was refused): the dart slides back to rest.
+    private func snapBack(nudge: Bool) {
+        let from = handBody.position, rot = handBody.zRotation
+        handBody.removeAllActions()
+        handBody.run(.customAction(withDuration: 0.18) { node, e in
+            let u = max(0, 1 - e / 0.18), k = u * u
+            node.position = CGPoint(x: from.x * k, y: from.y * k)
+            node.zRotation = rot * k
+        })
+        if nudge { nudgeHint() }
+    }
+
+    /// Stops tracking the finger (relayout, input disabled, throw started).
+    private func cancelDrag(snap: Bool = true) {
+        let wasTracking = trackedTouch != nil
+        trackedTouch = nil
+        flicks.reset()
+        if wasTracking && snap && !hand.isHidden { snapBack(nudge: false) }
+    }
+
+    // MARK: Input (flick up to throw)
+
+    private var canThrow: Bool {
+        guard isInputEnabled, !flying, pendingCompletion == nil, let s = shownState, s.result == nil else { return false }
+        return true
+    }
+
+    /// A finished flick — from real touches (lift, auto-release, or Messages cancelling the touch) or the demo.
+    func release(_ f: FlickTracker.Flick) {
+        trackedTouch = nil
+        flicks.reset()
+        guard canThrow else { return snapBack(nudge: false) }
+        let move = self.move(for: f)
+        if handSeat < 0 || hand.isHidden, let s = shownState { showHand(seat: s.next, animated: false) }
+        hand.removeAction(forKey: "reload")
+        hand.position = restPoint
+        hand.alpha = 1
         liveMove = move
+        liveRelease = handPose
+        haptic(.light)
         submit(move)
-    }
-
-    private func cancelHold() {
-        holdStart = nil
-        sway = nil
-        reticle.isHidden = true
-        bedGlow.isHidden = true
-        bedTag.isHidden = true
-        fingerMark.isHidden = true
-        shownBed = nil
-    }
-
-    private func updateReticle(ticks h: Int) {
-        guard let sw = sway else { return }
-        let a = aim(forFinger: finger)
-        let b = Vec2(Double(a.x), Double(a.y)) + sw.offset(ticks: h)
-        let rp = scenePoint(b)
-        reticle.position = rp
-        fingerMark.position = finger
-        // Steadiness: white while steady, orange -> red as the arm tires.
-        let fatigue = CGFloat(min(1, max(0, (DartsSway.amplitude(ticks: h) - P.swayBase) / 120)))
-        let settling = CGFloat(DartsSway.settleWeight(ticks: h))
-        reticle.setScale(1 + fatigue * 0.35 + settling * 0.25)
-        reticle.alpha = 1 - settling * 0.35
-        reticle.color = fatigue < 0.5 ? UIColor.white.mix(Theme.warning, fatigue * 2) : Theme.warning.mix(Theme.danger, (fatigue - 0.5) * 2)
-        if fatigue > 0.15 && hint.text != "ARM GETTING TIRED!" {
-            hint.text = "ARM GETTING TIRED!"
-            hint.fontColor = Theme.warning
+        if !flying {                   // refused (not our turn any more, illegal…): put the dart back
+            liveMove = nil
+            liveRelease = nil
+            snapBack(nudge: false)
         }
-        // Highlight the bed under the reticle.
-        let ix = Int(b.x.rounded()), iy = Int(b.y.rounded())
-        let hit = P.score(x: ix, y: iy)
-        let inner = b.length < Double(P.trebleInner)
-        if shownBed == nil || shownBed!.hit != hit || shownBed!.inner != inner {
-            shownBed = (hit, inner)
-            if let path = DartsArt.bedPath(hit: hit, radiusUnits: b.length, center: .zero, ppu: ppu) {
-                var tr = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: center.x, ty: center.y)
-                bedGlow.path = path.copy(using: &tr)
-                bedGlow.isHidden = false
-            } else {
-                bedGlow.isHidden = true
-            }
-            let label = hit.isMiss ? "OFF" : hit.label
-            let fill: UIColor = hit.m == 3 || hit.isBull ? Theme.gold : (hit.m == 2 ? UIColor(hex: 0x7CF0A6) : .white)
-            let (t, s) = textTexture(label, size: 17, fill: fill, key: "tag\(hit.m)")
-            bedTag.texture = t
-            bedTag.size = s
-        }
-        bedTag.isHidden = false
-        bedTag.position = CGPoint(x: rp.x, y: rp.y + 30 * reticle.yScale + 6)
     }
 
     override func update(_ currentTime: TimeInterval) {
@@ -875,39 +954,53 @@ final class DartsStage: GameStage<DartsRules> {
         // -dartsSlowmo 0.15 : slow motion for inspecting the flight/impact in screenshots.
         if debugSlowmo > 0 && speed != CGFloat(debugSlowmo) && speed <= 1 { speed = CGFloat(debugSlowmo) }
         #endif
-        guard let t0 = holdStart else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        let h = Int((now - t0) * P.tickRate)
-        if h >= P.maxHold { endHold(at: finger, time: t0 + Double(P.maxHold) / P.tickRate); return }
-        updateReticle(ticks: h)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let t = touches.first else { return }
-        beginHold(at: t.location(in: self), time: t.timestamp)
+        // A tracked touch whose end/cancel never reached us must not block input forever.
+        if let t = trackedTouch, t.phase == .ended || t.phase == .cancelled { cancelDrag() }
+        guard trackedTouch == nil else { return }            // one finger at a time; extra touches are ignored
+        guard canThrow else { return }
+        guard let t = touches.first(where: { $0.location(in: self).y <= flickTop }) else { return nudgeHint() }
+        trackedTouch = t
+        dragOrigin = t.location(in: self)
+        flicks.begin(t, event, in: self)
+        if hand.isHidden, let s = shownState { showHand(seat: s.next, animated: false) }
+        handBody.removeAllActions()
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let t = touches.first else { return }
-        moveHold(to: t.location(in: self))
+        guard let t = trackedTouch, touches.contains(t) else { return }
+        if let f = flicks.move(t, event, in: self) { return release(f) }     // auto-release: long, clear flick
+        dragTo(t.location(in: self))
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let t = touches.first else { return }
-        endHold(at: t.location(in: self), time: t.timestamp)
+        guard let t = trackedTouch, touches.contains(t) else { return }
+        trackedTouch = nil
+        if let f = flicks.end(t, event, in: self) { release(f) } else { snapBack(nudge: true) }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        cancelHold()
-        updateHint()
+        // Messages may take the touch for its own gesture mid-flick: throw if the finger was clearly flicking.
+        guard let t = trackedTouch, touches.contains(t) else { return }
+        trackedTouch = nil
+        if let f = flicks.cancel() { release(f) } else { snapBack(nudge: false) }
     }
 
-    // MARK: Debug demo (-dartsDemo aim | throw | fx)
+    // MARK: Debug demo (-dartsDemo flick | drag | fx)
 
     #if DEBUG
     private var demoStarted = false
+    private var demoDart = 0
+
+    /// `-dartsDemo flick`: every local dart is thrown by a scripted flick through `release(_:)` (the path real
+    /// touches use), after animating the drag follow. Default script cycles T20 / bull / T19 strokes;
+    /// `-dartsDemoSpeed 5.6` (screen heights / s) and `-dartsDemoAngle 4` (degrees, + = right) override it.
+    /// `-dartsDemo drag`: freezes a drag in progress (follow + tilt). `-dartsDemo fx`: every popup style, frozen.
     private func runDemoIfRequested() {
-        guard isInputEnabled, !demoStarted, let mode = UserDefaults.standard.string(forKey: "dartsDemo") else { return }
+        let d = UserDefaults.standard
+        guard isInputEnabled, !demoStarted, let mode = d.string(forKey: "dartsDemo") else { return }
         demoStarted = true
         if mode == "fx" {
             // Every popup style at once, frozen mid-rise (art review).
@@ -924,18 +1017,39 @@ final class DartsStage: GameStage<DartsRules> {
             run(.wait(forDuration: 0.25)) { [weak self] in self?.fxLayer.isPaused = true }
             return
         }
-        // Finger 70 pt below the treble 20 so the reticle sits on it.
-        let target = scenePoint(P.target(n: 20, m: 3))
-        let fingerPoint = CGPoint(x: target.x, y: target.y - DartsStage.reticleLift)
-        let t0 = ProcessInfo.processInfo.systemUptime
-        run(.wait(forDuration: 0.3)) { [weak self] in
-            self?.beginHold(at: fingerPoint, time: t0 + 0.3)
-            if mode == "throw" {
-                self?.run(.sequence([.wait(forDuration: 1.3), .run { [weak self] in
-                    self?.endHold(at: fingerPoint, time: ProcessInfo.processInfo.systemUptime)
-                    self?.demoStarted = false
-                }]))
+        // The scripted stroke: angle (degrees off vertical) and release speed (screen heights / s).
+        let script: [(Double, Double)] = [(0, 5.6), (0, 3.0), (-5.3, 1.66)]       // T20, bull, T19 (soft = low)
+        let step = script[demoDart % script.count]
+        demoDart += 1
+        let angle = d.object(forKey: "dartsDemoAngle") == nil ? step.0 : d.double(forKey: "dartsDemoAngle")
+        let hs = d.object(forKey: "dartsDemoSpeed") == nil ? step.1 : d.double(forKey: "dartsDemoSpeed")
+        let rad = CGFloat(angle * .pi / 180)
+        let dir = CGVector(dx: sin(rad), dy: cos(rad))
+        let speed = CGFloat(hs) * size.height                       // points per second
+        let length = size.height * DartsStage.autoRelease
+        let start = CGPoint(x: restPoint.x, y: restPoint.y - handSprite.size.height * 0.6)
+        let end = CGPoint(x: start.x + dir.dx * length, y: start.y + dir.dy * length)
+        run(.wait(forDuration: 0.6)) { [weak self] in
+            guard let self, self.canThrow else { self?.demoStarted = false; return }
+            self.dragOrigin = start
+            let drag = SKAction.customAction(withDuration: 0.14) { [weak self] _, e in
+                let k = CGFloat(min(1, e / 0.14))
+                self?.dragTo(CGPoint(x: start.x + (end.x - start.x) * k, y: start.y + (end.y - start.y) * k))
             }
+            if mode == "drag" {
+                self.run(.sequence([.wait(forDuration: 0.3), .customAction(withDuration: 0.3) { [weak self] _, e in
+                    let k = CGFloat(min(1, e / 0.3)) * 0.55
+                    self?.dragTo(CGPoint(x: start.x + (end.x - start.x) * k, y: start.y + (end.y - start.y) * k))
+                }]))
+                return
+            }
+            self.run(.sequence([drag, .run { [weak self] in
+                guard let self else { return }
+                let flick = FlickTracker.Flick(direction: dir, speed: speed, start: start, end: end, length: length,
+                                               duration: 0.14, trigger: .autoRelease)
+                self.demoStarted = false
+                self.release(flick)
+            }]))
         }
     }
     #endif
