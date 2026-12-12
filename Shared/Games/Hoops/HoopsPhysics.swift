@@ -58,20 +58,25 @@ enum HoopsPhysics {
     static let launchElevation = 58.0 * DetMath.pi / 180.0
     static let sinElevation = DetMath.sin(launchElevation)
     static let cosElevation = DetMath.cos(launchElevation)
-    /// Flick speed (screen heights per second) that gives the ideal power.
-    static let idealFlick = 2.4
-    static let powerMin = 0.3, powerMax = 2.2
-    /// v = vIdeal * (1 + powerSlope*d + powerCurve*d^3), d = power - 1: flat near 1 (forgiving), steep far away.
-    static let powerSlope = 0.05
-    static let powerCurve = 0.7
-    static let speedFactorMin = 0.6, speedFactorMax = 1.4
+    /// Release speed (screen heights per second) that gives the ideal power. Real thumb flicks on a phone measure
+    /// roughly 2-9 screen heights/s at release, so the curve below is FLAT over that whole band.
+    static let idealFlick = 3.0
+    static let powerMin = 0.15, powerMax = 4.0
+    /// u = (p - 1) / (p + 1) in (-1, 1). Harder flicks go only slightly deeper (`depthSlope`), so any confident flick
+    /// reaches the rim and the skill is the DIRECTION (and timing on the moving hoop). Lazy swipes (p < weakPower)
+    /// fall short fast.
+    static let depthSlope = 0.03
+    static let shortSlope = 0.045
+    static let weakU = -0.5
+    static let weakDrop = 0.9
+    static let speedFactorMin = 0.6, speedFactorMax = 1.1
     /// Lateral aim at the rim distance (m) per unit of sx/sy.
     static let lateralGain = 1.5
     /// Soft dead zone (m): small sideways drift of a "straight" flick is mostly ignored.
     static let lateralDeadZone = 0.08
     static let maxSwipeRatio = 1.5
     /// The power curve targets a point this far past the rim center (slightly deep = more swishes).
-    static let aimDepth = 0.04
+    static let aimDepth = 0.02
 
     // MARK: Input -> launch
 
@@ -99,8 +104,10 @@ enum HoopsPhysics {
 
     /// Speed multiplier for a power value.
     static func speedFactor(power p: Double) -> Double {
-        let d = p - 1
-        return DetMath.clamp(1 + powerSlope * d + powerCurve * d * d * d, speedFactorMin, speedFactorMax)
+        let u = (p - 1) / (p + 1)
+        var f = 1 + (u >= 0 ? depthSlope : shortSlope) * u
+        if u < weakU { f -= weakDrop * (weakU - u) }
+        return DetMath.clamp(f, speedFactorMin, speedFactorMax)
     }
 
     /// Launch speed that sends the ball through a point `distance` m away (horizontally) at rim height.

@@ -178,3 +178,11 @@ macOS and match Debug on the simulator (bit-exact).
 - Real-device playtest of the power window (only simulated fingers so far); tune `idealFlick` (2.4 sh/s) if players
   are consistently short/long.
 - Apron behind the baseline is still a fairly plain band (hint label sits there); a painted logo could fill it.
+
+## 2026-12-12 device feedback: flicks didn't register well (rulesVersion 2)
+- Input now uses the core `FlickTracker` (Shared/UI/FlickTracker.swift): power = RELEASE speed over the last 80 ms,
+  direction = whole stroke, fires on lift / after 17% of the screen height of upward travel / when Messages cancels
+  the touch mid-flick. Start zone: anywhere in the lower 62% of the court. Move = (direction * releaseSpeed * 80 ms, ms 80).
+- Power curve flattened: idealFlick 3.0 h/s, u = (p-1)/(p+1), factor 1 + 0.03u (u>=0) / 1 + 0.045u (u<0), minus
+  0.9*(-0.5-u) below u=-0.5. Straight flicks from ~1.6 to ~9 screen heights/s score; skill = direction (±6°) + timing.
+- Bot aim noise 0.17 (still) / 0.2 (moving) -> ~55% / ~47%. Golden test refreshed.

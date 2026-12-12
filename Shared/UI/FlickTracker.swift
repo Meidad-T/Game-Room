@@ -67,16 +67,39 @@ public final class FlickTracker {
     public var origin: CGPoint? { strokeStart?.p }
 
     public func begin(_ touch: UITouch, _ event: UIEvent?, in node: SKNode) {
-        let s = Sample(p: touch.location(in: node), t: touch.timestamp)
+        begin(at: touch.location(in: node), time: touch.timestamp)
+    }
+
+    /// Point-based entry points (scene coordinates) for scripted demos and unit tests.
+    public func begin(at p: CGPoint, time: TimeInterval) {
+        let s = Sample(p: p, t: time)
         samples = [s]
         strokeStart = s
         isTracking = true
+    }
+
+    public func move(to p: CGPoint, time: TimeInterval) -> Flick? {
+        guard isTracking else { return nil }
+        addSample(Sample(p: p, t: time))
+        return autoReleaseIfNeeded()
+    }
+
+    public func end(at p: CGPoint, time: TimeInterval) -> Flick? {
+        guard isTracking else { return nil }
+        addSample(Sample(p: p, t: time))
+        let f = makeFlick(.lift)
+        reset()
+        return f
     }
 
     /// Returns a flick if the auto-release distance was reached.
     public func move(_ touch: UITouch, _ event: UIEvent?, in node: SKNode) -> Flick? {
         guard isTracking else { return nil }
         add(touch, event, in: node)
+        return autoReleaseIfNeeded()
+    }
+
+    private func autoReleaseIfNeeded() -> Flick? {
         if let d = autoReleaseDistance, let s = strokeStart, let last = samples.last, last.p.y - s.p.y >= d,
            let f = makeFlick(.autoRelease) {
             reset()
@@ -109,16 +132,17 @@ public final class FlickTracker {
 
     private func add(_ touch: UITouch, _ event: UIEvent?, in node: SKNode) {
         let all = event?.coalescedTouches(for: touch) ?? [touch]
-        for t in all {
-            let s = Sample(p: t.location(in: node), t: t.timestamp)
-            if let last = samples.last {
-                // A resting finger restarts the stroke (drag, pause, then flick): moves only arrive while it moves.
-                if s.t - last.t > restReset { strokeStart = last }
-                // Moving down cancels the current stroke's start (only the upward part counts).
-                if s.p.y < last.p.y - 6 { strokeStart = s }
-            }
-            samples.append(s)
+        for t in all { addSample(Sample(p: t.location(in: node), t: t.timestamp)) }
+    }
+
+    private func addSample(_ s: Sample) {
+        if let last = samples.last, s.t - last.t > restReset {
+            // A resting finger restarts the stroke (drag, pause, then flick): moves only arrive while it moves.
+            strokeStart = last
         }
+        // The stroke starts at its lowest point (pulling down first, then flicking up, is fine).
+        if let st = strokeStart, s.p.y < st.p.y { strokeStart = s }
+        samples.append(s)
         if samples.count > 64 { samples.removeFirst(samples.count - 64) }
     }
 

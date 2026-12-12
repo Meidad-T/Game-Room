@@ -120,11 +120,6 @@ final class HoopsStage: GameStage<HoopsRules> {
 
     private struct Swipe {
         var down: CGPoint
-        var start: CGPoint
-        var startTime: TimeInterval
-        var last: CGPoint
-        var lastTime: TimeInterval
-        var lastMoveTime: TimeInterval
         var points: [CGPoint]
     }
     private var swipe: Swipe?
@@ -1051,39 +1046,49 @@ final class HoopsStage: GameStage<HoopsRules> {
         }
     }
 
-    private func beginSwipe(_ p: CGPoint, _ time: TimeInterval) {
-        guard canShoot else { return }
-        let rest = restPoint
-        let nearBall = hypot(p.x - rest.x, p.y - rest.y) < max(70, restSize * 1.1)
-        guard nearBall || p.y < area.minY + area.height * 0.36 else { return }
-        swipe = Swipe(down: p, start: p, startTime: time, last: p, lastTime: time, lastMoveTime: time, points: [p])
+    /// Flick input (core helper): release-speed based, fires early, survives Messages stealing the touch.
+    private let flicks = FlickTracker()
+    /// Release window used to turn a flick into the (sx, sy, ms) move.
+    private static let flickWindow = 0.08
+
+    private func beginSwipe(_ t: UITouch, _ event: UIEvent?) {
+        guard canShoot, swipe == nil else { return }
+        let p = t.location(in: self)
+        // Start anywhere in the lower part of the court (not just on the ball).
+        guard p.y < area.minY + area.height * 0.62 else { return }
+        flicks.autoReleaseDistance = max(110, size.height * 0.17)
+        flicks.begin(t, event, in: self)
+        swipe = Swipe(down: p, points: [p])
         updateHint()
     }
 
-    private func moveSwipe(_ p: CGPoint, _ time: TimeInterval) {
+    private func moveSwipe(_ t: UITouch, _ event: UIEvent?) {
+        guard swipe != nil else { return }
+        if let f = flicks.move(t, event, in: self) { return shoot(f) }
+        dragTo(t.location(in: self))
+    }
+
+    private func endSwipe(_ t: UITouch, _ event: UIEvent?) {
+        guard swipe != nil else { return }
+        if let f = flicks.end(t, event, in: self) { return shoot(f) }
+        swipe = nil
+        snapBack(nudge: true)
+    }
+
+    /// The system took the touch (Messages' sheet gesture): throw anyway if the finger was flicking.
+    private func touchStolen() {
+        guard swipe != nil else { return }
+        if let f = flicks.cancel() { return shoot(f) }
+        swipe = nil
+        snapBack(nudge: false)
+    }
+
+    /// Visual only: the ball follows the finger a little and a trail shows the stroke.
+    private func dragTo(_ p: CGPoint) {
         guard var s = swipe else { return }
-        let moved = hypot(p.x - s.last.x, p.y - s.last.y)
-        if moved >= 1.5 {
-            if time - s.lastMoveTime > 0.12 {
-                // The finger rested: the flick starts now.
-                s.start = s.last
-                s.startTime = max(s.lastMoveTime, time - 1.0 / 60)
-                s.points = [s.last]
-            }
-            if p.y < s.last.y - 3 {
-                // Moving down is not part of the flick.
-                s.start = p
-                s.startTime = time
-                s.points = [p]
-            }
-            s.lastMoveTime = time
-        }
-        s.last = p
-        s.lastTime = time
         s.points.append(p)
         if s.points.count > 24 { s.points.removeFirst(s.points.count - 24) }
         swipe = s
-        // The ball follows the finger a little; a trail shows the flick.
         let d = CGPoint(x: p.x - s.down.x, y: p.y - s.down.y)
         let len = hypot(d.x, d.y), maxLen = restSize * 0.9
         let k = len > 0 ? min(0.55, maxLen / len) : 0
@@ -1096,19 +1101,16 @@ final class HoopsStage: GameStage<HoopsRules> {
         trail.path = path
     }
 
-    private func endSwipe(_ p: CGPoint, _ time: TimeInterval) {
-        guard swipe != nil else { return }
-        moveSwipe(p, time)
-        guard let s = swipe else { return }
+    private func shoot(_ f: FlickTracker.Flick) {
         swipe = nil
         trail.path = nil
+        guard let seat = localSeat, let state = shownState, canShoot else { return snapBack(nudge: false) }
         let h = max(1, size.height)
-        let flicking = time - s.lastMoveTime < 0.15
-        var sx = Int(((p.x - s.start.x) / h * 1000).rounded())
-        var sy = Int(((p.y - s.start.y) / h * 1000).rounded())
-        let ms = max(R.msRange.lowerBound, min(R.msRange.upperBound, Int(((time - s.startTime) * 1000).rounded())))
-        guard flicking, sy >= 40, let seat = localSeat, let state = shownState else { return snapBack(nudge: true) }
-        sy = min(R.syRange.upperBound, sy)
+        let v = f.vector(over: Self.flickWindow)
+        let ms = Int((Self.flickWindow * 1000).rounded())
+        var sx = Int((v.dx / h * 1000).rounded())
+        var sy = Int((v.dy / h * 1000).rounded())
+        sy = max(R.syRange.lowerBound, min(R.syRange.upperBound, sy))
         sx = max(R.sxRange.lowerBound, min(R.sxRange.upperBound, sx))
         let maxLen = Double(R.maxFlickSpeed * ms)
         let len = Double(sx * sx + sy * sy).squareRoot()
@@ -1118,6 +1120,9 @@ final class HoopsStage: GameStage<HoopsRules> {
         }
         let tick = motion.isMoving ? Int(idleTicks.rounded()) % max(1, motion.periodTicks) : 0
         let move = R.Move(sx: sx, sy: sy, ms: ms, t: tick)
+        #if DEBUG
+        print("HOOPS-FLICK trigger=\(f.trigger) speed=\(Int(f.speed))pt/s (\(String(format: "%.2f", f.speed / h)) h/s) dir=(\(String(format: "%.2f", f.direction.dx)), \(String(format: "%.2f", f.direction.dy))) move=\(move)")
+        #endif
         guard R.validate(move, by: seat, in: state).isOK else { return snapBack(nudge: false) }
         submittingOwnFlick = true
         submit(move)
@@ -1125,8 +1130,10 @@ final class HoopsStage: GameStage<HoopsRules> {
         if activeFlight == nil && preroll == nil { snapBack(nudge: false) }
     }
 
+    /// Drops any stroke in progress without shooting (input got disabled).
     private func cancelSwipe() {
         guard swipe != nil else { return }
+        flicks.reset()
         swipe = nil
         trail.path = nil
         snapBack(nudge: false)
@@ -1150,26 +1157,26 @@ final class HoopsStage: GameStage<HoopsRules> {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let t = touches.first else { return }
-        beginSwipe(t.location(in: self), t.timestamp)
+        beginSwipe(t, event)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let t = touches.first else { return }
-        moveSwipe(t.location(in: self), t.timestamp)
+        moveSwipe(t, event)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let t = touches.first else { return }
-        endSwipe(t.location(in: self), t.timestamp)
+        endSwipe(t, event)
     }
 
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { cancelSwipe() }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { touchStolen() }
 
     // MARK: Debug demo (Lab only)
 
     #if DEBUG
     /// `-hoopsDemo aim`   freezes a swipe in progress (shows the drag affordance).
-    /// `-hoopsDemo flick` shoots every ready ball with a scripted flick through the same swipe code touches use
+    /// `-hoopsDemo flick` shoots every ready ball with a scripted flick through the same FlickTracker + shoot path
     ///                    (`-hoopsDemoSx 0.02 -hoopsDemoSy 0.36 -hoopsDemoMs 150`; distances in scene heights).
     /// `-hoopsSlow 0.3`   slow-motion playback; `-hoopsFreeze 1.1` freezes each live shot at that time (screenshots).
     private func runDemoIfNeeded() {
@@ -1181,11 +1188,8 @@ final class HoopsStage: GameStage<HoopsRules> {
         case "aim":
             guard !demoDone else { return }
             demoDone = true
-            let t0 = CACurrentMediaTime()
-            beginSwipe(rest, t0)
-            for k in 1...6 {
-                moveSwipe(CGPoint(x: rest.x + CGFloat(k) * 2.5, y: rest.y + CGFloat(k) * h * 0.03), t0 + Double(k) / 60)
-            }
+            swipe = Swipe(down: rest, points: [rest])
+            for k in 1...6 { dragTo(CGPoint(x: rest.x + CGFloat(k) * 2.5, y: rest.y + CGFloat(k) * h * 0.03)) }
         case "flick":
             demoPending = true
             let sx = d.object(forKey: "hoopsDemoSx") == nil ? 0 : d.double(forKey: "hoopsDemoSx")
@@ -1197,13 +1201,18 @@ final class HoopsStage: GameStage<HoopsRules> {
                 guard self.canShoot else { return }
                 let start = self.restPoint
                 let t0 = CACurrentMediaTime()
-                self.beginSwipe(start, t0)
-                let steps = 8
+                self.flicks.autoReleaseDistance = nil
+                self.flicks.begin(at: start, time: t0)
+                self.swipe = Swipe(down: start, points: [start])
+                let steps = 12
+                var flick: FlickTracker.Flick?
                 for k in 1...steps {
                     let u = CGFloat(k) / CGFloat(steps)
-                    self.moveSwipe(CGPoint(x: start.x + CGFloat(sx) * h * u, y: start.y + CGFloat(sy) * h * u), t0 + ms / 1000 * Double(u))
+                    let p = CGPoint(x: start.x + CGFloat(sx) * h * u, y: start.y + CGFloat(sy) * h * u)
+                    if k < steps { _ = self.flicks.move(to: p, time: t0 + ms / 1000 * Double(u)) }
+                    else { flick = self.flicks.end(at: p, time: t0 + ms / 1000) }
                 }
-                self.endSwipe(CGPoint(x: start.x + CGFloat(sx) * h, y: start.y + CGFloat(sy) * h), t0 + ms / 1000)
+                if let flick { self.shoot(flick) } else { self.swipe = nil; self.snapBack(nudge: true) }
             }
         default:
             break
