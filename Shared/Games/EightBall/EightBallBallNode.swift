@@ -79,8 +79,7 @@ final class EightBallBallNode {
         let src = """
         void main() {
             vec2 p = v_tex_coord * 2.0 - 1.0;
-            float r = length(p);
-            if (r >= 1.0) { gl_FragColor = vec4(0.0); return; }
+            float r = min(length(p), 1.0);
             float edge = 1.0 - smoothstep(1.0 - a_aa, 1.0, r);
             float z = sqrt(max(0.0, 1.0 - r * r));
             vec3 n = vec3(p.x, p.y, z);

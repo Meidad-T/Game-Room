@@ -128,7 +128,7 @@ final class EightBallStage: GameStage<EightBallRules> {
         world.addChild(handRing)
         ballLayer.zPosition = 4
         world.addChild(ballLayer)
-        guideLayer.zPosition = 6
+        guideLayer.zPosition = 3.5
         world.addChild(guideLayer)
         for line in [aimLine, objLine, cueLine, ghostRing, badMark] {
             line.lineCap = .round
@@ -243,7 +243,7 @@ final class EightBallStage: GameStage<EightBallRules> {
 
         ballD = CGFloat(2 * T.ballRadius) * scale
         for b in balls { b.setDiameter(ballD) }
-        let cueLen = CGFloat(1.45) * scale, cueThick = max(6, CGFloat(0.03) * scale)
+        let cueLen = CGFloat(1.45) * scale, cueThick = max(7, CGFloat(0.036) * scale)
         cueStick.texture = Art.cue(length: cueLen, thick: cueThick)
         cueStick.size = CGSize(width: cueLen, height: cueThick)
         cueShadow.texture = cueStick.texture
@@ -476,8 +476,10 @@ final class EightBallStage: GameStage<EightBallRules> {
             powerLabel.isHidden = false
             powerLabel.text = "\(Int((pull * 100).rounded()))"
             powerLabel.position = powerKnob.position
+            powerKnob.texture = Art.powerKnobPlain(size: powerKnob.size)
         } else {
             powerLabel.isHidden = true
+            powerKnob.texture = Art.powerKnob(size: powerKnob.size)
         }
     }
 
@@ -647,12 +649,15 @@ final class EightBallStage: GameStage<EightBallRules> {
         let outcome = R.simulate(move, in: before, recordFrames: true)
         let dir = R.aim(of: move)
         let start = outcome.frames.first ?? before.pos
+        // Replays (and live moves the controls didn't make, e.g. Lab autoplay) get the full place-aim-pull windup.
+        let newAngle = atan2(dir.y, dir.x)
+        let windup = isReplay || cuePull < 0.03 || abs(remainder(aimAngle - newAngle, 2 * .pi)) > 0.003
         // Balls as they were before the shot (for replays the cue ball starts where it was before any placement).
         for (n, b) in balls.enumerated() {
             b.sprite.removeAllActions()
             b.sprite.setScale(1); b.sprite.alpha = 1; b.shadow.alpha = 1
             b.isVisible = before.on[n] || n == 0
-            b.position = scenePoint(n == 0 && !isReplay ? start[0] : before.pos[n])
+            b.position = scenePoint(n == 0 && !windup ? start[0] : before.pos[n])
         }
         dropped.removeAll()
         drag = nil
@@ -669,12 +674,12 @@ final class EightBallStage: GameStage<EightBallRules> {
         if isReplay { flashReplayTag() }
 
         let targetPull = CGFloat(pow(Double(move.p) / 1000, 1 / 1.6))
-        aimAngle = atan2(dir.y, dir.x)
+        aimAngle = newAngle
         calledPocket = move.k
         placement = start[0]
 
         var steps: [SKAction] = []
-        if isReplay {
+        if windup {
             let from = scenePoint(before.pos[0]), to = scenePoint(start[0])
             cuePull = 0
             pull = 0
@@ -713,11 +718,13 @@ final class EightBallStage: GameStage<EightBallRules> {
             cueShadow.alpha = 0.32
             guideLayer.isHidden = true
         }
-        steps.append(strikeAction(from: isReplay ? targetPull : cuePull))
+        steps.append(strikeAction(from: windup ? targetPull : cuePull))
         steps.append(.run { [weak self] in
             guard let self else { return }
             self.striking = false
             self.guideLayer.isHidden = true
+            self.pull = 0
+            self.layoutPower()
             self.callMark.alpha = 0.6
             self.cueNode.run(.sequence([.wait(forDuration: 0.05), .fadeOut(withDuration: 0.3)]))
             self.cueShadow.run(.sequence([.wait(forDuration: 0.05), .fadeOut(withDuration: 0.3)]))

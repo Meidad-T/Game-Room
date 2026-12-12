@@ -194,7 +194,7 @@ enum EightBallStageArt {
                 let mid1 = CGPoint(x: (tp(poly[2]).x + tp(poly[3]).x) / 2, y: (tp(poly[2]).y + tp(poly[3]).y) / 2)
                 _ = a; _ = b
                 GameArt.linearGradient(ctx, in: path.boundingBox.insetBy(dx: -2, dy: -2),
-                                       colors: [UIColor(hex: 0x0E7A43), UIColor(hex: 0x14965A), UIColor(hex: 0x0A5A31)],
+                                       colors: [UIColor(hex: 0x0C6E3C), UIColor(hex: 0x12884F), UIColor(hex: 0x07482A)],
                                        locations: [0, 0.35, 1], start: mid0, end: mid1)
                 ctx.restoreGState()
                 // Nose highlight.
@@ -395,17 +395,43 @@ enum EightBallStageArt {
             GameArt.linearGradient(ctx, in: r, colors: [UIColor(white: 1, alpha: 1), UIColor(hex: 0xD6D0EE)],
                                    start: CGPoint(x: 0, y: r.minY), end: CGPoint(x: 0, y: r.maxY))
             ctx.restoreGState()
-            ctx.setStrokeColor(UIColor(hex: 0x5A46B8).cgColor)
-            ctx.setLineWidth(2.2)
-            ctx.setLineCap(.round)
-            ctx.setLineJoin(.round)
-            for i in 0..<2 {
-                let y = r.midY - r.height * 0.14 + CGFloat(i) * r.height * 0.26
-                ctx.move(to: CGPoint(x: r.midX - r.width * 0.2, y: y - r.height * 0.1))
-                ctx.addLine(to: CGPoint(x: r.midX, y: y + r.height * 0.06))
-                ctx.addLine(to: CGPoint(x: r.midX + r.width * 0.2, y: y - r.height * 0.1))
+            // Grip lines at both ends (the middle shows the power number while dragging).
+            ctx.setStrokeColor(UIColor(hex: 0x8C7FD0).cgColor)
+            ctx.setLineWidth(1.2)
+            for side in [r.minX + 5, r.maxX - 9] {
+                for i in 0..<3 {
+                    let y = r.midY - 4 + CGFloat(i) * 4
+                    ctx.move(to: CGPoint(x: side, y: y)); ctx.addLine(to: CGPoint(x: side + 4, y: y))
+                }
             }
             ctx.strokePath()
+            // Small down arrow: pull.
+            ctx.setFillColor(UIColor(hex: 0x5A46B8).cgColor)
+            let a = CGMutablePath()
+            a.move(to: CGPoint(x: r.midX - 5, y: r.midY - 2.5)); a.addLine(to: CGPoint(x: r.midX + 5, y: r.midY - 2.5))
+            a.addLine(to: CGPoint(x: r.midX, y: r.midY + 4)); a.closeSubpath()
+            ctx.addPath(a)
+            ctx.fillPath()
+        }
+    }
+
+    /// Knob face while dragging (no arrow; the stage writes the power number on it).
+    static func powerKnobPlain(size: CGSize) -> SKTexture {
+        GameArt.texture("eb-power-knob-plain", size: size) { ctx, rect in
+            let r = rect.insetBy(dx: 1.5, dy: 1.5)
+            let body = UIBezierPath(roundedRect: r, cornerRadius: r.height * 0.45)
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 3, color: UIColor(white: 0, alpha: 0.5).cgColor)
+            ctx.addPath(body.cgPath)
+            ctx.setFillColor(UIColor(hex: 0xFFC83D).cgColor)
+            ctx.fillPath()
+            ctx.restoreGState()
+            ctx.saveGState()
+            ctx.addPath(body.cgPath)
+            ctx.clip()
+            GameArt.linearGradient(ctx, in: r, colors: [UIColor(hex: 0xFFE38A), UIColor(hex: 0xF5A623)],
+                                   start: CGPoint(x: 0, y: r.minY), end: CGPoint(x: 0, y: r.maxY))
+            ctx.restoreGState()
         }
     }
 
