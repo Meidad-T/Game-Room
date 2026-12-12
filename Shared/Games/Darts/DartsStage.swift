@@ -266,6 +266,13 @@ final class DartsStage: GameStage<DartsRules> {
         }
     }
 
+    /// Stable texture-cache key for a color.
+    static func colorKey(_ c: UIColor) -> String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        c.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return "\(Int(r * 255))-\(Int(g * 255))-\(Int(b * 255))"
+    }
+
     /// The bed that finishes `rem` with one dart, if any ("T17", "D8", "BULL", "25", "13").
     static func oneDartOut(_ rem: Int) -> String? {
         if rem <= 0 { return nil }
@@ -423,9 +430,11 @@ final class DartsStage: GameStage<DartsRules> {
             let velRot = atan2(-(p.x - q.x), max(1, p.y - q.y))
             let blend = CGFloat(max(0, min(1, (f.progress - 0.55) / 0.45)))
             if let s = node as? SKSpriteNode {
+                // Extra near-camera size at release for depth (cosmetic, on top of the flight frame's scale).
+                let near = 1 + 0.35 * CGFloat((1 - f.progress) * (1 - f.progress))
                 s.zRotation = velRot * (1 - blend) + rest * blend
-                s.xScale = CGFloat(f.scale)
-                s.yScale = CGFloat(f.scale) * (1 - 0.22 * CGFloat(abs(f.pitch)))
+                s.xScale = CGFloat(f.scale) * near
+                s.yScale = CGFloat(f.scale) * near * (1 - 0.22 * CGFloat(abs(f.pitch)))
             }
             // Shadow converges on the landing point as the dart arrives.
             let k = CGFloat(f.progress)
@@ -529,7 +538,7 @@ final class DartsStage: GameStage<DartsRules> {
     // MARK: Effects (cosmetic)
 
     private func popup(_ text: String, at p: CGPoint, size: CGFloat, fill: UIColor, rise: CGFloat, hold: Double, delay: Double = 0) {
-        let (tex, s) = textTexture(text, size: size, fill: fill, key: "\(fill.hashValue)")
+        let (tex, s) = textTexture(text, size: size, fill: fill, key: DartsStage.colorKey(fill))
         let n = SKSpriteNode(texture: tex, size: s)
         let area = playArea
         let half = s.width / 2 + 6

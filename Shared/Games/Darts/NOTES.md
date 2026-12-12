@@ -13,9 +13,37 @@ id `darts`, rulesVersion 1, accent 0xE33B4E, sortKey 20, category .sports.
   - `Tests/DartsTests.swift` — geometry, labels, rules edge cases (bust first/mid turn, exact zero, checkout on a single,
     round cap win/draw), validate rejections (incl. Int.min), determinism, golden throw, sway shape, perfect-release-hits-T20,
     flight path, bot believability. `tools/test.sh` passes (contract: 40 matches, wins ~[24,16], longest URL ~640 chars).
-- Next (stage 2/3): wood-panel wall + spotlight, glossy sisal board w/ fiber texture + metallic spider, proper dart sprite
-  (barrel + seat-colored flights, perspective shrink, thunk/wobble/shadow), juicier popups, turn total + darts-left UI,
-  haptics, particles. Keep the input mapping and the simulate() usage below.
+- Stage 2 (art / input / animation): DONE.
+  - `DartsArt.swift` — wood-plank bar wall (grain, knots, joints) + warm spotlight (screen blend) + vignette + black foam
+    surround with red pinstripe and drop shadow (all in ONE wall texture keyed by board center/size); board with
+    domed number band + chrome rims, sisal fiber speckle, 3-pass metallic spider (shadow/metal/shine), sheen;
+    `bedPath` (wedge outline for the aim highlight); chunky dart (knurled barrel, seat-colored grip ring + flights with
+    gloss/chevron, edge-on center flight); dart shadow; reticle; soft dot; ring; outlined glossy popup text; panel.
+  - `DartsStage.swift` — full stage (see "Stage" below). `DartsGame.drawIcon` — final icon (red spotlight backdrop,
+    board w/o numbers + band dots, big gold dart in the bull, sparkle).
+- Next (stage 3/3, polish): sound? (none in core), maybe a chalkboard prop / lamp, idle "your turn" nudge animation,
+  iPad/landscape check, more bespoke 180 / checkout celebration, reduce per-frame SKShapeNode path churn if needed.
+
+## Stage (DartsStage)
+- Scene graph: wall (z -10) | world (board z0, bedGlow z1, dartLayer z5: pins + flyer/ghost) — `world` is what shakes |
+  fxLayer z30 (popups, flashes, dust, sparks, confetti) | card z20 (+outTag, hint) | fingerMark 39, reticle 40, bedTag 41.
+  NOTE the host sets `ignoresSiblingOrder = true`: every child that must draw above its parent needs an explicit zPosition.
+- Pin = SKNode at the landing point with "shadow" (z0) + "dart" (z1) sprites, anchor (0.5, 1) = tip. Lean: tail points
+  toward a camera below the screen (`lean(at:dart:)`, ×0.55 + tiny jitter derived from the landing ints).
+- Dart size = (0.24 R, 0.52 R) points (R = double radius in points). Textures 40×96 pt drawn at screen scale.
+- animate(): if `move == liveMove` (the local player just released it) → fly at once; else (bot / friend replay)
+  `preRoll`: reticle in the seat color replays the last 30 ticks of aim + sway(h) (0.55 s, 0.4 s on replays), then fly.
+  Flight = `P.flightFrame` (0.3 s): position/lift/scale/pitch, nose along velocity blending into the rest lean;
+  a shadow "ghost" converges on the landing point. Impact: pin pops 1.18→1, damped wobble (0.55 s), world shake,
+  sisal dust, ring flash (gold treble, green double/25, red bull), sparks, popup, haptics
+  (heavy for treble/bull, medium single/double, light miss; notification .error bust / .success checkout).
+- Turn end: bust tints the pins red; 100+ → "TON n!", 180 → "180!" + confetti; after ~1 s the darts are pulled
+  (slide + fade) then `show(after)` and completion. Match end: pins stay (winning turn), "CHECKOUT!" + confetti.
+- Card (bottom): 3 dart icons (used from the left; the one in hand dims at throw start), "<NAME> • THIS TURN", big
+  turn total (BUST in red), gold "OUT: T17" tag when a one-dart finish exists (`oneDartOut`). Hint below it:
+  "TOUCH & HOLD TO AIM" (pulsing) → "RELEASE TO THROW" → "ARM GETTING TIRED!" (fatigue).
+- Live aim: reticle tint white → orange → red with `DartsSway.amplitude`, bigger + translucent during settle-in;
+  bed under the reticle glows (gold fill, `DartsArt.bedPath`) with a tag ("T20", "D16", "BULL", "OFF").
 
 ## Units & geometry (DartsPhysics)
 - Board units: **1000 = outer edge of the double ring**. Origin = bull, x right, **y UP** (toward the 20).
@@ -64,7 +92,8 @@ offset = A(h) * (0.62 sin(w1 h + p1) + 0.38 sin(w2 h + p2)) per axis (independen
 - Helpers: `R.turnTotal`, `R.dartsLeft`, `R.turnDetail`, `R.isCheckout`.
 
 ## DEBUG flags (DartsStage, #if DEBUG)
-- `-dartsDemo aim` — on the first local turn, starts a hold with the finger 70 pt under T20 and never releases
+- `-dartsSlowmo 0.12` — forces scene speed (slow motion) to inspect flights/impacts in screenshots.
+- `-dartsDemo aim` — on the first local turn (0.3 s after input is enabled), starts a hold with the finger 70 pt under T20 and never releases
   (shows the live reticle + sway/fatigue).
 - `-dartsDemo throw` — same, releases after 1.3 s through `endHold` (the touch path) — repeats for each dart.
   e.g. `NOBUILD=1 SIM_UDID=... tools/run_lab.sh -game darts -dartsDemo throw -seed 5eed`
