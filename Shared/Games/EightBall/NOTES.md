@@ -108,6 +108,11 @@ Contract test (40 matches): ~14 s together with four-in-a-row.
   directly passes: 24 tests, SELFTEST eight-ball OK (40 matches, longest URL 1032).
 - Lab: `tools/run_lab.sh -game eight-ball -auto YES -delay 0.5` plays full bot matches (screens re/shots/eight-ball_*.jpg).
 
+## Known project issue (not fixable from a game folder)
+`NOTES.md` inside `Shared/` is copied into the app + extension bundles as a resource (synchronized folder). Two game
+folders with a `NOTES.md` will collide ("Multiple commands produce .../NOTES.md") — needs a membership exception for
+`*.md` in project.pbxproj (core change), or per-game file names.
+
 ## Ideas / next
 - Stage 2: wooden rails, felt texture, leather pockets, sphere-shaded rolling balls, cue stick + power bar, aim drag,
   fine-tune strip, ball-in-hand drag with tint, pocket call markers, group trays, popups for fouls/notes, haptics on events.
