@@ -599,7 +599,7 @@ final class EightBallStage: GameStage<EightBallRules> {
         if legal, let b = pv.ball, let od = pv.objectDir {
             // SHORT deflection lines on purpose (long guides are what cheaters patch in), stopped at the cushions.
             func segment(_ path: CGMutablePath, from p: Vec2, dir: Vec2, length: Double) {
-                let a = R0 * 1.2, e = min(R0 + length, EightBallStage.distanceToRails(from: p, dir: dir))
+                let a = R0 * 1.2, e = min(R0 + length, EightBallBot.distanceToRail(from: p, dir: dir) + R0)
                 guard e > a + 0.012 else { return }
                 path.move(to: scenePoint(p + dir * a))
                 path.addLine(to: scenePoint(p + dir * e))
@@ -611,16 +611,6 @@ final class EightBallStage: GameStage<EightBallRules> {
         objLine.lineWidth = width
         cueLine.path = cl
         cueLine.lineWidth = width
-    }
-
-    /// Distance from `p` along the unit `dir` to the cushion nose lines (the felt rectangle). Rendering only.
-    static func distanceToRails(from p: Vec2, dir: Vec2) -> Double {
-        var t = Double.infinity
-        if dir.x > 1e-9 { t = min(t, (T.width - p.x) / dir.x) }
-        if dir.x < -1e-9 { t = min(t, -p.x / dir.x) }
-        if dir.y > 1e-9 { t = min(t, (T.length - p.y) / dir.y) }
-        if dir.y < -1e-9 { t = min(t, -p.y / dir.y) }
-        return max(0, t)
     }
 
     private func updateCallMark(_ visible: Bool) {

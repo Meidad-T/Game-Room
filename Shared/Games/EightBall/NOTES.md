@@ -1,7 +1,8 @@
 # 8 Ball — working notes
 
 Game id `eight-ball`, rulesVersion 1. Stage 1 (rules, physics, bot, tests) DONE. Stage 2 (real stage: art, input,
-animation, icon) DONE. Next: stage 3 = polish (see "Stage 3 ideas" at the bottom).
+animation, icon) DONE. Stage 3 (polish + verification) DONE — see "Stage 3" at the bottom. `README.md` = the
+player/maintainer-facing summary (rules as implemented, controls, constants, anti-cheat).
 
 ## Files
 | File | What |
@@ -153,10 +154,34 @@ folders with a `NOTES.md` will collide ("Multiple commands produce .../NOTES.md"
 - `-eight-ballDemo replay` — a bot break through the replay animation path (windup, guide, REPLAY tag)
 Combine with `-auto YES -autoTurns N` to get a mid-game local turn.
 
-## Stage 3 ideas (polish)
-- Spin control (cue-ball icon in the column: tap top/bottom -> `s`); field exists, no rules bump needed.
+## Stage 3 (polish + verification) — what was done
+- Rules re-reviewed against the spec (break, open table, group claim, continue, 4 fouls, 8 endings, re-spot, cap).
+  No rule bugs found; added tests: 8 on the break + scratch (re-spot AND foul -> opponent BIH), first-contact
+  fouls (8 first on an open table, wrong ball when on the 8, opponent group), legal no-pot = no foul, spin moves.
+  20 EightBall tests + contract SELFTEST (40 matches, wins [19, 21], 0 draws, longest URL 1032) pass.
+- SPIN control (bottom of the left column): drag the cue-ball face, dot up = follow, down = draw, steps of 10 -> `Move.s`.
+  Resets each turn; replays show the mover's spin. Verified through the touch path (`-eight-ballDemo shoot` logs
+  `s: Optional(-70)`). No rules change (s existed since stage 1).
+- Shooter's tray glows in the seat color. Deflection lines stop at the cushions (they used to poke over the rail).
+- Texture cache keys now include sizes (cue, power track/fill/knob, wheel, rib, tray back/socket/balls, room):
+  before, a relayout (e.g. iMessage compact -> expanded) reused stale textures and the tray ball key was shared
+  by 15/18/20 pt icons. Knob textures are cached per layout; the call marker is rebuilt only when it changes.
+- Small layouts: `-eight-ballLayout se|imsg` (DEBUG) lays out in 375x547 / 375x491. Both fit: scale ~176 / ~156 pt/m,
+  balls ~10 / ~9 pt, power bar ~230 / ~190 pt. Hint row grew to 34 pt so the pill never touches the rail.
+- `tools/test.sh` in this sandbox still reports TEST FAILED without running anything (the script can't reach the
+  test runner); the identical xcodebuild pipeline run inline passes (TEST SUCCEEDED, 28 tests).
+
+## Still open / ideas
 - Sounds (clack volume = event speed, pocket rattle, cushion thud) if the pack adds audio.
-- Check an SE-size phone and the iMessage expanded view (layout math is height-limited there; balls ~10 pt).
+- Animate a potted ball flying into its tray slot.
+- A short spin-aware cue path after contact (keep it short).
+- Project: every game folder's `NOTES.md` / `README.md` is copied into the bundles as a resource -> "Multiple commands
+  produce .../README.md" once two games have one. Needs a membership exception for `*.md` (core change).
+
+## Stage 3 ideas (polish) — original list
+- (DONE) Spin control.
+- Sounds (clack volume = event speed, pocket rattle, cushion thud) if the pack adds audio.
+- (DONE) SE + iMessage layout check.
 - Maybe a short "cue ball path after contact" preview with spin; keep guides short.
 - Tray: highlight the shooter's tray; animate a potted ball flying into its tray slot.
 - If ANY physics constant or rule changes: bump `rulesVersion` and refresh `testGoldenBreak`.
