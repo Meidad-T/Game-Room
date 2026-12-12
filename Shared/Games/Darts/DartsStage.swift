@@ -447,7 +447,7 @@ final class DartsStage: GameStage<DartsRules> {
     }
 
     override func inputEnabledChanged() {
-        if !isInputEnabled { cancelDrag(snap: false) }
+        if !isInputEnabled { cancelDrag() }
         if !flying { refreshHand(animated: isInputEnabled) }
         updateHint()
         #if DEBUG
@@ -957,6 +957,8 @@ final class DartsStage: GameStage<DartsRules> {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        // A tracked touch whose end/cancel never reached us must not block input forever.
+        if let t = trackedTouch, t.phase == .ended || t.phase == .cancelled { cancelDrag() }
         guard trackedTouch == nil else { return }            // one finger at a time; extra touches are ignored
         guard canThrow else { return }
         guard let t = touches.first(where: { $0.location(in: self).y <= flickTop }) else { return nudgeHint() }
@@ -993,7 +995,7 @@ final class DartsStage: GameStage<DartsRules> {
     private var demoDart = 0
 
     /// `-dartsDemo flick`: every local dart is thrown by a scripted flick through `release(_:)` (the path real
-    /// touches use), after animating the drag follow. Default script cycles T20 / bull / T19 speeds+angles;
+    /// touches use), after animating the drag follow. Default script cycles T20 / bull / T19 strokes;
     /// `-dartsDemoSpeed 5.6` (screen heights / s) and `-dartsDemoAngle 4` (degrees, + = right) override it.
     /// `-dartsDemo drag`: freezes a drag in progress (follow + tilt). `-dartsDemo fx`: every popup style, frozen.
     private func runDemoIfRequested() {
@@ -1016,7 +1018,7 @@ final class DartsStage: GameStage<DartsRules> {
             return
         }
         // The scripted stroke: angle (degrees off vertical) and release speed (screen heights / s).
-        let script: [(Double, Double)] = [(0, 5.6), (0, 3.0), (-8.5, 4.6)]
+        let script: [(Double, Double)] = [(0, 5.6), (0, 3.0), (-5.3, 1.66)]       // T20, bull, T19 (soft = low)
         let step = script[demoDart % script.count]
         demoDart += 1
         let angle = d.object(forKey: "dartsDemoAngle") == nil ? step.0 : d.double(forKey: "dartsDemoAngle")
