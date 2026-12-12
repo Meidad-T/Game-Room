@@ -925,8 +925,7 @@ final class EightBallStage: GameStage<EightBallRules> {
         let tex = Art.pill("REPLAY", fontSize: 11, color: UIColor(hex: 0x5A46B8))
         let n = SKSpriteNode(texture: tex)
         n.size = tex.size()
-        n.position = CGPoint(x: tableCenter.x + tableSize.width / 2 - tex.size().width / 2 - 14,
-                             y: tableCenter.y - tableSize.height / 2 + 26)
+        n.position = hintNode.position     // the hint row is empty while a shot plays
         n.alpha = 0
         popupLayer.addChild(n)
         n.run(.sequence([.fadeAlpha(to: 0.9, duration: 0.2), .wait(forDuration: 1.6), .fadeOut(withDuration: 0.4), .removeFromParent()]))
@@ -1190,6 +1189,7 @@ final class EightBallStage: GameStage<EightBallRules> {
     /// `-eight-ballDemo aim`    freeze mid-aim: guide + cue pulled back to 60 %
     /// `-eight-ballDemo shoot`  scripted drag-aim + power pull + release through the touch code path
     /// `-eight-ballDemo place`  ball in hand: drag the cue ball over the head string (illegal tint), freeze
+    /// `-eight-ballDemo replay` plays a bot break through the replay animation path (windup + guide), visual only
     /// `-eight-ballDemo eight`  local "on the 8" view (visual only): pocket markers, then a scripted pocket tap
     private func runDemoIfRequested() {
         guard let mode = UserDefaults.standard.string(forKey: "eight-ballDemo"), let s = shownState else { return }
@@ -1231,6 +1231,16 @@ final class EightBallStage: GameStage<EightBallRules> {
                     self?.touchMoved(to: CGPoint(x: c.x + (target.x - c.x) * k, y: c.y + (target.y - c.y) * k))
                 }))
             }
+        case "replay":
+            // Plays a bot break through the replay path (the Lab shares one store, so real replays are skipped there).
+            demoScript = [(0.8, { [weak self] in
+                guard let self else { return }
+                var rng = SeededRandom(seed: s.seed, stream: 77)
+                let m = R.botMove(for: s.turn, in: s, rng: &rng)
+                let after = R.apply(m, by: s.turn, to: s)
+                self.setInputEnabled(false)
+                self.animate(m, by: s.turn, from: s, to: after, isReplay: true) {}
+            })]
         case "eight":
             var v = s
             v.isBreak = false

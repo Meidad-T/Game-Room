@@ -1,7 +1,7 @@
 # 8 Ball — working notes
 
-Game id `eight-ball`, rulesVersion 1. Stage 1 of 3 (rules, physics, bot, tests) is DONE.
-Next: stage 2 = real art + touch controls (replace the placeholder `EightBallStage`), stage 3 = polish.
+Game id `eight-ball`, rulesVersion 1. Stage 1 (rules, physics, bot, tests) DONE. Stage 2 (real stage: art, input,
+animation, icon) DONE. Next: stage 3 = polish (see "Stage 3 ideas" at the bottom).
 
 ## Files
 | File | What |
@@ -9,8 +9,10 @@ Next: stage 2 = real art + touch controls (replace the placeholder `EightBallSta
 | `EightBallPhysics.swift` | `EightBallTable` (geometry), `EightBallPhysics.simulate` (THE simulation), `aimPreview` (ghost-ball cast), events/outcome types |
 | `EightBallRules.swift` | `EightBallRules` (State/Move/validate/apply/scoreboard/fingerprint), `resolve` (physics + rules), placement checks, apply cache |
 | `EightBallBot.swift` | bot: ghost-ball shot finder, pace model, ball-in-hand placement, safeties/kicks |
-| `EightBallGame.swift` | plugin descriptor + icon, `EightBallArt.drawBall` (shared ball drawing) |
-| `EightBallStage.swift` | PLACEHOLDER stage: flat table, balls, plays `frames`, tap-to-shoot |
+| `EightBallGame.swift` | plugin descriptor + final icon, `EightBallArt.drawBall` (flat ball art: trays, icon), `drawEightHero` |
+| `EightBallStage.swift` | THE stage: layout, controls, aim guide, playback of `frames`, popups/fx, DEBUG demo flags |
+| `EightBallStageArt.swift` | code-drawn textures: room, table (wood/felt/cushions/pockets/diamonds), cue, power bar, wheel, pills, trays |
+| `EightBallBallNode.swift` | one ball = sprite + SKShader (lit sphere; stripe/number/cue dots ROLL with a quaternion) + shadow |
 | `Tests/EightBallTests.swift` | 17 tests incl. a FROZEN golden break (`testGoldenBreak`) |
 
 ## Units & coordinates (rules side)
@@ -113,8 +115,48 @@ Contract test (40 matches): ~14 s together with four-in-a-row.
 folders with a `NOTES.md` will collide ("Multiple commands produce .../NOTES.md") — needs a membership exception for
 `*.md` in project.pbxproj (core change), or per-game file names.
 
-## Ideas / next
-- Stage 2: wooden rails, felt texture, leather pockets, sphere-shaded rolling balls, cue stick + power bar, aim drag,
-  fine-tune strip, ball-in-hand drag with tint, pocket call markers, group trays, popups for fouls/notes, haptics on events.
-- Optional later: a spin control (field `s` already exists — no rules bump needed to use it).
+## Stage (stage 2) — how it works
+- Layout (`layoutStage`): inside `playArea`: tray row on top (24 pt), hint row at the bottom (30 pt), a 46 pt control
+  column on the LEFT (power bar on top, FINE wheel below), the table to its right; the group is centered.
+  `scale` = points per meter (~233 on a 402x874 phone, balls ~13 pt). Visual rail = `EightBallStageArt.rail` 0.1 m
+  (cushion rubber 0.037 m = where the jaws end, wood beyond). Pocket holes as drawn: `EightBallStageArt.holes`.
+- `world` node sits at the table middle; all table art/balls/cue/fx are world-local (`scenePoint`/`tablePoint`).
+  It shakes on the break / hard shots. The host uses `ignoresSiblingOrder`, so every node has an explicit zPosition.
+- Balls: `EightBallBallNode` — the fragment shader computes a sphere normal per pixel, rotates it into ball space
+  (attributes a_c0..a_c2 = rotation matrix columns), paints stripe caps (|b.y| > 0.55), number discs at ±z (sampling the
+  number texture), red dots on the cue ball, then lighting (diffuse + specular + rim). `roll(by:)` = axis z x d, angle |d|/R.
+  NOTE: SKShader turns `gl_FragColor = ...` into a `return`, so no early returns in the shader.
+- Input -> Move (`currentMove`): dx/dy = Fixed.q(cos/sin(aimAngle), 10000); p = round(pull^1.6 * 1000) clamped 1...1000;
+  bx/by only if the player dragged the cue ball (checked with the QUANTIZED spot via `R.canPlaceCue`); k = called pocket.
+  `shoot` pre-validates with `R.validate` and pops the reason instead of silently failing.
+  Aim: drag on the table = dial around the cue ball x0.5; quick tap = point at the tap; wheel = 0.0012 rad/pt.
+  Power: drag the bar down (travel = bar height - 30), release; < 3 % cancels. Selection haptic ticks every 5 %.
+  Ball in hand: touch within max(30 pt, 2 ball diameters) of the cue ball and drag; red ring = illegal, snaps back on release.
+  Kitchen tint when bih == 2. On the 8: tap a pocket (white pulsing rings); the bar shows CALL and refuses until called.
+- Guide: `R.aimPreview` with the quantized direction; ghost ring, red ring + X when the first ball would be a foul;
+  SHORT deflection lines (object 0.16 m, cue 0.09 m). Drawn under the balls.
+- Animation: `animate` re-runs `R.simulate(recordFrames:)`, then: windup (replays and live moves not made by the
+  controls, e.g. Lab autoplay: cue ball slides to the placement, cue fades in with the guide, pulls back to the move's
+  power, strikes) or a direct strike (live shot: the cue is already pulled back). `update` plays frames at real time *
+  `speed` (replays x1.15) and fires events: pocket = drop into the hole + burst + ball badge + haptic; hard ball hits =
+  flash + light haptic; rails = soft haptic. `finish` pops re-spotted balls back in, updates trays, shows the recap pills
+  (FOUL · x / note / "Nice shot!" / "Double!" / "<name>: ball in hand"), confetti on a win, then calls completion.
+- Trays: seat 0 top-left, seat 1 top-right; 7 group balls (sockets once potted) + the 8 (glows when on the 8); "OPEN TABLE".
+- Lab caveat: pass & play shares ONE MatchStore, so the receiver has already "seen" the moves and the host skips the
+  replay. Use `-eight-ballDemo replay` to watch the replay path.
+
+## DEBUG demo flags (Stage, `#if DEBUG`, read from UserDefaults key `eight-ballDemo`)
+- `-eight-ballDemo aim` — freeze mid-aim with the power bar pulled to 60 % (input affordance screenshot)
+- `-eight-ballDemo shoot` — scripted table drag + power drag + release through the SAME touch handlers -> real submit
+- `-eight-ballDemo place` — ball in hand: drag the cue ball past the head string (illegal red ring), freeze
+- `-eight-ballDemo eight` — visual-only "on the 8" state: pocket rings, scripted tap calls pocket 5 (gold ring + 8 badge)
+- `-eight-ballDemo replay` — a bot break through the replay animation path (windup, guide, REPLAY tag)
+Combine with `-auto YES -autoTurns N` to get a mid-game local turn.
+
+## Stage 3 ideas (polish)
+- Spin control (cue-ball icon in the column: tap top/bottom -> `s`); field exists, no rules bump needed.
+- Sounds (clack volume = event speed, pocket rattle, cushion thud) if the pack adds audio.
+- Check an SE-size phone and the iMessage expanded view (layout math is height-limited there; balls ~10 pt).
+- Maybe a short "cue ball path after contact" preview with spin; keep guides short.
+- Tray: highlight the shooter's tray; animate a potted ball flying into its tray slot.
 - If ANY physics constant or rule changes: bump `rulesVersion` and refresh `testGoldenBreak`.
