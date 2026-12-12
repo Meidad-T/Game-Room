@@ -960,7 +960,7 @@ final class EightBallStage: GameStage<EightBallRules> {
         } else if r.foul == nil && r.continued && !r.potted.isEmpty {
             let words = ["Nice shot!", "Great pot!", "Clean!", "Smooth!"]
             let text = r.potted.count >= 3 ? "Triple!" : (r.potted.count == 2 ? "Double!" : words[s.shots % words.count])
-            pills.append((text, Theme.go, 20))
+            pills.append((text, UIColor(hex: 0x8A5CF6), 20))   // violet: reads on the green felt
         }
         if r.foul != nil, s.result == nil, s.bih != 0 {
             let name = s.turn < playerNames.count ? playerNames[s.turn] : "Opponent"
