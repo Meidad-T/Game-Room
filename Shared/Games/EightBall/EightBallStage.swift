@@ -1,232 +1,1261 @@
 import SpriteKit
 
-/// 8 Ball stage — PLACEHOLDER (stage 1 of 3): draws the table and balls, plays the exact
-/// deterministic trajectory of every shot, and has a bare-bones tap-to-shoot input.
-/// The real art + controls (aim drag, power bar, ball in hand drag, pocket calls) come next — see NOTES.md.
+/// 8 Ball stage: the table, the balls, the cue, the aim guide and the controls.
+///
+/// Input -> Move (exactly what `EightBallRules.validate` expects):
+///   aim   drag anywhere on the table = turn a dial around the cue ball (x0.5 for precision), tap = point the cue
+///         at the tap, the ribbed wheel under the power bar = fine tune (0.07 degrees per point).
+///   power drag the power bar down (pull the cue back), release to shoot; p = u^1.6 * 1000, u < 0.03 cancels.
+///   bih   ball in hand: drag the cue ball (green ring = legal spot, red = illegal; snaps back on release).
+///   k     on the 8: tap a pocket to call it; the power bar is locked until a pocket is called.
+/// Animation re-runs `EightBallRules.simulate` (the exact simulation `apply` ran) and plays its frames back
+/// in real time (dt * speed). The same `animate` plays live shots and the friend's replayed shots.
 final class EightBallStage: GameStage<EightBallRules> {
     typealias R = EightBallRules
     typealias T = EightBallTable
+    typealias Art = EightBallStageArt
 
-    /// Visual rail width in meters (outside the cushion nose line).
-    private let railWidth = 0.085
+    // MARK: Layout
+
+    private var scale: CGFloat = 200             // points per meter
+    private var tableCenter = CGPoint.zero       // scene point of the table middle (= world position)
+    private var tableSize = CGSize.zero          // incl. rails
+    private var columnRect = CGRect.zero         // left control column (scene)
+    private var powerRect = CGRect.zero          // power track (scene)
+    private var wheelRect = CGRect.zero          // fine-tune wheel (scene)
+    private var ballD: CGFloat = 12
+
+    // MARK: Nodes
 
     private let background = SKSpriteNode()
+    private let world = SKNode()
     private let tableNode = SKSpriteNode()
+    private let kitchenNode = SKShapeNode()
+    private let shadowLayer = SKNode()
     private let ballLayer = SKNode()
-    private var balls: [SKSpriteNode] = []
-    private let statusLabel = SKLabelNode()
-    private var scale: CGFloat = 100        // points per meter
-    private var origin = CGPoint.zero       // scene point of table (0, 0)
+    private let guideLayer = SKNode()
+    private let aimLine = SKShapeNode()
+    private let ghostRing = SKShapeNode()
+    private let objLine = SKShapeNode()
+    private let cueLine = SKShapeNode()
+    private let badMark = SKShapeNode()
+    private let cueNode = SKNode()
+    private let cueStick = SKSpriteNode()
+    private let cueShadow = SKSpriteNode()
+    private let handRing = SKSpriteNode()
+    private let handBadge = SKSpriteNode()
+    private var pocketMarks: [SKSpriteNode] = []
+    private let callMark = SKNode()
+    private let fxLayer = SKNode()
+    private let controls = SKNode()
+    private let powerTrack = SKSpriteNode()
+    private let powerCrop = SKCropNode()
+    private let powerFill = SKSpriteNode()
+    private let powerMask = SKSpriteNode(color: .white, size: CGSize(width: 1, height: 1))
+    private let powerKnob = SKSpriteNode()
+    private let powerLabel = SKLabelNode()
+    private let powerTitle = SKLabelNode()
+    private let wheelNode = SKSpriteNode()
+    private let wheelCrop = SKCropNode()
+    private let wheelMask = SKSpriteNode(color: .white, size: CGSize(width: 1, height: 1))
+    private var ribs: [SKSpriteNode] = []
+    private let wheelTitle = SKLabelNode()
+    private let trays = [SKNode(), SKNode()]
+    private let hintNode = SKSpriteNode()
+    private var hintText = ""
+    private let popupLayer = SKNode()
+    private var balls: [EightBallBallNode] = []
+
+    // MARK: Input state
+
+    private enum Drag {
+        case aim(last: CGPoint, start: CGPoint, time: TimeInterval, moved: Bool)
+        case power(startY: CGFloat)
+        case wheel(lastY: CGFloat)
+        case place(offset: CGPoint)
+        case pocket(Int)
+    }
+    private var drag: Drag?
+    private weak var activeTouch: UITouch?
+    private var aimAngle: Double = .pi / 2
+    private var pull: CGFloat = 0                 // 0...1 power-bar pull
+    private var placement: Vec2?                  // ball-in-hand spot (nil = where the state has it)
+    private var lastGoodPlacement: Vec2?
+    private var placementOK = true
+    private var calledPocket: Int?
+    private var wheelPhase: CGFloat = 0
+    private var lastTick = 0
+    private var shooting = false
+    private let selection = UISelectionFeedbackGenerator()
+
+    // MARK: Playback
 
     private struct Playback {
         var outcome: EightBallOutcome
         var t: Double
+        var rate: Double
+        var before: R.State
         var after: R.State
         var nextEvent: Int
+        var prev: [Vec2]
         var completion: () -> Void
     }
     private var playback: Playback?
+    private var striking = false                  // cue windup / strike running (before the balls move)
+    /// State the guide/cue describe while a shot is being wound up (the host already set shownState = after).
+    private var guideState: R.State?
+    private var dropped = Set<Int>()
     private var lastTime: TimeInterval?
+    private var lastClickT = -1.0
+    private var cuePull: CGFloat = 0              // what the cue stick currently shows (0...1)
+
+    // MARK: Setup
 
     override func setUp() {
-        background.zPosition = -10
+        background.zPosition = -100
+        background.anchorPoint = .zero
         addChild(background)
+        world.zPosition = 0
+        addChild(world)
         tableNode.zPosition = 0
-        addChild(tableNode)
-        ballLayer.zPosition = 5
-        addChild(ballLayer)
+        world.addChild(tableNode)
+        kitchenNode.zPosition = 1
+        kitchenNode.lineWidth = 0
+        world.addChild(kitchenNode)
+        shadowLayer.zPosition = 2
+        world.addChild(shadowLayer)
+        handRing.zPosition = 3
+        world.addChild(handRing)
+        ballLayer.zPosition = 4
+        world.addChild(ballLayer)
+        guideLayer.zPosition = 6
+        world.addChild(guideLayer)
+        for line in [aimLine, objLine, cueLine, ghostRing, badMark] {
+            line.lineCap = .round
+            line.isAntialiased = true
+            guideLayer.addChild(line)
+        }
+        aimLine.strokeColor = UIColor(white: 1, alpha: 0.85)
+        objLine.strokeColor = UIColor(white: 1, alpha: 0.9)
+        cueLine.strokeColor = UIColor(hex: 0x9FE3FF, alpha: 0.75)
+        badMark.strokeColor = Theme.danger
+        for _ in 0..<6 {
+            let m = SKSpriteNode()
+            m.zPosition = 7
+            m.alpha = 0
+            world.addChild(m)
+            pocketMarks.append(m)
+        }
+        callMark.zPosition = 8
+        world.addChild(callMark)
+        fxLayer.zPosition = 9
+        world.addChild(fxLayer)
+        cueShadow.zPosition = 10
+        cueShadow.anchorPoint = CGPoint(x: 1, y: 0.5)
+        cueShadow.color = .black
+        cueShadow.colorBlendFactor = 1
+        cueShadow.alpha = 0.32
+        world.addChild(cueShadow)
+        cueNode.zPosition = 11
+        cueStick.anchorPoint = CGPoint(x: 1, y: 0.5)
+        cueNode.addChild(cueStick)
+        world.addChild(cueNode)
+        handBadge.zPosition = 12
+        handBadge.texture = Art.handBadge
+        world.addChild(handBadge)
+
         for n in 0..<T.ballCount {
-            let b = SKSpriteNode()
-            b.name = "ball\(n)"
-            ballLayer.addChild(b)
+            let b = EightBallBallNode(number: n)
+            shadowLayer.addChild(b.shadow)
+            ballLayer.addChild(b.sprite)
             balls.append(b)
         }
-        statusLabel.fontName = Theme.skFontName(.heavy)
-        statusLabel.fontSize = 16
-        statusLabel.fontColor = UIColor(white: 1, alpha: 0.85)
-        statusLabel.verticalAlignmentMode = .center
-        statusLabel.zPosition = 20
-        addChild(statusLabel)
+
+        controls.zPosition = 20
+        addChild(controls)
+        powerTrack.zPosition = 0
+        controls.addChild(powerTrack)
+        powerCrop.zPosition = 1
+        powerCrop.maskNode = powerMask
+        powerMask.anchorPoint = CGPoint(x: 0.5, y: 1)
+        powerCrop.addChild(powerFill)
+        controls.addChild(powerCrop)
+        powerKnob.zPosition = 2
+        controls.addChild(powerKnob)
+        for l in [powerLabel, powerTitle, wheelTitle] {
+            l.fontName = Theme.skFontName(.heavy)
+            l.verticalAlignmentMode = .center
+            l.horizontalAlignmentMode = .center
+            l.zPosition = 3
+            controls.addChild(l)
+        }
+        powerTitle.fontSize = 9
+        powerTitle.text = "POWER"
+        powerTitle.fontColor = UIColor(white: 1, alpha: 0.65)
+        wheelTitle.fontSize = 9
+        wheelTitle.text = "FINE"
+        wheelTitle.fontColor = UIColor(white: 1, alpha: 0.65)
+        powerLabel.fontSize = 12
+        powerLabel.fontColor = UIColor(hex: 0x3A2A8A)
+        wheelNode.zPosition = 0
+        controls.addChild(wheelNode)
+        wheelCrop.zPosition = 1
+        wheelCrop.maskNode = wheelMask
+        controls.addChild(wheelCrop)
+        for _ in 0..<12 {
+            let r = SKSpriteNode()
+            wheelCrop.addChild(r)
+            ribs.append(r)
+        }
+        for tray in trays {
+            tray.zPosition = 20
+            addChild(tray)
+        }
+        hintNode.zPosition = 20
+        addChild(hintNode)
+        popupLayer.zPosition = 30
+        addChild(popupLayer)
+        selection.prepare()
     }
 
     override func layoutStage() {
-        background.texture = GameArt.roomBackground(size: size)
-        background.size = size
-        background.position = CGPoint(x: size.width / 2, y: size.height / 2)
+        let area = playArea
+        let trayH: CGFloat = 24, hintH: CGFloat = 30, colW: CGFloat = 46, gap: CGFloat = 8
+        let fullW = CGFloat(T.width + 2 * Art.rail), fullL = CGFloat(T.length + 2 * Art.rail)
+        let availW = area.width - colW - gap - 14
+        let availH = area.height - trayH - hintH - 10
+        scale = max(40, floor(min(availW / fullW, availH / fullL) * 4) / 4)
+        tableSize = CGSize(width: fullW * scale, height: fullL * scale)
+        let groupW = colW + gap + tableSize.width
+        let left = area.midX - groupW / 2
+        let bottom = area.minY + hintH + (availH - tableSize.height) / 2 + 2
+        tableCenter = CGPoint(x: left + colW + gap + tableSize.width / 2, y: bottom + tableSize.height / 2)
+        columnRect = CGRect(x: left, y: bottom + 6, width: colW, height: tableSize.height - 12)
 
-        let area = playArea.insetBy(dx: 10, dy: 8)
-        let labelSpace: CGFloat = 30
-        let fullW = T.width + 2 * railWidth, fullL = T.length + 2 * railWidth
-        scale = max(10, min(area.width / CGFloat(fullW), (area.height - labelSpace) / CGFloat(fullL)))
-        let tableSize = CGSize(width: CGFloat(fullW) * scale, height: CGFloat(fullL) * scale)
-        let center = CGPoint(x: area.midX, y: area.minY + labelSpace + (area.height - labelSpace) / 2)
-        origin = CGPoint(x: center.x - CGFloat(T.width) * scale / 2, y: center.y - CGFloat(T.length) * scale / 2)
-        tableNode.texture = tableTexture(size: tableSize)
+        background.texture = Art.background(size: size, tableCenter: tableCenter, tableSize: tableSize)
+        background.size = size
+        background.position = .zero
+        world.removeAction(forKey: "shake")
+        world.position = tableCenter
+        tableNode.texture = Art.table(scale: scale)
         tableNode.size = tableSize
-        tableNode.position = center
-        statusLabel.position = CGPoint(x: area.midX, y: area.minY + labelSpace / 2)
-        let d = CGFloat(2 * T.ballRadius) * scale
-        for (n, b) in balls.enumerated() {
-            b.texture = ballTexture(n, diameter: d)
-            b.size = CGSize(width: d, height: d)
+        tableNode.position = .zero
+
+        ballD = CGFloat(2 * T.ballRadius) * scale
+        for b in balls { b.setDiameter(ballD) }
+        let cueLen = CGFloat(1.45) * scale, cueThick = max(6, CGFloat(0.03) * scale)
+        cueStick.texture = Art.cue(length: cueLen, thick: cueThick)
+        cueStick.size = CGSize(width: cueLen, height: cueThick)
+        cueShadow.texture = cueStick.texture
+        cueShadow.size = cueStick.size
+        handRing.size = CGSize(width: ballD * 2.3 + 8, height: ballD * 2.3 + 8)
+        handBadge.size = CGSize(width: 18, height: 18)
+
+        // Kitchen (behind the head string) overlay.
+        let k0 = scenePoint(Vec2(0, 0)), k1 = scenePoint(Vec2(T.width, T.headString))
+        kitchenNode.path = CGPath(rect: CGRect(x: k0.x, y: k0.y, width: k1.x - k0.x, height: k1.y - k0.y), transform: nil)
+
+        // Pocket call markers.
+        let markD = CGFloat(0.13) * scale
+        for (k, m) in pocketMarks.enumerated() {
+            m.texture = Art.ring(diameter: markD, color: .white, width: 2.5, key: "pocket-\(Int(markD))")
+            m.size = CGSize(width: markD + 8, height: markD + 8)
+            m.position = scenePoint(Art.holes[k].0)
         }
-        if let s = shownState, playback == nil { show(s) }
+
+        // Control column: power bar on top, fine-tune wheel below.
+        let trackW: CGFloat = 32
+        let wheelH = min(150, columnRect.height * 0.26)
+        wheelRect = CGRect(x: columnRect.midX - trackW / 2, y: columnRect.minY + 4, width: trackW, height: wheelH)
+        powerRect = CGRect(x: columnRect.midX - trackW / 2, y: wheelRect.maxY + 34, width: trackW,
+                           height: columnRect.maxY - 18 - (wheelRect.maxY + 34))
+        powerTrack.texture = Art.powerTrack(size: powerRect.size)
+        powerTrack.size = powerRect.size
+        powerTrack.position = CGPoint(x: powerRect.midX, y: powerRect.midY)
+        powerFill.texture = Art.powerFill(size: powerRect.size)
+        powerFill.size = powerRect.size
+        powerFill.position = CGPoint(x: powerRect.midX, y: powerRect.midY)
+        powerMask.position = CGPoint(x: powerRect.midX, y: powerRect.maxY)
+        powerKnob.texture = Art.powerKnob(size: CGSize(width: trackW + 10, height: 30))
+        powerKnob.size = CGSize(width: trackW + 10, height: 30)
+        powerTitle.position = CGPoint(x: powerRect.midX, y: powerRect.maxY + 10)
+        wheelNode.texture = Art.wheel(size: wheelRect.size)
+        wheelNode.size = wheelRect.size
+        wheelNode.position = CGPoint(x: wheelRect.midX, y: wheelRect.midY)
+        wheelMask.size = CGSize(width: wheelRect.width - 6, height: wheelRect.height - 8)
+        wheelMask.position = CGPoint(x: wheelRect.midX, y: wheelRect.midY)
+        for r in ribs {
+            r.texture = Art.rib(width: wheelRect.width - 8)
+            r.size = CGSize(width: wheelRect.width - 8, height: 3)
+        }
+        wheelTitle.position = CGPoint(x: wheelRect.midX, y: wheelRect.maxY + 10)
+
+        // Trays (top) + hint (bottom).
+        let trayY = tableCenter.y + tableSize.height / 2 + trayH / 2 + 3
+        trays[0].position = CGPoint(x: area.minX + 12, y: trayY)
+        trays[1].position = CGPoint(x: area.maxX - 12, y: trayY)
+        hintNode.position = CGPoint(x: area.midX, y: area.minY + hintH / 2)
+
+        layoutWheel()
+        if let s = shownState, playback == nil, !striking { show(s) }
+    }
+
+    // MARK: Coordinates (world-local: origin at the table middle)
+
+    func scenePoint(_ v: Vec2) -> CGPoint {
+        CGPoint(x: CGFloat(v.x - T.width / 2) * scale, y: CGFloat(v.y - T.length / 2) * scale)
+    }
+
+    func tablePoint(_ p: CGPoint) -> Vec2 {
+        Vec2(Double(p.x / scale) + T.width / 2, Double(p.y / scale) + T.length / 2)
     }
 
     // MARK: State
 
     override func show(_ state: R.State) {
+        playback = nil
+        striking = false
+        guideState = nil
+        cueNode.removeAction(forKey: "shot")
+        dropped.removeAll()
         for (n, b) in balls.enumerated() {
-            b.removeAllActions()
-            b.alpha = state.on[n] ? 1 : 0
-            b.setScale(1)
+            b.sprite.removeAllActions()
+            b.sprite.setScale(1)
+            b.sprite.alpha = 1
+            b.shadow.alpha = 1
+            b.isVisible = state.on[n]
             b.position = scenePoint(state.pos[n])
         }
-        updateStatus(state)
+        updateTrays(state)
+        refreshControls()
     }
+
+    override func inputEnabledChanged() {
+        if isInputEnabled {
+            prepareTurn()
+        } else if !shooting {
+            drag = nil
+        }
+        refreshControls()
+    }
+
+    private var controlsActive: Bool {
+        guard isInputEnabled, playback == nil, !striking, let s = shownState else { return false }
+        return s.result == nil
+    }
+
+    private func prepareTurn() {
+        guard let s = shownState else { return }
+        placement = nil
+        lastGoodPlacement = nil
+        placementOK = true
+        calledPocket = nil
+        pull = 0
+        cuePull = 0
+        drag = nil
+        shooting = false
+        guideState = nil
+        for n in [cueNode, cueShadow] as [SKNode] { n.removeAllActions() }
+        cueNode.alpha = 1
+        cueShadow.alpha = 0.32
+        aimAngle = defaultAim(s)
+        #if DEBUG
+        runDemoIfRequested()
+        #endif
+    }
+
+    private var cuePosition: Vec2 {
+        guard let s = guideState ?? shownState else { return .zero }
+        return placement ?? s.pos[0]
+    }
+
+    /// Point at the nearest ball the shooter may hit (the rack apex on the break).
+    private func defaultAim(_ s: R.State) -> Double {
+        let cue = placement ?? s.pos[0]
+        let targets: [Int]
+        if s.isBreak { targets = (1..<T.ballCount).filter { s.on[$0] } }
+        else if R.isOnEight(s.turn, s) { targets = [8] }
+        else { targets = R.targets(for: s.turn, in: s) }
+        var best: Vec2? = nil, bestD = Double.infinity
+        for b in targets where s.on[b] {
+            let d = (s.pos[b] - cue).length
+            if d < bestD { bestD = d; best = s.pos[b] }
+        }
+        guard let target = best else { return .pi / 2 }
+        let d = target - cue
+        return atan2(d.y, d.x)
+    }
+
+    /// The move the controls currently describe (quantized exactly as sent).
+    private func currentMove(_ s: R.State) -> R.Move {
+        let dx = Fixed.q(cos(aimAngle), 10_000), dy = Fixed.q(sin(aimAngle), 10_000)
+        let p = max(1, min(1000, Int((pow(Double(pull), 1.6) * 1000).rounded())))
+        var m = R.Move(dx: dx, dy: dy, p: p)
+        if s.bih != 0, let pl = placement {
+            m.bx = Fixed.q(pl.x, 10_000)
+            m.by = Fixed.q(pl.y, 10_000)
+        }
+        if R.isOnEight(s.turn, s) { m.k = calledPocket }
+        return m
+    }
+
+    // MARK: Controls rendering
+
+    private func refreshControls() {
+        let active = controlsActive
+        let s = shownState
+        let onEight = s.map { R.isOnEight($0.turn, $0) } ?? false
+        let bih = s?.bih ?? 0
+        let showCue = active || striking || shooting
+
+        cueNode.isHidden = !showCue
+        cueShadow.isHidden = !showCue
+        if showCue { layoutCue() }
+        updateGuide(visible: active || striking)
+
+        // Ball in hand affordance.
+        let placing = active && bih != 0
+        handRing.isHidden = !placing
+        handBadge.isHidden = !placing
+        if placing {
+            let p = scenePoint(cuePosition)
+            balls[0].position = p
+            handRing.position = p
+            handBadge.position = CGPoint(x: p.x + ballD * 0.95, y: p.y + ballD * 0.95)
+            let ok = placementOK
+            handRing.texture = Art.ring(diameter: ballD * 2.3, color: ok ? Theme.go : Theme.danger, width: 2.5,
+                                        key: ok ? "hand-ok-\(Int(ballD))" : "hand-bad-\(Int(ballD))")
+            if handRing.action(forKey: "pulse") == nil {
+                handRing.run(.repeatForever(.sequence([.scale(to: 1.12, duration: 0.5), .scale(to: 0.95, duration: 0.5)])),
+                             withKey: "pulse")
+            }
+        }
+        kitchenNode.isHidden = !(placing && bih == 2)
+        if case .place = drag { kitchenNode.fillColor = UIColor(white: 1, alpha: 0.13) }
+        else { kitchenNode.fillColor = UIColor(white: 1, alpha: 0.06) }
+
+        // Pocket calls.
+        for (k, m) in pocketMarks.enumerated() {
+            let show = active && onEight
+            if show && m.action(forKey: "pulse") == nil {
+                m.alpha = 1
+                m.run(.repeatForever(.sequence([.group([.scale(to: 1.15, duration: 0.55), .fadeAlpha(to: 0.45, duration: 0.55)]),
+                                                .group([.scale(to: 1.0, duration: 0.55), .fadeAlpha(to: 1, duration: 0.55)])])),
+                      withKey: "pulse")
+            }
+            if !show { m.removeAllActions(); m.alpha = 0 }
+            m.isHidden = !show || calledPocket == k
+        }
+        updateCallMark(onEight && (active || striking))
+
+        // Power bar + wheel.
+        let canShoot = active && !(onEight && calledPocket == nil)
+        controls.alpha = active ? 1 : 0.35
+        powerKnob.alpha = canShoot ? 1 : 0.4
+        powerTitle.text = onEight && calledPocket == nil && active ? "CALL" : "POWER"
+        layoutPower()
+        updateHint()
+    }
+
+    private func layoutCue() {
+        let c = scenePoint(cuePosition)
+        let dist = CGFloat(T.ballRadius + 0.006 + 0.28 * Double(cuePull)) * scale
+        let ang = CGFloat(aimAngle)
+        cueNode.position = c
+        cueNode.zRotation = ang
+        cueStick.position = CGPoint(x: -dist, y: 0)
+        cueShadow.zRotation = ang
+        cueShadow.position = CGPoint(x: c.x - cos(ang) * dist + 3, y: c.y - sin(ang) * dist - 6)
+    }
+
+    private func layoutPower() {
+        let travel = powerRect.height - 30
+        powerMask.size = CGSize(width: powerRect.width, height: max(0.01, 15 + pull * travel))
+        powerKnob.position = CGPoint(x: powerRect.midX, y: powerRect.maxY - 15 - pull * travel)
+        if case .power = drag {
+            powerLabel.isHidden = false
+            powerLabel.text = "\(Int((pull * 100).rounded()))"
+            powerLabel.position = powerKnob.position
+        } else {
+            powerLabel.isHidden = true
+        }
+    }
+
+    private func layoutWheel() {
+        let h = wheelRect.height - 8, n = ribs.count
+        let spacing = h / CGFloat(n - 2)
+        for (i, r) in ribs.enumerated() {
+            var y = (CGFloat(i) * spacing + wheelPhase).truncatingRemainder(dividingBy: spacing * CGFloat(n))
+            if y < 0 { y += spacing * CGFloat(n) }
+            let v = y / h * 2 - 1                    // -1...1 across the wheel face
+            let a = max(-1, min(1, v))
+            let squash = cos(a * .pi / 2)
+            r.position = CGPoint(x: wheelRect.midX, y: wheelRect.midY + sin(a * .pi / 2) * h / 2)
+            r.yScale = max(0.2, squash)
+            r.alpha = abs(v) > 1 ? 0 : 0.3 + 0.7 * squash
+        }
+    }
+
+    private func updateGuide(visible: Bool) {
+        guard visible, let s = guideState ?? shownState else {
+            guideLayer.isHidden = true
+            return
+        }
+        guideLayer.isHidden = false
+        let m = currentMove(s)
+        let dir = R.aim(of: m)
+        let cue = cuePosition
+        let pv = R.aimPreview(s, aim: dir, cueAt: cue)
+        let R0 = T.ballRadius
+        let c = scenePoint(cue + dir * (R0 * 1.15)), g = scenePoint(pv.ghost)
+        let width = max(1.2, ballD * 0.12)
+        let line = CGMutablePath()
+        if (pv.ghost - cue).length > R0 * 2.3 {
+            line.move(to: c)
+            line.addLine(to: scenePoint(pv.ghost - dir * R0))
+        }
+        aimLine.path = line
+        aimLine.lineWidth = width
+        ghostRing.path = CGPath(ellipseIn: CGRect(x: g.x - ballD / 2, y: g.y - ballD / 2, width: ballD, height: ballD), transform: nil)
+        ghostRing.lineWidth = width
+
+        var legal = true
+        if let b = pv.ball, !s.isBreak {
+            legal = R.isLegalFirstContact(b, seat: s.turn, onEight: R.isOnEight(s.turn, s), in: s)
+        }
+        ghostRing.strokeColor = legal ? UIColor(white: 1, alpha: 0.95) : Theme.danger
+        ghostRing.fillColor = legal ? UIColor(white: 1, alpha: 0.12) : Theme.danger.withAlphaComponent(0.18)
+        let bad = CGMutablePath()
+        if !legal {
+            let k = ballD * 0.28
+            bad.move(to: CGPoint(x: g.x - k, y: g.y - k)); bad.addLine(to: CGPoint(x: g.x + k, y: g.y + k))
+            bad.move(to: CGPoint(x: g.x - k, y: g.y + k)); bad.addLine(to: CGPoint(x: g.x + k, y: g.y - k))
+        }
+        badMark.path = bad
+        badMark.lineWidth = width * 1.3
+
+        let ol = CGMutablePath(), cl = CGMutablePath()
+        if legal, let b = pv.ball, let od = pv.objectDir {
+            // SHORT deflection lines on purpose (long guides are what cheaters patch in).
+            let o = s.pos[b]
+            ol.move(to: scenePoint(o + od * (R0 * 1.2)))
+            ol.addLine(to: scenePoint(o + od * (R0 + 0.16)))
+            if let cd = pv.cueDir {
+                cl.move(to: scenePoint(pv.ghost + cd * (R0 * 1.2)))
+                cl.addLine(to: scenePoint(pv.ghost + cd * (R0 + 0.09)))
+            }
+        }
+        objLine.path = ol
+        objLine.lineWidth = width
+        cueLine.path = cl
+        cueLine.lineWidth = width
+    }
+
+    private func updateCallMark(_ visible: Bool) {
+        callMark.removeAllChildren()
+        guard visible, let k = calledPocket else { return }
+        let p = scenePoint(Art.holes[k].0)
+        let d = CGFloat(0.15) * scale
+        let ring = SKSpriteNode(texture: Art.ring(diameter: d, color: Theme.gold, width: 3, key: "call-\(Int(d))"))
+        ring.size = CGSize(width: d + 8, height: d + 8)
+        ring.position = p
+        ring.run(.repeatForever(.sequence([.scale(to: 1.12, duration: 0.4), .scale(to: 1.0, duration: 0.4)])))
+        callMark.addChild(ring)
+        let icon = SKSpriteNode(texture: Art.trayBall(8, diameter: 18))
+        icon.size = CGSize(width: 18, height: 18)
+        // Badge sits on the felt side of the pocket.
+        let inward = T.pocketAxis[k] * -1
+        icon.position = CGPoint(x: p.x + CGFloat(inward.x) * d * 0.95, y: p.y + CGFloat(inward.y) * d * 0.95)
+        icon.run(.repeatForever(.sequence([.scale(to: 1.15, duration: 0.4), .scale(to: 1.0, duration: 0.4)])))
+        callMark.addChild(icon)
+    }
+
+    private func updateHint() {
+        var text = ""
+        if let s = shownState, controlsActive {
+            if s.isBreak { text = "Place the cue ball · pull POWER down to break" }
+            else if R.isOnEight(s.turn, s) && calledPocket == nil { text = "Tap a pocket to call the 8" }
+            else if R.isOnEight(s.turn, s) { text = "Pull POWER down to shoot the 8" }
+            else if s.bih != 0 { text = "Ball in hand · drag the cue ball" }
+            else { text = "Drag the table to aim · pull POWER to shoot" }
+        }
+        guard text != hintText else { return }
+        hintText = text
+        hintNode.removeAllActions()
+        if text.isEmpty {
+            hintNode.run(.fadeOut(withDuration: 0.15))
+            return
+        }
+        let tex = Art.pill(text, fontSize: 13, color: UIColor(hex: 0x2E2166))
+        hintNode.texture = tex
+        hintNode.size = tex.size()
+        hintNode.alpha = 0
+        hintNode.setScale(0.9)
+        hintNode.run(.group([.fadeIn(withDuration: 0.2), .scale(to: 1, duration: 0.2)]))
+    }
+
+    private func updateTrays(_ s: R.State) {
+        for seat in 0..<2 {
+            let tray = trays[seat]
+            tray.removeAllChildren()
+            let d: CGFloat = 15, gap: CGFloat = 2.5, pad: CGFloat = 6
+            let w = pad * 2 + d * 8 + gap * 7, h: CGFloat = 22
+            let back = SKSpriteNode(texture: Art.trayBack(size: CGSize(width: w, height: h)))
+            back.size = CGSize(width: w, height: h)
+            let sign: CGFloat = seat == 0 ? 1 : -1
+            back.position = CGPoint(x: sign * w / 2, y: 0)
+            tray.addChild(back)
+            let g = s.group[seat]
+            if g == 0 {
+                let l = SKLabelNode(text: "OPEN TABLE")
+                l.fontName = Theme.skFontName(.heavy)
+                l.fontSize = 10
+                l.fontColor = UIColor(white: 1, alpha: 0.55)
+                l.verticalAlignmentMode = .center
+                l.position = back.position
+                l.zPosition = 1
+                tray.addChild(l)
+                continue
+            }
+            let list = R.groupBalls(g) + [8]
+            let cleared = R.groupBalls(g).allSatisfy { !s.on[$0] }
+            for (i, b) in list.enumerated() {
+                let x0 = seat == 0 ? pad + d / 2 + CGFloat(i) * (d + gap) : -(pad + d / 2 + CGFloat(list.count - 1 - i) * (d + gap))
+                let node = SKSpriteNode(texture: s.on[b] ? Art.trayBall(b, diameter: d) : Art.traySocket(diameter: d))
+                node.size = CGSize(width: d, height: d)
+                node.position = CGPoint(x: x0, y: 0)
+                node.zPosition = 2
+                if b == 8 && !cleared { node.alpha = 0.3 }
+                if b == 8 && cleared && s.on[b] && s.result == nil {
+                    let glow = SKSpriteNode(texture: Art.glow(diameter: 30, color: Theme.gold, key: "tray8"))
+                    glow.size = CGSize(width: 30, height: 30)
+                    glow.position = node.position
+                    glow.zPosition = 1
+                    glow.run(.repeatForever(.sequence([.fadeAlpha(to: 0.3, duration: 0.5), .fadeAlpha(to: 1, duration: 0.5)])))
+                    tray.addChild(glow)
+                }
+                tray.addChild(node)
+            }
+        }
+    }
+
+    // MARK: Animation
 
     override func animate(_ move: R.Move, by seat: Seat, from before: R.State, to after: R.State,
                           isReplay: Bool, completion: @escaping () -> Void) {
-        show(before)
-        // Same deterministic simulation `apply` ran — frames are exactly what the rules computed.
+        demoTimer = nil
         let outcome = R.simulate(move, in: before, recordFrames: true)
-        if let first = outcome.frames.first { balls[0].position = scenePoint(first[0]); balls[0].alpha = 1 }
-        haptic(.medium)
-        playback = Playback(outcome: outcome, t: 0, after: after, nextEvent: 0, completion: completion)
-        lastTime = nil
+        let dir = R.aim(of: move)
+        let start = outcome.frames.first ?? before.pos
+        // Balls as they were before the shot (for replays the cue ball starts where it was before any placement).
+        for (n, b) in balls.enumerated() {
+            b.sprite.removeAllActions()
+            b.sprite.setScale(1); b.sprite.alpha = 1; b.shadow.alpha = 1
+            b.isVisible = before.on[n] || n == 0
+            b.position = scenePoint(n == 0 && !isReplay ? start[0] : before.pos[n])
+        }
+        dropped.removeAll()
+        drag = nil
+        striking = true
+        shooting = false
+        playback = nil
+        guideState = before
+        handRing.isHidden = true
+        handBadge.isHidden = true
+        kitchenNode.isHidden = true
+        pocketMarks.forEach { $0.isHidden = true }
+        controls.alpha = 0.35
+        updateHint()
+        if isReplay { flashReplayTag() }
+
+        let targetPull = CGFloat(pow(Double(move.p) / 1000, 1 / 1.6))
+        aimAngle = atan2(dir.y, dir.x)
+        calledPocket = move.k
+        placement = start[0]
+
+        var steps: [SKAction] = []
+        if isReplay {
+            let from = scenePoint(before.pos[0]), to = scenePoint(start[0])
+            cuePull = 0
+            pull = 0
+            cueNode.removeAllActions(); cueShadow.removeAllActions()
+            cueNode.alpha = 0
+            cueShadow.alpha = 0
+            cueNode.isHidden = true
+            cueShadow.isHidden = true
+            guideLayer.isHidden = true
+            callMark.removeAllChildren()
+            if hypot(to.x - from.x, to.y - from.y) > 1 {
+                balls[0].position = from
+                steps.append(.customAction(withDuration: 0.45) { [weak self] _, t in
+                    guard let self else { return }
+                    let k = Double(min(1, t / 0.45)), e = k * k * (3 - 2 * k)
+                    let p = before.pos[0] * (1 - e) + start[0] * e
+                    self.balls[0].position = self.scenePoint(p)
+                })
+            }
+            steps.append(.run { [weak self] in
+                guard let self else { return }
+                self.cueNode.isHidden = false; self.cueShadow.isHidden = false
+                self.layoutCue()
+                self.updateGuide(visible: true)
+                self.updateCallMark(move.k != nil)
+                self.cueNode.run(.fadeIn(withDuration: 0.15))
+                self.cueShadow.run(.fadeAlpha(to: 0.32, duration: 0.15))
+            })
+            steps.append(.wait(forDuration: 0.3))
+            steps.append(pullAction(from: 0, to: targetPull, duration: 0.5))
+            steps.append(.wait(forDuration: 0.15))
+        } else {
+            cueNode.isHidden = false
+            cueShadow.isHidden = false
+            cueNode.alpha = 1
+            cueShadow.alpha = 0.32
+            guideLayer.isHidden = true
+        }
+        steps.append(strikeAction(from: isReplay ? targetPull : cuePull))
+        steps.append(.run { [weak self] in
+            guard let self else { return }
+            self.striking = false
+            self.guideLayer.isHidden = true
+            self.callMark.alpha = 0.6
+            self.cueNode.run(.sequence([.wait(forDuration: 0.05), .fadeOut(withDuration: 0.3)]))
+            self.cueShadow.run(.sequence([.wait(forDuration: 0.05), .fadeOut(withDuration: 0.3)]))
+            if before.isBreak {
+                self.haptic(.heavy)
+                self.shake(amount: 5)
+            } else {
+                self.haptic(move.p > 650 ? .heavy : .medium)
+                if move.p > 850 { self.shake(amount: 2.5) }
+            }
+            self.playback = Playback(outcome: outcome, t: 0, rate: isReplay ? 1.15 : 1, before: before, after: after,
+                                     nextEvent: 0, prev: start, completion: completion)
+            self.lastTime = nil
+        })
+        cueNode.run(.sequence(steps), withKey: "shot")
+    }
+
+    private func pullAction(from a: CGFloat, to b: CGFloat, duration: Double) -> SKAction {
+        .customAction(withDuration: duration) { [weak self] _, t in
+            guard let self else { return }
+            let k = min(1, t / CGFloat(duration))
+            let e = 1 - (1 - k) * (1 - k)
+            self.cuePull = a + (b - a) * e
+            self.layoutCue()
+        }
+    }
+
+    private func strikeAction(from a: CGFloat) -> SKAction {
+        let d = 0.05 + 0.06 * Double(a)
+        return .customAction(withDuration: d) { [weak self] _, t in
+            guard let self else { return }
+            let k = min(1, t / CGFloat(d))
+            self.cuePull = a - (a + 0.02) * k * k
+            self.layoutCue()
+        }
     }
 
     override func update(_ currentTime: TimeInterval) {
         defer { lastTime = currentTime }
+        let rawDt = min(1.0 / 20, max(0, currentTime - (lastTime ?? currentTime)))
+        #if DEBUG
+        demoTick(rawDt)
+        #endif
         guard var pb = playback else { return }
-        let dt = min(1.0 / 20, max(0, currentTime - (lastTime ?? currentTime)))
-        pb.t += dt * Double(speed)
+        pb.t += rawDt * Double(speed) * pb.rate
         let frames = pb.outcome.frames
+        guard !frames.isEmpty else { finish(pb); return }
         let last = Double(frames.count - 1) * EightBallPhysics.frameDt
         let t = min(pb.t, last)
         let f = t / EightBallPhysics.frameDt
         let i0 = min(frames.count - 1, Int(f)), i1 = min(frames.count - 1, i0 + 1)
         let a = f - Double(i0)
-        for n in 0..<T.ballCount where balls[n].alpha > 0 && balls[n].action(forKey: "drop") == nil {
+        for n in 0..<T.ballCount where balls[n].isVisible && !dropped.contains(n) {
             let p = frames[i0][n] * (1 - a) + frames[i1][n] * a
+            balls[n].roll(by: p - pb.prev[n])
+            pb.prev[n] = p
             balls[n].position = scenePoint(p)
         }
         while pb.nextEvent < pb.outcome.events.count, pb.outcome.events[pb.nextEvent].t <= t {
-            let e = pb.outcome.events[pb.nextEvent]
+            handle(pb.outcome.events[pb.nextEvent], before: pb.before)
             pb.nextEvent += 1
-            if e.kind == .pocket {
-                let node = balls[e.a]
-                let target = scenePoint(T.pockets[e.b])
-                node.run(.group([.move(to: target, duration: 0.12), .scale(to: 0.6, duration: 0.15),
-                                 .fadeOut(withDuration: 0.15)]), withKey: "drop")
-                haptic(.medium)
-            } else if e.kind == .ball && e.speed > 1.2 {
-                haptic(.light)
-            }
         }
         playback = pb
-        if pb.t >= last {
-            playback = nil
-            show(pb.after)
-            pb.completion()
+        if pb.t >= last { finish(pb) }
+    }
+
+    private func handle(_ e: EightBallEvent, before: R.State) {
+        switch e.kind {
+        case .pocket:
+            pocketBall(e.a, pocket: e.b, before: before)
+        case .ball:
+            if e.speed > 0.5 && e.t - lastClickT > 0.06 {
+                lastClickT = e.t
+                haptic(e.speed > 2.5 ? .medium : .light)
+            }
+            if e.speed > 1.6 {
+                let pa = balls[e.a].position, pb = balls[e.b].position
+                flash(at: CGPoint(x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2),
+                      size: ballD * (1.2 + CGFloat(min(e.speed, 6)) * 0.25), alpha: min(0.9, CGFloat(e.speed) * 0.15))
+            }
+        case .cushion:
+            if e.speed > 1.4 && e.t - lastClickT > 0.08 {
+                lastClickT = e.t
+                haptic(.soft)
+            }
         }
     }
 
-    override func inputEnabledChanged() { if let s = shownState { updateStatus(s) } }
-
-    private func updateStatus(_ s: R.State) {
-        var text = ""
-        if let last = s.last {
-            if let foul = last.foul { text = "Foul: \(foul)" }
-            else if let note = last.note { text = note }
-            else if !last.potted.isEmpty { text = "Potted " + last.potted.map(String.init).joined(separator: ", ") }
+    private func pocketBall(_ n: Int, pocket k: Int, before: R.State) {
+        dropped.insert(n)
+        let b = balls[n]
+        let hole = scenePoint(Art.holes[k].0)
+        let dur = 0.16
+        b.shadow.run(.fadeOut(withDuration: 0.08))
+        b.sprite.run(.sequence([.group([.move(to: hole, duration: dur), .scale(to: 0.62, duration: dur)]),
+                                .fadeOut(withDuration: 0.1)]))
+        haptic(n == 8 ? .heavy : .medium)
+        let mine: Bool = {
+            if n == 0 { return false }
+            if n == 8 { return true }
+            let g = before.group[before.turn]
+            return g == 0 || R.inGroup(n, g)
+        }()
+        let color: UIColor = n == 0 ? Theme.danger : (n == 8 ? Theme.gold : EightBallArt.color(n).shade(0.2))
+        burst(at: hole, color: color, big: n == 8 || mine)
+        if n != 0 {
+            let icon = SKSpriteNode(texture: Art.trayBall(n, diameter: 20))
+            icon.size = CGSize(width: 20, height: 20)
+            let inward = T.pocketAxis[k] * -1
+            icon.position = CGPoint(x: hole.x + CGFloat(inward.x) * 34, y: hole.y + CGFloat(inward.y) * 34)
+            icon.zPosition = 2
+            icon.setScale(0.2)
+            fxLayer.addChild(icon)
+            icon.run(.sequence([.scale(to: 1.25, duration: 0.12), .scale(to: 1, duration: 0.08),
+                                .group([.moveBy(x: 0, y: 16, duration: 0.6),
+                                        .sequence([.wait(forDuration: 0.3), .fadeOut(withDuration: 0.3)])]),
+                                .removeFromParent()]))
         }
-        if isInputEnabled && s.result == nil {
-            let hint = R.isOnEight(s.turn, s) ? "Tap near a pocket to shoot the 8 there" : "Tap to shoot toward a point"
-            text = text.isEmpty ? hint : text + "  ·  " + hint
-        }
-        statusLabel.text = text
     }
 
-    // MARK: Placeholder input: tap = shoot toward the tap point, farther = harder.
+    private func finish(_ pb: Playback) {
+        playback = nil
+        guideState = nil
+        let after = pb.after
+        for (n, b) in balls.enumerated() {
+            let target = scenePoint(after.pos[n])
+            if after.on[n] {
+                if dropped.contains(n) || !b.isVisible {
+                    // Back on the table (8 re-spotted on the break, cue ball after a scratch).
+                    b.sprite.removeAllActions()
+                    b.isVisible = true
+                    b.position = target
+                    b.sprite.alpha = 0
+                    b.sprite.setScale(1.6)
+                    b.shadow.alpha = 0
+                    b.sprite.run(.sequence([.wait(forDuration: 0.25), .group([.fadeIn(withDuration: 0.2), .scale(to: 1, duration: 0.25)])]))
+                    b.shadow.run(.sequence([.wait(forDuration: 0.35), .fadeIn(withDuration: 0.2)]))
+                } else {
+                    b.position = target
+                }
+            } else if !dropped.contains(n) {
+                b.isVisible = false
+            }
+        }
+        dropped.removeAll()
+        callMark.removeAllChildren()
+        callMark.alpha = 1
+        placement = nil
+        pull = 0
+        cuePull = 0
+        updateTrays(after)
+        showRecap(after)
+        refreshControls()
+        let done = pb.completion
+        run(.wait(forDuration: 0.2)) { done() }
+    }
+
+    // MARK: Feedback
+
+    private func showRecap(_ s: R.State) {
+        guard let r = s.last else { return }
+        var pills: [(String, UIColor, CGFloat)] = []
+        if let foul = r.foul { pills.append(("FOUL · \(foul)", Theme.danger, 18)) }
+        if let note = r.note {
+            let good = note == "8 ball sunk!" || note == "Solids!" || note == "Stripes!" || note == "8 re-spotted"
+            pills.append((note, good ? Theme.gold : Theme.danger, note == "8 ball sunk!" ? 24 : 20))
+        } else if r.foul == nil && r.continued && !r.potted.isEmpty {
+            let words = ["Nice shot!", "Great pot!", "Clean!", "Smooth!"]
+            let text = r.potted.count >= 3 ? "Triple!" : (r.potted.count == 2 ? "Double!" : words[s.shots % words.count])
+            pills.append((text, Theme.go, 20))
+        }
+        if r.foul != nil, s.result == nil, s.bih != 0 {
+            let name = s.turn < playerNames.count ? playerNames[s.turn] : "Opponent"
+            pills.append(("\(name): ball in hand", UIColor(hex: 0x5A46B8), 13))
+        }
+        var y = tableCenter.y + tableSize.height * 0.06
+        for (i, p) in pills.enumerated() {
+            popup(p.0, color: p.1, size: p.2, at: CGPoint(x: tableCenter.x, y: y), delay: Double(i) * 0.12)
+            y -= p.2 * 2.2
+        }
+        if r.note == "8 ball sunk!" { confetti() }
+    }
+
+    private func popup(_ text: String, color: UIColor, size: CGFloat, at p: CGPoint, delay: Double) {
+        let tex = Art.pill(text, fontSize: size, color: color)
+        let n = SKSpriteNode(texture: tex)
+        n.size = tex.size()
+        n.position = p
+        n.setScale(0.3)
+        n.alpha = 0
+        popupLayer.addChild(n)
+        let pop = SKAction.sequence([.group([.fadeIn(withDuration: 0.1), .scale(to: 1.12, duration: 0.14)]), .scale(to: 1, duration: 0.08)])
+        n.run(.sequence([.wait(forDuration: delay), pop, .wait(forDuration: 1.3),
+                         .group([.moveBy(x: 0, y: 24, duration: 0.35), .fadeOut(withDuration: 0.35)]), .removeFromParent()]))
+    }
+
+    private func flashReplayTag() {
+        let tex = Art.pill("REPLAY", fontSize: 11, color: UIColor(hex: 0x5A46B8))
+        let n = SKSpriteNode(texture: tex)
+        n.size = tex.size()
+        n.position = CGPoint(x: tableCenter.x + tableSize.width / 2 - tex.size().width / 2 - 14,
+                             y: tableCenter.y - tableSize.height / 2 + 26)
+        n.alpha = 0
+        popupLayer.addChild(n)
+        n.run(.sequence([.fadeAlpha(to: 0.9, duration: 0.2), .wait(forDuration: 1.6), .fadeOut(withDuration: 0.4), .removeFromParent()]))
+    }
+
+    private func burst(at p: CGPoint, color: UIColor, big: Bool) {
+        let ring = SKSpriteNode(texture: Art.ring(diameter: 40, color: color, width: 3, key: "burst-\(color.ebHexKey)"))
+        ring.size = CGSize(width: 48, height: 48)
+        ring.position = p
+        ring.setScale(0.3)
+        fxLayer.addChild(ring)
+        ring.run(.sequence([.group([.scale(to: big ? 1.5 : 1.1, duration: 0.35), .fadeOut(withDuration: 0.35)]), .removeFromParent()]))
+        let count = big ? 12 : 7
+        for i in 0..<count {
+            let s = SKSpriteNode(texture: Art.spark)
+            s.size = CGSize(width: 7, height: 7)
+            s.color = color
+            s.colorBlendFactor = 0.6
+            s.position = p
+            fxLayer.addChild(s)
+            let a = CGFloat(i) / CGFloat(count) * 2 * .pi + CGFloat.random(in: -0.3...0.3)
+            let r = CGFloat.random(in: 18...(big ? 40 : 28))
+            let mv = SKAction.moveBy(x: cos(a) * r, y: sin(a) * r, duration: 0.45)
+            mv.timingMode = .easeOut
+            s.run(.sequence([.group([mv, .fadeOut(withDuration: 0.45), .scale(to: 0.3, duration: 0.45)]), .removeFromParent()]))
+        }
+    }
+
+    private func flash(at p: CGPoint, size: CGFloat, alpha: CGFloat) {
+        let s = SKSpriteNode(texture: Art.spark)
+        s.size = CGSize(width: size, height: size)
+        s.position = p
+        s.alpha = alpha
+        s.blendMode = .add
+        fxLayer.addChild(s)
+        s.run(.sequence([.group([.scale(to: 1.6, duration: 0.15), .fadeOut(withDuration: 0.15)]), .removeFromParent()]))
+    }
+
+    private func shake(amount: CGFloat) {
+        world.removeAction(forKey: "shake")
+        world.position = tableCenter
+        var seq: [SKAction] = []
+        for i in 0..<6 {
+            let k = amount * CGFloat(6 - i) / 6
+            seq.append(.move(to: CGPoint(x: tableCenter.x + CGFloat.random(in: -k...k), y: tableCenter.y + CGFloat.random(in: -k...k)),
+                             duration: 0.03))
+        }
+        seq.append(.move(to: tableCenter, duration: 0.04))
+        world.run(.sequence(seq), withKey: "shake")
+    }
+
+    private func confetti() {
+        let colors: [UIColor] = [Theme.gold, Theme.go, UIColor(hex: 0x38B6FF), UIColor(hex: 0xFF5FB4), .white]
+        for i in 0..<60 {
+            let s = SKSpriteNode(color: colors[i % colors.count], size: CGSize(width: 5, height: 9))
+            s.position = CGPoint(x: tableCenter.x + CGFloat.random(in: -tableSize.width / 2...tableSize.width / 2),
+                                 y: tableCenter.y + tableSize.height / 2 + 20)
+            s.zRotation = CGFloat.random(in: 0...(2 * .pi))
+            popupLayer.addChild(s)
+            let fall = SKAction.moveBy(x: CGFloat.random(in: -60...60), y: -tableSize.height * CGFloat.random(in: 0.6...1.0),
+                                       duration: Double.random(in: 1.4...2.4))
+            fall.timingMode = .easeIn
+            s.run(.sequence([.wait(forDuration: Double.random(in: 0...0.5)),
+                             .group([fall, .rotate(byAngle: CGFloat.random(in: -8...8), duration: 2),
+                                     .sequence([.wait(forDuration: 1.2), .fadeOut(withDuration: 0.6)])]),
+                             .removeFromParent()]))
+        }
+    }
+
+    // MARK: Touches
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard activeTouch == nil, let t = touches.first else { return }
+        activeTouch = t
+        touchBegan(at: t.location(in: self), time: t.timestamp)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let t = activeTouch, touches.contains(t) else { return }
+        touchMoved(to: t.location(in: self))
+    }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard isInputEnabled, playback == nil, let s = shownState, let t = touches.first else { return }
-        let p = tablePoint(t.location(in: self))
-        let d = p - s.pos[0]
-        guard d.length > 0.02 else { return }
-        let dir = d.normalized
-        var m = R.Move(dx: Fixed.q(dir.x, 10_000), dy: Fixed.q(dir.y, 10_000),
-                       p: max(60, min(1000, Fixed.q(d.length / 1.6, 1000))))
-        if R.isOnEight(s.turn, s) { m.k = EightBallBot.nearestPocket(to: p) }
-        submit(m)
+        guard let t = activeTouch, touches.contains(t) else { return }
+        activeTouch = nil
+        touchEnded(at: t.location(in: self), time: t.timestamp)
     }
 
-    // MARK: Coordinates
-
-    func scenePoint(_ v: Vec2) -> CGPoint {
-        CGPoint(x: origin.x + CGFloat(v.x) * scale, y: origin.y + CGFloat(v.y) * scale)
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let t = activeTouch, touches.contains(t) else { return }
+        activeTouch = nil
+        if case .power = drag { pull = 0; cuePull = 0 }
+        drag = nil
+        refreshControls()
     }
 
-    func tablePoint(_ p: CGPoint) -> Vec2 {
-        Vec2(Double((p.x - origin.x) / scale), Double((p.y - origin.y) / scale))
-    }
-
-    // MARK: Art (placeholder quality)
-
-    private func ballTexture(_ n: Int, diameter d: CGFloat) -> SKTexture {
-        GameArt.texture("eb-ball-\(n)", size: CGSize(width: d, height: d)) { ctx, rect in
-            EightBallArt.drawBall(ctx, number: n, center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2)
+    /// Scene-coordinate input (real touches and the DEBUG demo script both come through here).
+    private func touchBegan(at p: CGPoint, time: TimeInterval) {
+        guard controlsActive, let s = shownState else { return }
+        let onEight = R.isOnEight(s.turn, s)
+        if columnRect.insetBy(dx: -14, dy: -10).contains(p) {
+            if p.y < wheelRect.maxY + 14 {
+                drag = .wheel(lastY: p.y)
+            } else if onEight && calledPocket == nil {
+                nudgePocketMarks()
+            } else {
+                drag = .power(startY: p.y)
+                selection.prepare()
+                lastTick = 0
+                layoutPower()
+            }
+            return
         }
-    }
-
-    private func tableTexture(size: CGSize) -> SKTexture {
-        let scale = self.scale, rail = CGFloat(railWidth)
-        return GameArt.texture("eb-table-\(Int(scale * 10))", size: size) { ctx, rect in
-            // Table meters -> texture points (UIKit, y down).
-            func tp(_ v: Vec2) -> CGPoint {
-                CGPoint(x: (CGFloat(v.x) + rail) * scale, y: (CGFloat(T.length) + rail - CGFloat(v.y)) * scale)
+        let w = convert(p, to: world)
+        if s.bih != 0 {
+            let c = scenePoint(cuePosition)
+            if hypot(w.x - c.x, w.y - c.y) < max(30, ballD * 2) {
+                drag = .place(offset: CGPoint(x: c.x - w.x, y: c.y - w.y))
+                lastGoodPlacement = placement
+                refreshControls()
+                return
             }
-            ctx.addPath(UIBezierPath(roundedRect: rect, cornerRadius: rail * scale * 0.6).cgPath)
-            ctx.clip()
-            GameArt.linearGradient(ctx, in: rect, colors: [UIColor(hex: 0x7A3E1C), UIColor(hex: 0x4A220C)],
-                                   start: .zero, end: CGPoint(x: rect.width, y: rect.height))
-            let felt = CGRect(x: rail * scale, y: rail * scale, width: CGFloat(T.width) * scale, height: CGFloat(T.length) * scale)
-            ctx.setFillColor(UIColor(hex: 0x14864A).cgColor)
-            ctx.fill(felt)
-            GameArt.radialGradient(ctx, center: CGPoint(x: felt.midX, y: felt.midY), radius: felt.height * 0.62,
-                                   colors: [UIColor(white: 1, alpha: 0.1), UIColor(white: 0, alpha: 0.25)])
-            // Cushions (nose segments) and jaws.
-            ctx.setStrokeColor(UIColor(hex: 0x0B5E32).cgColor)
-            ctx.setLineWidth(max(2, scale * 0.012))
-            ctx.setLineCap(.round)
-            for (a, b) in T.segments {
-                ctx.move(to: tp(a)); ctx.addLine(to: tp(b))
-            }
-            ctx.strokePath()
-            // Pockets.
+        }
+        if onEight {
             for k in 0..<6 {
-                let c = tp(T.pockets[k]), r = CGFloat(T.pocketRadius[k] + 0.012) * scale
-                ctx.setFillColor(UIColor(hex: 0x0D0806).cgColor)
-                ctx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-            }
-            // Head string + foot spot.
-            ctx.setStrokeColor(UIColor(white: 1, alpha: 0.12).cgColor)
-            ctx.setLineWidth(1)
-            ctx.move(to: tp(Vec2(0, T.headString))); ctx.addLine(to: tp(Vec2(T.width, T.headString)))
-            ctx.strokePath()
-            let fs = tp(T.footSpot)
-            ctx.setFillColor(UIColor(white: 1, alpha: 0.25).cgColor)
-            ctx.fillEllipse(in: CGRect(x: fs.x - 2, y: fs.y - 2, width: 4, height: 4))
-            // Diamonds.
-            ctx.setFillColor(UIColor(hex: 0xF3E2B8).cgColor)
-            for d in T.diamonds {
-                var p = tp(d)
-                let out = rail * scale * 0.5
-                if d.x == 0 { p.x -= out } else if d.x == T.width { p.x += out }
-                if d.y == 0 { p.y += out } else if d.y == T.length { p.y -= out }
-                ctx.fillEllipse(in: CGRect(x: p.x - 2.5, y: p.y - 2.5, width: 5, height: 5))
+                let h = scenePoint(Art.holes[k].0)
+                if hypot(w.x - h.x, w.y - h.y) < max(28, CGFloat(0.1) * scale) {
+                    drag = .pocket(k)
+                    return
+                }
             }
         }
+        drag = .aim(last: w, start: w, time: time, moved: false)
     }
+
+    private func touchMoved(to p: CGPoint) {
+        guard let d = drag, controlsActive, let s = shownState else { return }
+        switch d {
+        case .power(let startY):
+            let travel = powerRect.height - 30
+            pull = max(0, min(1, (startY - p.y) / travel))
+            cuePull = pull
+            let tick = Int(pull * 20)
+            if tick != lastTick { lastTick = tick; selection.selectionChanged() }
+            layoutCue()
+            layoutPower()
+        case .wheel(let lastY):
+            let dy = p.y - lastY
+            aimAngle += Double(dy) * 0.0012
+            wheelPhase += dy
+            drag = .wheel(lastY: p.y)
+            let tick = Int(floor(wheelPhase / 8))
+            if tick != lastTick { lastTick = tick; selection.selectionChanged() }
+            layoutWheel()
+            layoutCue()
+            updateGuide(visible: true)
+        case .place(let off):
+            let w = convert(p, to: world)
+            var v = tablePoint(CGPoint(x: w.x + off.x, y: w.y + off.y))
+            let R0 = T.ballRadius
+            v = Vec2(min(max(v.x, R0), T.width - R0), min(max(v.y, R0), T.length - R0))
+            setPlacement(v, in: s)
+        case .aim(let last, let start, let time, var moved):
+            let w = convert(p, to: world)
+            if hypot(w.x - start.x, w.y - start.y) > 6 { moved = true }
+            let c = scenePoint(cuePosition)
+            let v0 = CGPoint(x: last.x - c.x, y: last.y - c.y), v1 = CGPoint(x: w.x - c.x, y: w.y - c.y)
+            if moved && hypot(v0.x, v0.y) > 18 && hypot(v1.x, v1.y) > 18 {
+                let da = atan2(v0.x * v1.y - v0.y * v1.x, v0.x * v1.x + v0.y * v1.y)
+                aimAngle += Double(da) * 0.5
+                layoutCue()
+                updateGuide(visible: true)
+            }
+            drag = .aim(last: w, start: start, time: time, moved: moved)
+        case .pocket:
+            break
+        }
+    }
+
+    private func touchEnded(at p: CGPoint, time: TimeInterval) {
+        guard let d = drag else { return }
+        drag = nil
+        guard controlsActive, let s = shownState else { return }
+        switch d {
+        case .power:
+            if pull < 0.03 {
+                pull = 0
+                cuePull = 0
+                refreshControls()
+            } else {
+                shoot(s)
+            }
+        case .place:
+            if !placementOK {
+                placement = lastGoodPlacement
+                placementOK = true
+                haptic(.rigid)
+                balls[0].sprite.run(.sequence([.scale(to: 1.3, duration: 0.08), .scale(to: 1, duration: 0.12)]))
+            }
+            refreshControls()
+        case .aim(_, let start, let t0, let moved):
+            if !moved && time - t0 < 0.4 {
+                let dv = tablePoint(start) - cuePosition
+                if dv.length > T.ballRadius * 1.5 {
+                    aimAngle = atan2(dv.y, dv.x)
+                    selection.selectionChanged()
+                }
+            }
+            refreshControls()
+        case .pocket(let k):
+            calledPocket = k
+            haptic(.medium)
+            refreshControls()
+        case .wheel:
+            refreshControls()
+        }
+    }
+
+    private func setPlacement(_ v: Vec2, in s: R.State) {
+        // Check the exact (quantized) spot the move will carry.
+        let q = Vec2(Fixed.dq(Fixed.q(v.x, 10_000), 10_000), Fixed.dq(Fixed.q(v.y, 10_000), 10_000))
+        placement = q
+        let ok = R.canPlaceCue(at: q, in: s)
+        if ok != placementOK { placementOK = ok; if !ok { selection.selectionChanged() } }
+        if ok { lastGoodPlacement = q }
+        refreshControls()
+    }
+
+    private func nudgePocketMarks() {
+        haptic(.rigid)
+        for m in pocketMarks where !m.isHidden {
+            m.run(.sequence([.scale(to: 1.5, duration: 0.1), .scale(to: 1, duration: 0.15)]))
+        }
+        popup("Call a pocket first", color: Theme.warning, size: 15, at: tableCenter, delay: 0)
+    }
+
+    private func shoot(_ s: R.State) {
+        let m = currentMove(s)
+        if case .illegal(let why) = R.validate(m, by: s.turn, in: s) {
+            popup(why.prefix(1).uppercased() + why.dropFirst(), color: Theme.warning, size: 15, at: tableCenter, delay: 0)
+            pull = 0; cuePull = 0
+            refreshControls()
+            return
+        }
+        shooting = true
+        submit(m)
+        if playback == nil && !striking {
+            // The host didn't take it (not our turn any more): put the cue back.
+            shooting = false
+            pull = 0; cuePull = 0
+            refreshControls()
+        }
+    }
+
+    // MARK: DEBUG demo (verify input paths without real touches)
+
+    private var demoTimer: Double? = nil
+    private var demoScript: [(Double, () -> Void)] = []
+
+    #if DEBUG
+    /// `-eight-ballDemo aim`    freeze mid-aim: guide + cue pulled back to 60 %
+    /// `-eight-ballDemo shoot`  scripted drag-aim + power pull + release through the touch code path
+    /// `-eight-ballDemo place`  ball in hand: drag the cue ball over the head string (illegal tint), freeze
+    /// `-eight-ballDemo eight`  local "on the 8" view (visual only): pocket markers, then a scripted pocket tap
+    private func runDemoIfRequested() {
+        guard let mode = UserDefaults.standard.string(forKey: "eight-ballDemo"), let s = shownState else { return }
+        let col = CGPoint(x: powerRect.midX, y: powerRect.maxY - 10)
+        func scene(_ v: Vec2) -> CGPoint { convert(scenePoint(v), from: world) }
+        let travel = powerRect.height - 30
+        demoScript = []
+        switch mode {
+        case "aim":
+            demoScript = [(0.6, { [weak self] in
+                guard let self else { return }
+                self.aimAngle += 0.04
+                self.touchBegan(at: col, time: 0)
+                self.touchMoved(to: CGPoint(x: col.x, y: col.y - travel * 0.6))
+            })]
+        case "shoot":
+            let c = s.pos[0]
+            let a = scene(c + Vec2(0.25, 0.5)), b = scene(c + Vec2(0.17, 0.54))
+            demoScript = [
+                (0.6, { [weak self] in self?.touchBegan(at: a, time: 0) }),
+                (0.1, { [weak self] in self?.touchMoved(to: CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)) }),
+                (0.1, { [weak self] in self?.touchMoved(to: b) }),
+                (0.1, { [weak self] in self?.touchEnded(at: b, time: 1) }),
+                (0.4, { [weak self] in self?.touchBegan(at: col, time: 2) }),
+            ]
+            for i in 1...10 {
+                demoScript.append((0.06, { [weak self] in
+                    self?.touchMoved(to: CGPoint(x: col.x, y: col.y - travel * 0.085 * CGFloat(i)))
+                }))
+            }
+            demoScript.append((0.5, { [weak self] in self?.touchEnded(at: col, time: 3) }))
+        case "place":
+            let c = scene(s.pos[0])
+            let target = scene(Vec2(T.width * 0.62, T.headString + 0.12))
+            demoScript = [(0.6, { [weak self] in self?.touchBegan(at: c, time: 0) })]
+            for i in 1...8 {
+                let k = CGFloat(i) / 8
+                demoScript.append((0.05, { [weak self] in
+                    self?.touchMoved(to: CGPoint(x: c.x + (target.x - c.x) * k, y: c.y + (target.y - c.y) * k))
+                }))
+            }
+        case "eight":
+            var v = s
+            v.isBreak = false
+            v.bih = 0
+            v.turn = localSeat ?? 0
+            v.group = v.turn == 0 ? [1, 2] : [2, 1]
+            let keep: Set<Int> = v.turn == 0 ? [8, 11, 14] : [8, 3, 5]
+            for b in 1..<T.ballCount { v.on[b] = keep.contains(b) }
+            v.pos[8] = Vec2(0.9, 2.1)
+            v.pos[0] = Vec2(0.55, 1.5)
+            shownState = v
+            show(v)
+            aimAngle = atan2(v.pos[8].y - v.pos[0].y, v.pos[8].x - v.pos[0].x)
+            refreshControls()
+            let pocket = scene(Art.holes[5].0)
+            demoScript = [(1.2, { [weak self] in self?.touchBegan(at: pocket, time: 0) }),
+                          (0.1, { [weak self] in self?.touchEnded(at: pocket, time: 0.1) })]
+        default:
+            break
+        }
+        demoTimer = demoScript.isEmpty ? nil : 0
+    }
+
+    private func demoTick(_ dt: Double) {
+        guard var t = demoTimer, !demoScript.isEmpty else { return }
+        t += dt
+        if t >= demoScript[0].0 {
+            let step = demoScript.removeFirst()
+            t = 0
+            step.1()
+        }
+        demoTimer = demoScript.isEmpty ? nil : t
+    }
+    #endif
 }
