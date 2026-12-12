@@ -22,7 +22,7 @@ struct HoopsCamera {
     /// Fits the scene into `area`: release point at 15%, rim at 64% of the height, board <= 86% of the width.
     static func fit(_ area: CGRect) -> HoopsCamera {
         var c = HoopsCamera()
-        let relT = (P.release.y - eyeY) / (P.release.z - eyeZ)
+        let relT = (lift(P.release.y - P.ballRadius) + P.ballRadius - eyeY) / (P.release.z - eyeZ)
         let rimT = (P.rimHeight - eyeY) / (P.rimZ - eyeZ)
         let fH = area.height * 0.49 / CGFloat(rimT - relT)
         let fW = area.width * 0.86 * CGFloat(P.boardZ - eyeZ) / CGFloat(2 * P.boardHalfWidth)
@@ -49,14 +49,35 @@ struct HoopsCamera {
         return warpK * CGFloat(dz * Self.warpZ(dz) * Self.warpY(p.y - P.rimHeight))
     }
 
-    /// Plain pinhole (for flat things like the board and the floor).
-    func flat(_ p: Vec3) -> CGPoint {
-        let s = scale(p.z)
-        return CGPoint(x: cx + s * CGFloat(p.x), y: horizon + s * CGFloat(p.y - Self.eyeY))
+    // Below `liftTop` heights are smoothly squashed (factor `liftK`) so the floor sits higher on screen and a
+    // made ball does not drop all the way to the bottom. Identity at rim/board/net heights.
+    static let liftTop = 2.45, liftWidth = 0.7, liftK = 0.5
+
+    static func lift(_ y: Double) -> Double {
+        let d = liftTop - y
+        guard d > 0 else { return y }
+        let ramp = d < liftWidth ? d * d / (2 * liftWidth) : d - liftWidth / 2
+        return y + (1 - liftK) * ramp
     }
+
+    private func raw(_ x: Double, _ y: Double, _ z: Double) -> CGPoint {
+        let s = scale(z)
+        return CGPoint(x: cx + s * CGFloat(x), y: horizon + s * CGFloat(y - Self.eyeY))
+    }
+
+    /// Pinhole (with the low-height squash), for flat things like the board and the floor.
+    func flat(_ p: Vec3) -> CGPoint { raw(p.x, Self.lift(p.y), p.z) }
 
     func project(_ p: Vec3) -> CGPoint {
         var q = flat(p)
+        q.y += warp(p)
+        return q
+    }
+
+    /// Ball center: lifted by its bottom point so a ball on the floor touches the (squashed) floor.
+    func projectBall(_ p: Vec3) -> CGPoint {
+        let r = P.ballRadius
+        var q = raw(p.x, Self.lift(p.y - r) + r, p.z)
         q.y += warp(p)
         return q
     }
@@ -101,11 +122,11 @@ enum HoopsArt {
 
     // MARK: Background (arena + floor, static)
 
-    static let wallZ = 13.0
+    static let wallZ = 11.0
     static let baselineZ = P.boardZ + 1.2
     static let keyHalf = 1.25
 
-    static func background(size: CGSize, cam: HoopsCamera, key: String) -> SKTexture {
+    static func background(size: CGSize, cam: HoopsCamera, beamY: CGFloat, key: String) -> SKTexture {
         GameArt.texture("hoops-bg-\(key)", size: size, scale: 2) { ctx, rect in
             let H = rect.height, W = rect.width
             func ui(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x, y: H - p.y) }
@@ -152,7 +173,7 @@ enum HoopsArt {
                     let hue = CGFloat(rng.next())
                     let skin = [UIColor(hex: 0xE8B48A), UIColor(hex: 0xB97A55), UIColor(hex: 0x7A4B30), UIColor(hex: 0xF2CFA8)][Int(rng.next() * 3.99)]
                     let shirt = UIColor(hue: hue, saturation: 0.55, brightness: 0.75, alpha: 1)
-                    let fade = 0.55 - 0.35 * dim
+                    let fade = 0.46 - 0.3 * dim
                     let jitter = CGFloat(rng.next() - 0.5) * head * 0.6
                     ctx.setFillColor(shirt.shade(-0.35).withAlphaComponent(fade).cgColor)
                     ctx.addPath(UIBezierPath(roundedRect: CGRect(x: x - head * 1.1, y: rowY - head * 0.9 + jitter, width: head * 2.2, height: head * 2.4),
@@ -160,9 +181,9 @@ enum HoopsArt {
                     ctx.fillPath()
                     ctx.setFillColor(skin.shade(-0.3).withAlphaComponent(fade).cgColor)
                     ctx.fillEllipse(in: CGRect(x: x - head, y: rowY - head * 2.6 + jitter, width: head * 2, height: head * 2))
-                    if rng.next() < 0.035 {   // camera flash / phone screen
-                        GameArt.radialGradient(ctx, center: CGPoint(x: x, y: rowY - head * 1.5), radius: head * 3.2,
-                                               colors: [UIColor(white: 1, alpha: 0.7), UIColor(white: 1, alpha: 0)])
+                    if rng.next() < 0.012 {   // camera flash / phone screen
+                        GameArt.radialGradient(ctx, center: CGPoint(x: x, y: rowY - head * 1.5), radius: head * 2.2,
+                                               colors: [UIColor(white: 1, alpha: 0.6), UIColor(white: 1, alpha: 0)])
                     }
                     x += step * CGFloat(0.85 + 0.3 * rng.next())
                 }
@@ -252,9 +273,12 @@ enum HoopsArt {
             }
 
             // Out of bounds behind the baseline: darker stain.
-            ctx.setFillColor(UIColor(hex: 0x241650, alpha: 0.62).cgColor)
+            ctx.saveGState()
             polygon(ctx, [fp(-20, baselineZ), fp(20, baselineZ), fp(20, wallZ), fp(-20, wallZ)])
-            ctx.fillPath()
+            ctx.clip()
+            GameArt.linearGradient(ctx, in: floorRect, colors: [UIColor(hex: 0x16205A, alpha: 0.92), UIColor(hex: 0x223A8C, alpha: 0.85)],
+                                   start: CGPoint(x: 0, y: wallY), end: CGPoint(x: 0, y: fp(0, baselineZ).y))
+            ctx.restoreGState()
 
             // The paint (key).
             ctx.saveGState()
@@ -318,7 +342,10 @@ enum HoopsArt {
             ctx.setBlendMode(.normal)
             ctx.restoreGState()
 
-            // 5. Vignette.
+            // 5. Overhead truss the hoop hangs from.
+            truss(ctx, width: W, y: H - beamY)
+
+            // 6. Vignette.
             ctx.saveGState()
             GameArt.radialGradient(ctx, center: CGPoint(x: W / 2, y: H * 0.45), radius: max(W, H) * 0.75,
                                    colors: [UIColor(white: 0, alpha: 0), UIColor(white: 0, alpha: 0), UIColor(white: 0, alpha: 0.45)],
@@ -329,54 +356,85 @@ enum HoopsArt {
 
     // MARK: Hoop parts (drawn at hoopX = 0; the stage shifts them)
 
-    static let poleZ = baselineZ + 1.1
-    static let baseFront = baselineZ + 0.6
-    static let baseBack = baselineZ + 1.6
-    static let baseHalf = 0.62
-    static let baseHeight = 1.05
+    /// The hoop hangs from an overhead truss (keeps the floor under the ball clear, and explains the sliding hoop).
+    static let strutX = 0.62
+    static let poleZ = P.boardZ + 0.12
 
-    static func stanchionBox(_ cam: HoopsCamera) -> CGRect {
-        let a = cam.flat(Vec3(-baseHalf - 0.3, 0, baseFront)), b = cam.flat(Vec3(baseHalf + 0.3, P.boardBottom, poleZ))
-        return CGRect(x: a.x, y: a.y - 8, width: b.x - a.x, height: b.y - a.y + 8)
+    /// Struts from the top of the board up to `beamY` (scene y of the overhead truss).
+    static func supportBox(_ cam: HoopsCamera, beamY: CGFloat) -> CGRect {
+        let a = cam.flat(Vec3(-strutX - 0.2, P.boardTop - 0.1, poleZ)), b = cam.flat(Vec3(strutX + 0.2, P.boardTop, poleZ))
+        return CGRect(x: a.x, y: a.y, width: b.x - a.x, height: max(10, beamY + 14 - a.y))
     }
 
-    static func stanchion(_ cam: HoopsCamera, key: String) -> SKTexture {
-        sprite("hoops-stanchion-\(key)", box: stanchionBox(cam)) { ctx, t in
-            func q(_ x: Double, _ y: Double, _ z: Double) -> CGPoint { t(cam.flat(Vec3(x, y, z))) }
-            // Floor shadow.
-            let sc = q(0, 0, (baseFront + baseBack) / 2)
-            let sw = cam.scale(baseFront) * CGFloat(baseHalf * 2.6)
-            ctx.saveGState()
-            ctx.translateBy(x: sc.x, y: sc.y)
-            ctx.scaleBy(x: 1, y: 0.22)
-            GameArt.radialGradient(ctx, center: .zero, radius: sw / 2, colors: [UIColor(white: 0, alpha: 0.55), UIColor(white: 0, alpha: 0)])
-            ctx.restoreGState()
-            // Pole.
-            let pw = 0.085
-            let p0 = q(-pw, P.boardBottom + 0.3, poleZ), p1 = q(pw, baseHeight, poleZ)
-            let poleRect = CGRect(x: p0.x, y: p0.y, width: p1.x - p0.x, height: p1.y - p0.y)
-            GameArt.linearGradient(ctx, in: poleRect, colors: [UIColor(hex: 0x3A4258), UIColor(hex: 0x9AA6C2), UIColor(hex: 0x2A3044)],
-                                   locations: [0, 0.4, 1], start: CGPoint(x: poleRect.minX, y: 0), end: CGPoint(x: poleRect.maxX, y: 0))
-            // Base: top face then front face.
-            let topFace = [q(-baseHalf, baseHeight, baseFront), q(baseHalf, baseHeight, baseFront),
-                           q(baseHalf, baseHeight, baseBack), q(-baseHalf, baseHeight, baseBack)]
-            ctx.setFillColor(UIColor(hex: 0x3B4C8F).cgColor)
-            polygon(ctx, topFace); ctx.fillPath()
-            let f0 = q(-baseHalf, baseHeight, baseFront), f1 = q(baseHalf, 0, baseFront)
-            let front = CGRect(x: f0.x, y: f0.y, width: f1.x - f0.x, height: f1.y - f0.y)
-            ctx.saveGState()
-            ctx.addPath(UIBezierPath(roundedRect: front, cornerRadius: front.width * 0.04).cgPath)
-            ctx.clip()
-            GameArt.linearGradient(ctx, in: front, colors: [UIColor(hex: 0x2A3A7A), UIColor(hex: 0x141C45)],
-                                   start: CGPoint(x: 0, y: front.minY), end: CGPoint(x: 0, y: front.maxY))
-            let stripe = CGRect(x: front.minX, y: front.minY + front.height * 0.18, width: front.width, height: front.height * 0.16)
-            ctx.setFillColor(orange.cgColor)
-            ctx.fill(stripe)
-            ctx.setFillColor(UIColor(white: 1, alpha: 0.18).cgColor)
-            ctx.fill(CGRect(x: front.minX, y: front.minY, width: front.width, height: front.height * 0.06))
-            GameArt.drawText("HOOPS", font: Theme.font(max(6, front.height * 0.26), .black), color: UIColor(white: 1, alpha: 0.85),
-                             center: CGPoint(x: front.midX, y: front.minY + front.height * 0.62), in: ctx, shadow: false)
-            ctx.restoreGState()
+    static func support(_ cam: HoopsCamera, beamY: CGFloat, key: String) -> SKTexture {
+        let box = supportBox(cam, beamY: beamY)
+        return sprite("hoops-support-\(key)", box: box) { ctx, t in
+            let s = cam.scale(poleZ)
+            let w = max(3, s * 0.07)
+            for x in [-strutX, strutX] {
+                let bottom = t(cam.flat(Vec3(x, P.boardTop - 0.06, poleZ)))
+                let top = t(CGPoint(x: cam.flat(Vec3(x, 0, poleZ)).x, y: beamY))
+                let r = CGRect(x: bottom.x - w / 2, y: top.y, width: w, height: bottom.y - top.y)
+                GameArt.linearGradient(ctx, in: r, colors: [UIColor(hex: 0x2A3044), UIColor(hex: 0xA8B4D0), UIColor(hex: 0x2A3044)],
+                                       locations: [0, 0.45, 1], start: CGPoint(x: r.minX, y: 0), end: CGPoint(x: r.maxX, y: 0))
+                // Clamp where the strut meets the board.
+                ctx.setFillColor(UIColor(hex: 0x1C2033).cgColor)
+                ctx.fill(CGRect(x: bottom.x - w, y: bottom.y - w * 1.6, width: w * 2, height: w * 1.6))
+                // Trolley on the truss.
+                let tr = CGRect(x: top.x - w * 1.8, y: top.y - 2, width: w * 3.6, height: w * 2.2)
+                ctx.addPath(UIBezierPath(roundedRect: tr, cornerRadius: w * 0.6).cgPath)
+                ctx.setFillColor(UIColor(hex: 0x3B4C8F).cgColor)
+                ctx.fillPath()
+                ctx.setFillColor(orange.cgColor)
+                ctx.fill(CGRect(x: tr.minX, y: tr.maxY - w * 0.5, width: tr.width, height: w * 0.5))
+            }
+            // Cross brace.
+            let l = t(cam.flat(Vec3(-strutX, P.boardTop + 0.55, poleZ))), r = t(cam.flat(Vec3(strutX, P.boardTop + 0.55, poleZ)))
+            ctx.setStrokeColor(UIColor(hex: 0x5A6480).cgColor)
+            ctx.setLineWidth(max(1.5, w * 0.45))
+            ctx.move(to: l); ctx.addLine(to: r)
+            ctx.strokePath()
+        }
+    }
+
+    /// Overhead steel truss across the arena (static), scene y = `beamY`.
+    static func truss(_ ctx: CGContext, width W: CGFloat, y: CGFloat) {
+        let h: CGFloat = 16
+        let r = CGRect(x: -2, y: y - h / 2, width: W + 4, height: h)
+        GameArt.linearGradient(ctx, in: r, colors: [UIColor(hex: 0x4A5470), UIColor(hex: 0x1E2236)],
+                               start: CGPoint(x: 0, y: r.minY), end: CGPoint(x: 0, y: r.maxY))
+        ctx.setStrokeColor(UIColor(hex: 0x8792B0, alpha: 0.9).cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.stroke(CGRect(x: -2, y: r.minY + 1, width: W + 4, height: h - 2))
+        var x: CGFloat = 0
+        var up = true
+        ctx.move(to: CGPoint(x: 0, y: r.maxY - 1))
+        while x < W + 12 {
+            x += 12
+            ctx.addLine(to: CGPoint(x: x, y: up ? r.minY + 1 : r.maxY - 1))
+            up.toggle()
+        }
+        ctx.strokePath()
+    }
+
+    /// Glowing guide lights on the truss for the moving-hoop rounds (scene coords box).
+    static func railBox(width W: CGFloat, beamY: CGFloat) -> CGRect { CGRect(x: 0, y: beamY - 12, width: W, height: 24) }
+
+    static func rail(width W: CGFloat, beamY: CGFloat, key: String) -> SKTexture {
+        sprite("hoops-rail-\(key)", box: railBox(width: W, beamY: beamY)) { ctx, t in
+            let c = t(CGPoint(x: W / 2, y: beamY))
+            GameArt.linearGradient(ctx, in: CGRect(x: 0, y: c.y - 2, width: W, height: 4),
+                                   colors: [UIColor(hex: 0x38E1FF, alpha: 0.0), UIColor(hex: 0x38E1FF, alpha: 0.95), UIColor(hex: 0x38E1FF, alpha: 0.0)],
+                                   locations: [0, 0.5, 1], start: CGPoint(x: 0, y: 0), end: CGPoint(x: W, y: 0))
+            ctx.setFillColor(UIColor(hex: 0x9AF3FF).cgColor)
+            for side in [-1.0, 1.0] as [CGFloat] {
+                for k in 0..<3 {
+                    let x = c.x + side * (W * 0.36 + CGFloat(k) * 10)
+                    polygon(ctx, [CGPoint(x: x, y: c.y - 7), CGPoint(x: x + side * 7, y: c.y), CGPoint(x: x, y: c.y + 7),
+                                  CGPoint(x: x - side * 3, y: c.y + 7), CGPoint(x: x + side * 4, y: c.y), CGPoint(x: x - side * 3, y: c.y - 7)])
+                    ctx.fillPath()
+                }
+            }
         }
     }
 
@@ -513,35 +571,6 @@ enum HoopsArt {
         ctx.setStrokeColor(color.cgColor)
         ctx.setLineWidth(width)
         ctx.strokePath()
-    }
-
-    static func railBox(_ cam: HoopsCamera) -> CGRect {
-        let a = cam.flat(Vec3(-2.3, 0, baseFront - 0.15)), b = cam.flat(Vec3(2.3, 0, baseBack + 0.2))
-        return CGRect(x: a.x, y: a.y - 4, width: b.x - a.x, height: b.y - a.y + 8)
-    }
-
-    /// Track the moving hoop slides on (rounds 2+).
-    static func rail(_ cam: HoopsCamera, key: String) -> SKTexture {
-        sprite("hoops-rail-\(key)", box: railBox(cam)) { ctx, t in
-            func q(_ x: Double, _ z: Double) -> CGPoint { t(cam.flat(Vec3(x, 0, z))) }
-            for z in [baseFront + 0.08, baseBack - 0.08] {
-                ctx.setFillColor(UIColor(hex: 0x1A1A2E, alpha: 0.85).cgColor)
-                polygon(ctx, [q(-2.2, z - 0.07), q(2.2, z - 0.07), q(2.2, z + 0.07), q(-2.2, z + 0.07)]); ctx.fillPath()
-                ctx.setFillColor(UIColor(hex: 0xA9B6D3).cgColor)
-                polygon(ctx, [q(-2.2, z - 0.025), q(2.2, z - 0.025), q(2.2, z + 0.025), q(-2.2, z + 0.025)]); ctx.fillPath()
-            }
-            // Glowing chevrons on both ends.
-            ctx.setFillColor(UIColor(hex: 0x38E1FF, alpha: 0.9).cgColor)
-            for side in [-1.0, 1.0] {
-                for k in 0..<3 {
-                    let x = side * (1.55 + 0.18 * Double(k))
-                    let zc = (baseFront + baseBack) / 2
-                    polygon(ctx, [q(x, zc - 0.22), q(x + side * 0.12, zc), q(x, zc + 0.22), q(x - side * 0.04, zc + 0.22),
-                                  q(x + side * 0.08, zc), q(x - side * 0.04, zc - 0.22)])
-                    ctx.fillPath()
-                }
-            }
-        }
     }
 
     // MARK: Ball

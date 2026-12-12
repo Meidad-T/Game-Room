@@ -10,7 +10,7 @@ final class HoopsStage: GameStage<HoopsRules> {
     typealias P = HoopsPhysics
 
     private enum Z {
-        static let background: CGFloat = -100, rail: CGFloat = -90, shadow: CGFloat = -60, stanchion: CGFloat = -50
+        static let background: CGFloat = -100, rail: CGFloat = -90, shadow: CGFloat = -60, stanchion: CGFloat = 9
         static let ballBehindBoard: CGFloat = 5, board: CGFloat = 10, boardFlash: CGFloat = 10.5
         static let ballBehindRim: CGFloat = 11, backRim: CGFloat = 12, backNet: CGFloat = 13, ballMid: CGFloat = 20
         static let frontNet: CGFloat = 28, frontRim: CGFloat = 30, ballFront: CGFloat = 40, fx: CGFloat = 50, ui: CGFloat = 70
@@ -218,12 +218,13 @@ final class HoopsStage: GameStage<HoopsRules> {
     override func layoutStage() {
         cam = HoopsCamera.fit(playArea)
         layoutKey = "\(Int(size.width))x\(Int(size.height))-\(Int(playArea.minY))-\(Int(playArea.height))"
-        background.texture = HoopsArt.background(size: size, cam: cam, key: layoutKey)
+        let beamY = playArea.maxY - 9
+        background.texture = HoopsArt.background(size: size, cam: cam, beamY: beamY, key: layoutKey)
         background.size = size
         background.position = .zero
 
-        let sb = HoopsArt.stanchionBox(cam).integral
-        stanchion.texture = HoopsArt.stanchion(cam, key: layoutKey)
+        let sb = HoopsArt.supportBox(cam, beamY: beamY).integral
+        stanchion.texture = HoopsArt.support(cam, beamY: beamY, key: layoutKey)
         stanchion.size = sb.size
         stanchionBase = CGPoint(x: sb.midX, y: sb.midY)
         let bb = HoopsArt.boardRect(cam).insetBy(dx: -10, dy: -10).integral
@@ -238,8 +239,8 @@ final class HoopsStage: GameStage<HoopsRules> {
         backRim.size = rb.size
         frontRim.size = rb.size
         rimBase = CGPoint(x: rb.midX, y: rb.midY)
-        let railBox = HoopsArt.railBox(cam).integral
-        rail.texture = HoopsArt.rail(cam, key: layoutKey)
+        let railBox = HoopsArt.railBox(width: size.width, beamY: beamY).integral
+        rail.texture = HoopsArt.rail(width: size.width, beamY: beamY, key: layoutKey)
         rail.size = railBox.size
         rail.position = CGPoint(x: railBox.midX, y: railBox.midY)
         let netW = max(1, cam.scale(P.rimZ) * 0.011)
@@ -272,7 +273,7 @@ final class HoopsStage: GameStage<HoopsRules> {
 
     // MARK: Projection helpers
 
-    private var restPoint: CGPoint { cam.project(P.release) }
+    private var restPoint: CGPoint { cam.projectBall(P.release) }
     private var restSize: CGFloat { ballDiameter(at: P.release.z) }
     private func ballDiameter(at z: Double) -> CGFloat { cam.scale(z) * CGFloat(P.ballRadius * 2) * 1.06 }
 
@@ -298,7 +299,7 @@ final class HoopsStage: GameStage<HoopsRules> {
         let d = p.z - HoopsCamera.eyeZ
         guard d > 0.9 else { ball.isHidden = true; shadow.isHidden = true; return }
         ball.isHidden = false
-        let pos = cam.project(p)
+        let pos = cam.projectBall(p)
         ball.position = CGPoint(x: pos.x + offset.x, y: pos.y + offset.y)
         let side = ballDiameter(at: p.z)
         ball.size = CGSize(width: side, height: side)
