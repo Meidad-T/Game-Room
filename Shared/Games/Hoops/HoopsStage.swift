@@ -784,6 +784,7 @@ final class HoopsStage: GameStage<HoopsRules> {
             s.colorBlendFactor = 1
             s.blendMode = .add
             s.position = p
+            s.zPosition = 2
             fxLayer.addChild(s)
             let a = Double.random(in: 0...(2 * .pi)), d = CGFloat.random(in: 14...34)
             let mv = SKAction.moveBy(x: CGFloat(cos(a)) * d, y: CGFloat(sin(a)) * d + 6, duration: 0.3)
@@ -802,6 +803,7 @@ final class HoopsStage: GameStage<HoopsRules> {
             s.colorBlendFactor = 1
             s.position = p
             s.zRotation = CGFloat.random(in: 0...6)
+            s.zPosition = 3
             fxLayer.addChild(s)
             let a = Double.random(in: 0.15...(.pi - 0.15)), v = CGFloat.random(in: 50...120)
             let up = SKAction.moveBy(x: CGFloat(cos(a)) * v, y: CGFloat(sin(a)) * v * 0.8, duration: 0.35)
@@ -821,6 +823,7 @@ final class HoopsStage: GameStage<HoopsRules> {
         s.color = gold ? HoopsArt.swishGold : HoopsArt.makeGreen
         s.colorBlendFactor = 1
         s.blendMode = .add
+        s.zPosition = 1
         fxLayer.addChild(s)
         s.run(.sequence([.group([.scale(to: 2.2, duration: 0.45), .fadeOut(withDuration: 0.45)]), .removeFromParent()]))
         let g = SKSpriteNode(texture: HoopsArt.glow())
@@ -879,8 +882,10 @@ final class HoopsStage: GameStage<HoopsRules> {
                                                          color: color.withAlphaComponent(0.88), edge: UIColor(white: 1, alpha: 0.55)))
         ribbon.size = CGSize(width: ribbonW, height: ribbonH)
         ribbon.position = CGPoint(x: 0, y: subtitle == nil ? 0 : -8)
+        ribbon.zPosition = 0
         banner.addChild(ribbon)
         t.position = CGPoint(x: 0, y: subtitle == nil ? 0 : 6)
+        t.zPosition = 1
         banner.addChild(t)
         if let subtitle {
             let l = SKLabelNode(text: subtitle)
@@ -889,6 +894,7 @@ final class HoopsStage: GameStage<HoopsRules> {
             l.fontColor = UIColor(white: 1, alpha: 0.95)
             l.verticalAlignmentMode = .center
             l.position = CGPoint(x: 0, y: -30)
+            l.zPosition = 2
             banner.addChild(l)
         }
         banner.setScale(0.4)
