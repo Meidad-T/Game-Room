@@ -36,8 +36,9 @@ Status: **stage 3 of 3 done** (polish + verification). Rules/controls/tuning/ant
   (`drawBall` delegates to `HoopsArt.drawBall`).
 - `HoopsArt.swift` — RENDERING ONLY: `HoopsCamera` (projection) + all CoreGraphics textures (arena/floor
   background, board, overhead struts + truss, rim halves, rail lights, 24 backspin ball frames, pips, popup text).
+- `README.md` — rules as implemented, controls, tuning constants, anti-cheat notes.
 - `HoopsStage.swift` — the SpriteKit stage (layout, rack, playback, net mesh, juice, swipe input, DEBUG demo flags).
-- `Tests/HoopsTests.swift` — 19 tests (rules edge cases, validation, golden shot, mirror symmetry, physics sanity, bot).
+- `Tests/HoopsTests.swift` — 20 tests (rules edge cases, validation, golden shot, mirror symmetry, physics sanity, feel, bot).
 
 ## Match rules
 - 2 seats. Round 1 (5 balls, static hoop): seat 0 then seat 1. Round 2 (5 balls, moving hoop): seat 0, seat 1.
