@@ -127,7 +127,7 @@ enum HoopsPhysics {
 
     /// Simulates one shot. `startTime` = seconds since the ball became ready (move.t / 60): it places the
     /// moving hoop. `full == false` stops as soon as the outcome is final (made, or the ball touched the floor),
-    /// which `apply` uses for speed; outcome fields are identical either way (tested).
+    /// which `apply` uses for speed; made/swish are identical either way (tested).
     static func simulate(velocity v0: Vec3, startTime: Double, motion: HoopsHoopMotion, full: Bool = true) -> HoopsShot {
         var shot = HoopsShot()
         var p = release, v = v0
@@ -135,6 +135,9 @@ enum HoopsPhysics {
         var inNet = false
         var wentUpThrough = false
         var touched = false
+        // A make is "through" once the whole ball is below the rim; swish is decided then.
+        var through = false
+        var pendingSwish = false
         var lastRimEventStep = -1000, lastBoardEventStep = -1000
         var firstFloorStep: Int? = nil
         let steps = maxSteps
@@ -177,7 +180,7 @@ enum HoopsPhysics {
                     p = q + n * minD
                     let impact = bounce(&v, normal: n, surfaceVX: hvx, restitution: rimRestitution, friction: rimFriction)
                     if impact > 0 {
-                        if !shot.made { touched = true }
+                        if !shot.made { touched = true } else if !through { pendingSwish = false }
                         shot.rimHits += impact > 0.3 ? 1 : 0
                         if impact > 0.3 && step - lastRimEventStep > 12 {
                             lastRimEventStep = step
@@ -198,7 +201,7 @@ enum HoopsPhysics {
                     p = q + n * r
                     let impact = bounce(&v, normal: n, surfaceVX: hvx, restitution: boardRestitution, friction: boardFriction)
                     if impact > 0 {
-                        if !shot.made { touched = true }
+                        if !shot.made { touched = true } else if !through { pendingSwish = false }
                         if impact > 0.3 {
                             shot.boardHit = true
                             if step - lastBoardEventStep > 12 {
@@ -231,15 +234,19 @@ enum HoopsPhysics {
                 if p.y < prev.y {
                     if inside && !shot.made && !wentUpThrough {
                         shot.made = true
-                        shot.swish = !touched
-                        shot.makeStep = step
+                        pendingSwish = !touched
                         inNet = true
-                        shot.events.append(HoopsEvent(step: step, kind: .make, strength: shot.swish ? 1 : 0, position: p))
                     }
                 } else if inside {
                     // Came up through the ring from below: can't count as a basket afterwards.
                     wentUpThrough = true
                 }
+            }
+            if shot.made && !through && p.y < rimHeight - r - rimTube {
+                through = true
+                shot.swish = pendingSwish
+                shot.makeStep = step
+                shot.events.append(HoopsEvent(step: step, kind: .make, strength: shot.swish ? 1 : 0, position: p))
             }
             if inNet && p.y < rimHeight - netDepth - r * 2 { inNet = false }
 
@@ -252,10 +259,11 @@ enum HoopsPhysics {
             if out { break }
             if full {
                 if let f = firstFloorStep, step - f >= Int(0.6 / dt) { break }
-            } else if shot.made || firstFloorStep != nil {
+            } else if through || (!shot.made && firstFloorStep != nil) {
                 break
             }
         }
+        if shot.made && !through { shot.swish = pendingSwish; shot.makeStep = step }
         shot.steps = step
         return shot
     }
@@ -331,8 +339,9 @@ struct HoopsFrame: Equatable {
 
 struct HoopsShot: Equatable {
     var made = false
-    /// Made without touching rim or board.
+    /// Made without touching rim or board (decided once the whole ball is below the rim).
     var swish = false
+    /// Step at which the made ball was completely through the rim (the `.make` event).
     var rimHits = 0
     var boardHit = false
     var makeStep: Int?

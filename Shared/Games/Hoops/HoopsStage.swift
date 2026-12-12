@@ -181,8 +181,8 @@ final class HoopsStage: GameStage<HoopsRules> {
 
     private func placeBall(_ p: Vec3) {
         ball.position = project(p)
-        let s = scale(at: p.z) * CGFloat(P.ballRadius * 2) / max(1, ball.size.width)
-        ball.setScale(s)
+        let side = scale(at: p.z) * CGFloat(P.ballRadius * 2)
+        ball.size = CGSize(width: side, height: side)
         // Layering: in front of the front rim, between the rim halves, or behind the board.
         if p.z < P.rimZ - P.rimRadius - 0.04 { ball.zPosition = 40 }
         else if p.z > P.boardZ { ball.zPosition = 5 }
