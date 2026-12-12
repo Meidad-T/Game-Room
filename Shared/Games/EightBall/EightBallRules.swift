@@ -86,7 +86,8 @@ enum EightBallRules: GameRules {
     static func validate(_ move: Move, by seat: Seat, in state: State) -> MoveCheck {
         guard state.result == nil else { return .illegal("game over") }
         guard seat == state.turn, seat >= 0, seat < 2 else { return .illegal("not your turn") }
-        guard abs(move.dx) <= 10_010, abs(move.dy) <= 10_010 else { return .illegal("aim out of range") }
+        // Range checks, not abs(): abs(Int.min) traps and a forged message must never crash the receiver.
+        guard (-10_010...10_010).contains(move.dx), (-10_010...10_010).contains(move.dy) else { return .illegal("aim out of range") }
         let len2 = move.dx * move.dx + move.dy * move.dy
         guard len2 >= 9_990 * 9_990, len2 <= 10_010 * 10_010 else { return .illegal("aim is not a unit vector") }
         guard (1...1000).contains(move.p) else { return .illegal("power out of range") }
@@ -96,7 +97,7 @@ enum EightBallRules: GameRules {
             guard state.on[0] else { return .illegal("cue ball must be placed") }
         case (let bx?, let by?):
             guard state.bih != 0 else { return .illegal("no ball in hand") }
-            guard abs(bx) < 100_000, abs(by) < 100_000 else { return .illegal("placement out of range") }
+            guard (-99_999...99_999).contains(bx), (-99_999...99_999).contains(by) else { return .illegal("placement out of range") }
             if let why = placementProblem(Vec2(Fixed.dq(bx, 10_000), Fixed.dq(by, 10_000)), kitchen: state.bih == 2, in: state) {
                 return .illegal(why)
             }
