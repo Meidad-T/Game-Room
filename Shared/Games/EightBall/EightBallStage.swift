@@ -47,6 +47,9 @@ final class EightBallStage: GameStage<EightBallRules> {
     private let handBadge = SKSpriteNode()
     private var pocketMarks: [SKSpriteNode] = []
     private let callMark = SKNode()
+    private var callMarkShown: Int?               // pocket the call marker currently shows (nil = none)
+    private var knobTex: SKTexture?
+    private var knobDragTex: SKTexture?
     private let fxLayer = SKNode()
     private let controls = SKNode()
     private let powerTrack = SKSpriteNode()
@@ -310,7 +313,9 @@ final class EightBallStage: GameStage<EightBallRules> {
         powerFill.size = powerRect.size
         powerFill.position = CGPoint(x: powerRect.midX, y: powerRect.midY)
         powerMask.position = CGPoint(x: powerRect.midX, y: powerRect.maxY)
-        powerKnob.texture = Art.powerKnob(size: CGSize(width: trackW + 10, height: 30))
+        knobTex = Art.powerKnob(size: CGSize(width: trackW + 10, height: 30))
+        knobDragTex = Art.powerKnobPlain(size: CGSize(width: trackW + 10, height: 30))
+        powerKnob.texture = knobTex
         powerKnob.size = CGSize(width: trackW + 10, height: 30)
         powerTitle.position = CGPoint(x: powerRect.midX, y: powerRect.maxY + 10)
         wheelNode.texture = Art.wheel(size: wheelRect.size)
@@ -514,10 +519,10 @@ final class EightBallStage: GameStage<EightBallRules> {
             powerLabel.isHidden = false
             powerLabel.text = "\(Int((pull * 100).rounded()))"
             powerLabel.position = powerKnob.position
-            powerKnob.texture = Art.powerKnobPlain(size: powerKnob.size)
+            if powerKnob.texture !== knobDragTex { powerKnob.texture = knobDragTex }
         } else {
             powerLabel.isHidden = true
-            powerKnob.texture = Art.powerKnob(size: powerKnob.size)
+            if powerKnob.texture !== knobTex { powerKnob.texture = knobTex }
         }
     }
 
@@ -619,8 +624,11 @@ final class EightBallStage: GameStage<EightBallRules> {
     }
 
     private func updateCallMark(_ visible: Bool) {
+        let want = visible ? calledPocket : nil
+        guard want != callMarkShown || (want != nil && callMark.children.isEmpty) else { return }
+        callMarkShown = want
         callMark.removeAllChildren()
-        guard visible, let k = calledPocket else { return }
+        guard let k = want else { return }
         let p = scenePoint(Art.holes[k].0)
         let d = CGFloat(0.15) * scale
         let ring = SKSpriteNode(texture: Art.ring(diameter: d, color: Theme.gold, width: 3, key: "call-\(Int(d))"))
@@ -757,7 +765,7 @@ final class EightBallStage: GameStage<EightBallRules> {
             cueNode.isHidden = true
             cueShadow.isHidden = true
             guideLayer.isHidden = true
-            callMark.removeAllChildren()
+            callMark.removeAllChildren(); callMarkShown = nil
             if hypot(to.x - from.x, to.y - from.y) > 1 {
                 balls[0].position = from
                 steps.append(.customAction(withDuration: 0.45) { [weak self] _, t in
@@ -938,7 +946,7 @@ final class EightBallStage: GameStage<EightBallRules> {
             }
         }
         dropped.removeAll()
-        callMark.removeAllChildren()
+        callMark.removeAllChildren(); callMarkShown = nil
         callMark.alpha = 1
         placement = nil
         pull = 0
@@ -1244,6 +1252,9 @@ final class EightBallStage: GameStage<EightBallRules> {
             return
         }
         shooting = true
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "eight-ballDemo") != nil { NSLog("EIGHTBALL-DEMO submit %@", "\(m)") }
+        #endif
         submit(m)
         if playback == nil && !striking {
             // The host didn't take it (not our turn any more): put the cue back.
@@ -1286,6 +1297,19 @@ final class EightBallStage: GameStage<EightBallRules> {
                 (0.1, { [weak self] in self?.touchMoved(to: CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)) }),
                 (0.1, { [weak self] in self?.touchMoved(to: b) }),
                 (0.1, { [weak self] in self?.touchEnded(at: b, time: 1) }),
+                // Spin: touch the lower half of the spin ball (draw), drag a bit lower, release.
+                (0.2, { [weak self] in
+                    guard let self else { return }
+                    self.touchBegan(at: CGPoint(x: self.spinRect.midX, y: self.spinRect.midY - 6), time: 1.5)
+                }),
+                (0.05, { [weak self] in
+                    guard let self else { return }
+                    self.touchMoved(to: CGPoint(x: self.spinRect.midX, y: self.spinRect.midY - 9))
+                }),
+                (0.05, { [weak self] in
+                    guard let self else { return }
+                    self.touchEnded(at: CGPoint(x: self.spinRect.midX, y: self.spinRect.midY - 9), time: 1.6)
+                }),
                 (0.4, { [weak self] in self?.touchBegan(at: col, time: 2) }),
             ]
             for i in 1...10 {
