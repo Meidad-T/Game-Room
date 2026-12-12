@@ -1,16 +1,17 @@
 # Hoops — working notes
 
-Status: **stage 1 of 3 done** (rules, physics, bot, tests, placeholder stage, first icon).
-Next: stage 2 = real art + touch feel in `HoopsStage.swift` (arena, glossy floor, backboard, split rim, net
-ripple, ball with seams/rotation/shadow, popups, particles). Stage 3 = polish/QA.
+Status: **stage 2 of 3 done** (real stage: art, input, playback, juice, final icon). Stage 3 = polish/QA
+(see "Next" at the bottom).
 
 ## Files
 - `HoopsRules.swift` — State, Move, validate/apply/phase/scoreboard/fingerprint, hoop motion from seed, bot.
 - `HoopsPhysics.swift` — constants, swipe -> launch mapping, `simulate(...)` (used by `apply` AND the stage),
   `HoopsHoopMotion`, `HoopsShot` / `HoopsFrame` / `HoopsEvent`.
-- `HoopsGame.swift` — descriptor (id "hoops", rulesVersion 1, accent 0xFF7A1A, sortKey 10), icon,
-  `HoopsGame.drawBall(ctx:center:radius:rotation:)` (shared CoreGraphics basketball).
-- `HoopsStage.swift` — PLACEHOLDER (SKShapeNodes). Correct projection/layering/playback/input; replace the art.
+- `HoopsGame.swift` — descriptor (id "hoops", rulesVersion 1, accent 0xFF7A1A, sortKey 10), icon
+  (`drawBall` delegates to `HoopsArt.drawBall`).
+- `HoopsArt.swift` — RENDERING ONLY: `HoopsCamera` (projection) + all CoreGraphics textures (arena/floor
+  background, board, overhead struts + truss, rim halves, rail lights, 24 backspin ball frames, pips, popup text).
+- `HoopsStage.swift` — the SpriteKit stage (layout, rack, playback, net mesh, juice, swipe input, DEBUG demo flags).
 - `Tests/HoopsTests.swift` — 19 tests (rules edge cases, validation, golden shot, mirror symmetry, physics sanity, bot).
 
 ## Match rules
@@ -71,7 +72,8 @@ Mapping (HoopsPhysics):
 - power `p = clamp( |(sx,sy)|/1000 / (ms/1000) / 2.4 , 0.3, 2.2 )` — flick speed relative to 2.4 screen heights/s.
   e.g. 0.36 sh in 150 ms, 0.48 sh in 200 ms = ideal.
 - speed factor `f = clamp(1 + 0.1·d + 1.0·d³, 0.6, 1.4)`, d = p - 1 (flat near 1 = forgiving).
-- lateral `L0 = clamp(sx/sy, ±1.5) · 0.9` m at the rim; soft dead zone `L = L0·|L0|/(|L0| + 0.04)`.
+- lateral `L0 = clamp(sx/sy, ±1.5) · 1.5` m at the rim (lateralGain was 0.9 in stage 1; raised to 1.5 for the
+  art camera so flicking roughly "at" a moved hoop works; golden test updated, rulesVersion still 1); soft dead zone `L = L0·|L0|/(|L0| + 0.04)`.
   Inverse for aim guides/bot: `HoopsPhysics.swipeRatio(forLateral:)`.
 - launch: elevation fixed 58°, horizontal direction toward (L, 4.3), speed = idealSpeed(dist + 0.04) · f,
   where idealSpeed passes the rim-height plane at that distance. Ideal speed ≈ 7.52 m/s, flight to rim ≈ 1.1 s,
@@ -79,9 +81,9 @@ Mapping (HoopsPhysics):
 - Static-hoop make window (straight): p ≈ 0.875...1.125 (swish ≈ 0.945...1.05), plus lucky banks at p ≈ 1.2–1.33.
   Lateral make window at p = 1: |L| <~ 0.15 m (swish <~ 0.1), banks off the board beyond.
 - Simulated humans (Irwin–Hall noise): σp 0.15/σL 0.05 -> 64% static; σp 0.2 -> 54%; σp 0.25/σL 0.08 -> 40%.
-- Stage camera note: lateralGain 0.9 assumes swiping "at" the hoop roughly works; if the art camera makes the
-  hoop's on-screen offset feel different, tune `lateralGain` (and update the golden test; rulesVersion is still 1,
-  game unreleased).
+- With gain 1.5: a 0.6 m hoop offset is ~88 pt sideways over ~330 pt from ball to rim (ratio 0.27), the swipe
+  ratio needed is ~0.4 -> players still lead/over-aim a bit (intended: timing matters). Straight-flick humans
+  (harness, ratio sigma 0.06 ≈ 3.4°, power sigma 0.15): ~59% on the static hoop; sigma 0.04/0.12: ~72%.
 
 ## Bot
 `botMove`: picks a release tick (static 20...80, moving 20...220), predicts the hoop x at arrival (iterating on
@@ -89,12 +91,42 @@ flight time), searches 15 noise-free flicks with the real simulator (prefers swi
 power σ 0.14 (relative), aim σ 0.06 m (static) / 0.11 m (moving). Measured: ~63% static, ~42% moving.
 Bot matches: seat wins even (4000 matches: 1984 / 1994 / 22 draws), ~20% go to OT. Contract test: 40 matches OK, longest URL ~800 chars.
 
-## Placeholder stage (to be replaced)
-Camera: pinhole at (0, 2.4, -3.5) looking +z; focal fit so release is at 16% and rim at 60% of playArea.
-Layering: ball over front rim when z < rimZ - rimRadius - 0.04; behind board when z > boardZ; else between rim halves.
-`animate` re-runs `simulate(full: true)` with `hoopMotion(in: before)` and plays frames by `dt * speed`; events
-drive haptics/popups. Idle: hoop moves with `idleTicks` (60 Hz, reset in `show`). Touch: start on the ball, end ->
-Move (scene-height normalized), validated locally before `submit`.
+## Stage (stage 2)
+Camera (`HoopsCamera`, rendering only): pinhole at (0, 3.0, -3.2) looking +z, fitted so the release point is at
+15% and the rim at 64% of `playArea` height (board <= 86% width). Two cosmetic warps, both identity at rim/board:
+- ring warp: near the rim (Gaussian in z±0.36 m and y±0.45 m) points are shifted by K·(z - rimZ) so the ring reads
+  as an ellipse of aspect `rimAspect` 0.25 (a rim-height camera sees it edge-on). Rim halves, net and ball all use
+  `project`, so the ball goes through the ring exactly where the sim says.
+- low-height squash: y below 2.45 m is smoothly compressed (factor 0.5) so the floor sits higher on screen (floor
+  under the hoop at ~20% of the play area instead of ~13%). The ball uses `projectBall` (lifted by its bottom
+  point) so a ball on the floor touches the drawn floor.
+Scene: static background texture (arena gradient, roof lamps + cyan ribbon, raked crowd rows, light beams, LED ad
+board "HOOPS / GAME ROOM", glossy plank floor, blue paint + lines, navy apron, overhead truss under the HUD).
+The hoop HANGS from the truss (two struts, z=boardZ+0.12) — no floor stanchion (it cluttered the ball area).
+Moving nodes are shifted per depth: struts s(poleZ)·x, board s(boardZ)·x, rim halves s(rimZ)·x; the net mesh
+(12 strings × 4 levels diamond mesh, split front/back by z) is rebuilt every frame from 3D.
+Layering (z): ballBehindBoard 5 < board 10 < ballBehindRim 11 < backRim 12 < backNet 13 < ballMid 20 < frontNet 28 <
+frontRim 30 < ballFront 40. NOTE: the host sets `ignoresSiblingOrder = true` -> give siblings explicit zPositions.
+Playback: `animate` re-runs `simulate(full: true)` with `hoopMotion(in: before)`; frames interpolated at display
+rate, `dt * speed` (Skip works). Replays play at 1.2x and get a PRE-ROLL: hoop eases to x(t-lead) and glides to the
+release tick (lead <= 1.2 s), and a ghost flick (glow dot + line along sx/sy) shows the friend's swipe. Bot/Lab
+moves whose t doesn't match the idle hoop also get the pre-roll. Host `completion` fires early (make + 0.55 s or
+first floor bounce + 0.4 s); the old ball keeps bouncing as a "spent" flight and fades. Then the next ball pops up
+(0.4 s ease-out-back) while the hoop eases to the next ball's x(atTick: 0); ticks count only once ready.
+Turn end: pips keep the finished turn + a "3 / 5" summary banner; fresh rack when input becomes enabled.
+Juice: rim clank (haptic by strength, rim/net shake, sparks, one "CLANK!" per miss), board flash, make = net ripple
++ ring flash + confetti + small world shake + "SWISH!" (gold) / "BANK!" / "NICE!" + "+1"; "AIRBALL"; streak of
+>= 2 makes -> flame trail, 3+ -> "ON FIRE!"; round banners ("ROUND 2 • the hoop moves!", "OVERTIME n");
+haptics muted when speed > 2 (Skip). Pips: next (ring), made (green check), swish (gold glow + check), miss (red x).
+Input: touch near the ball or anywhere in the bottom 36% of the play area; swipe restarts on a >120 ms pause or a
+downward move; must still be moving at release (< 150 ms since last move); sy < 40 -> "not a shot" (label nudge).
+Ball follows the finger (<= 0.55 × displacement, capped) with a trail; the flight blends that offset out in 0.16 s.
+`t = Int(idleTicks) % periodTicks`. Move is validated locally before `submit`.
+DEBUG flags (UserDefaults, Lab launch args): `-hoopsDemo aim` (frozen mid-swipe), `-hoopsDemo flick` (scripted
+flick through the same begin/move/endSwipe path every ready ball; `-hoopsDemoSx/-hoopsDemoSy` in scene heights,
+`-hoopsDemoMs`), `-hoopsSlow 0.3` (playback rate), `-hoopsFreeze 1.1` (freeze live shots at t seconds).
+Verified: autoplay mid-turn, moving hoop + rail lights, fire trail, OT (3 pips), final panel, scripted flick
+5/5 on the static hoop (`-hoopsDemo flick -hoopsDemoSx 0.004`), picker icon.
 
 ## Tuning helper
 Outside the repo I used a swiftc harness: compile `Shared/Core/{GameRules,DetMath,SeededRandom}.swift` +
@@ -110,7 +142,9 @@ macOS and match Debug on the simulator (bit-exact).
   Operation not permitted" (sandboxed script). The identical `xcodebuild ... test` command run directly passes
   (27 tests, hoops SELFTEST OK).
 
-## Ideas for the art stage
-- Throttle "CLANK" popups (one per shot is plenty); use `.rim` strength for haptic intensity.
-- Ball spin: compute in the stage from launch velocity (backspin ~ -v.z / r), it is not simulated.
-- Replays: optionally animate the hoop gliding for min(t/60, 1.5) s before the release so the friend sees the timing.
+## Next (stage 3 ideas)
+- Check iPhone SE (375x667) and the iMessage expanded view; board may clip at the screen edge while moving (OK?).
+- "SWISH!" popup gold reads a bit dim over the board; try a brighter fill / glow.
+- Sound is not implemented (only haptics).
+- Possibly a subtle aim guide while dragging (direction arrow) — currently a finger trail + ball follow only.
+- Floor reflections of the ball/board (glossy look) would add polish.
