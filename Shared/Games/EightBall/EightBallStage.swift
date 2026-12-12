@@ -23,6 +23,7 @@ final class EightBallStage: GameStage<EightBallRules> {
     private var columnRect = CGRect.zero         // left control column (scene)
     private var powerRect = CGRect.zero          // power track (scene)
     private var wheelRect = CGRect.zero          // fine-tune wheel (scene)
+    private var spinRect = CGRect.zero           // spin (follow / draw) ball (scene)
     private var ballD: CGFloat = 12
 
     // MARK: Nodes
@@ -60,6 +61,9 @@ final class EightBallStage: GameStage<EightBallRules> {
     private let wheelMask = SKSpriteNode(color: .white, size: CGSize(width: 1, height: 1))
     private var ribs: [SKSpriteNode] = []
     private let wheelTitle = SKLabelNode()
+    private let spinBall = SKSpriteNode()
+    private let spinDot = SKSpriteNode()
+    private let spinTitle = SKLabelNode()
     private let trays = [SKNode(), SKNode()]
     private let hintNode = SKSpriteNode()
     private var hintText = ""
@@ -72,6 +76,7 @@ final class EightBallStage: GameStage<EightBallRules> {
         case aim(last: CGPoint, start: CGPoint, time: TimeInterval, moved: Bool)
         case power(startY: CGFloat)
         case wheel(lastY: CGFloat)
+        case spin
         case place(offset: CGPoint)
         case pocket(Int)
     }
@@ -83,6 +88,8 @@ final class EightBallStage: GameStage<EightBallRules> {
     private var lastGoodPlacement: Vec2?
     private var placementOK = true
     private var calledPocket: Int?
+    /// Follow (+) / draw (-) in steps of 10, -100...100 (Move.s). 0 = natural roll.
+    private var spin = 0
     private var wheelPhase: CGFloat = 0
     private var lastTick = 0
     private var shooting = false
@@ -182,7 +189,7 @@ final class EightBallStage: GameStage<EightBallRules> {
         controls.addChild(powerCrop)
         powerKnob.zPosition = 2
         controls.addChild(powerKnob)
-        for l in [powerLabel, powerTitle, wheelTitle] {
+        for l in [powerLabel, powerTitle, wheelTitle, spinTitle] {
             l.fontName = Theme.skFontName(.heavy)
             l.verticalAlignmentMode = .center
             l.horizontalAlignmentMode = .center
@@ -195,6 +202,13 @@ final class EightBallStage: GameStage<EightBallRules> {
         wheelTitle.fontSize = 9
         wheelTitle.text = "FINE"
         wheelTitle.fontColor = UIColor(white: 1, alpha: 0.65)
+        spinTitle.fontSize = 9
+        spinTitle.text = "SPIN"
+        spinTitle.fontColor = UIColor(white: 1, alpha: 0.65)
+        spinBall.zPosition = 0
+        controls.addChild(spinBall)
+        spinDot.zPosition = 1
+        controls.addChild(spinDot)
         powerLabel.fontSize = 12
         powerLabel.fontColor = UIColor(hex: 0x3A2A8A)
         wheelNode.zPosition = 0
@@ -218,9 +232,22 @@ final class EightBallStage: GameStage<EightBallRules> {
         selection.prepare()
     }
 
+    /// The area the layout uses: `playArea`, or (DEBUG `-eight-ballLayout se|imsg`) a simulated small phone:
+    /// iPhone SE (375 x 667: 375 x 547 below the HUD) or the SE inside the iMessage expanded view (375 x 491).
+    private var layoutArea: CGRect {
+        #if DEBUG
+        if let mode = UserDefaults.standard.string(forKey: "eight-ballLayout") {
+            let h: CGFloat = mode == "imsg" ? 491 : 547
+            let w = min(375, playArea.width)
+            return CGRect(x: playArea.midX - w / 2, y: playArea.minY, width: w, height: min(h, playArea.height))
+        }
+        #endif
+        return playArea
+    }
+
     override func layoutStage() {
-        let area = playArea
-        let trayH: CGFloat = 24, hintH: CGFloat = 30, colW: CGFloat = 46, gap: CGFloat = 8
+        let area = layoutArea
+        let trayH: CGFloat = 24, hintH: CGFloat = 34, colW: CGFloat = 46, gap: CGFloat = 8
         let fullW = CGFloat(T.width + 2 * Art.rail), fullL = CGFloat(T.length + 2 * Art.rail)
         let availW = area.width - colW - gap - 14
         let availH = area.height - trayH - hintH - 10
@@ -263,10 +290,17 @@ final class EightBallStage: GameStage<EightBallRules> {
             m.position = scenePoint(Art.holes[k].0)
         }
 
-        // Control column: power bar on top, fine-tune wheel below.
-        let trackW: CGFloat = 32
-        let wheelH = min(150, columnRect.height * 0.26)
-        wheelRect = CGRect(x: columnRect.midX - trackW / 2, y: columnRect.minY + 4, width: trackW, height: wheelH)
+        // Control column: power bar on top, fine-tune wheel, spin ball at the bottom.
+        let trackW: CGFloat = 32, spinD: CGFloat = 38
+        spinRect = CGRect(x: columnRect.midX - spinD / 2, y: columnRect.minY + 2, width: spinD, height: spinD)
+        spinBall.texture = Art.spinBall(diameter: spinD)
+        spinBall.size = CGSize(width: spinD + 8, height: spinD + 8)
+        spinBall.position = CGPoint(x: spinRect.midX, y: spinRect.midY)
+        spinDot.texture = Art.spinDot
+        spinDot.size = CGSize(width: 11, height: 11)
+        spinTitle.position = CGPoint(x: spinRect.midX, y: spinRect.maxY + 11)
+        let wheelH = min(130, columnRect.height * 0.22)
+        wheelRect = CGRect(x: columnRect.midX - trackW / 2, y: spinRect.maxY + 30, width: trackW, height: wheelH)
         powerRect = CGRect(x: columnRect.midX - trackW / 2, y: wheelRect.maxY + 34, width: trackW,
                            height: columnRect.maxY - 18 - (wheelRect.maxY + 34))
         powerTrack.texture = Art.powerTrack(size: powerRect.size)
@@ -294,9 +328,10 @@ final class EightBallStage: GameStage<EightBallRules> {
         let trayY = tableCenter.y + tableSize.height / 2 + trayH / 2 + 3
         trays[0].position = CGPoint(x: area.minX + 12, y: trayY)
         trays[1].position = CGPoint(x: area.maxX - 12, y: trayY)
-        hintNode.position = CGPoint(x: area.midX, y: area.minY + hintH / 2)
+        hintNode.position = CGPoint(x: area.midX, y: area.minY + 16)
 
         layoutWheel()
+        layoutSpin()
         if let s = shownState, playback == nil, !striking { show(s) }
     }
 
@@ -350,6 +385,8 @@ final class EightBallStage: GameStage<EightBallRules> {
         lastGoodPlacement = nil
         placementOK = true
         calledPocket = nil
+        spin = 0
+        layoutSpin()
         pull = 0
         cuePull = 0
         drag = nil
@@ -396,6 +433,7 @@ final class EightBallStage: GameStage<EightBallRules> {
             m.by = Fixed.q(pl.y, 10_000)
         }
         if R.isOnEight(s.turn, s) { m.k = calledPocket }
+        if spin != 0 { m.s = max(-100, min(100, spin)) }
         return m
     }
 
@@ -483,6 +521,22 @@ final class EightBallStage: GameStage<EightBallRules> {
         }
     }
 
+    /// Spin dot on the cue-ball face: up = follow, down = draw.
+    private func layoutSpin() {
+        let r = spinRect.height / 2 * 0.68
+        spinDot.position = CGPoint(x: spinRect.midX, y: spinRect.midY + CGFloat(spin) / 100 * r)
+    }
+
+    private func setSpin(at p: CGPoint) {
+        let v = (p.y - spinRect.midY) / (spinRect.height / 2 * 0.68)
+        var k = Int((max(-1, min(1, v)) * 10).rounded()) * 10
+        if abs(k) <= 10 { k = 0 }
+        guard k != spin else { return }
+        spin = k
+        selection.selectionChanged()
+        layoutSpin()
+    }
+
     private func layoutWheel() {
         let h = wheelRect.height - 8, n = ribs.count
         let spacing = h / CGFloat(n - 2)
@@ -538,19 +592,30 @@ final class EightBallStage: GameStage<EightBallRules> {
 
         let ol = CGMutablePath(), cl = CGMutablePath()
         if legal, let b = pv.ball, let od = pv.objectDir {
-            // SHORT deflection lines on purpose (long guides are what cheaters patch in).
-            let o = s.pos[b]
-            ol.move(to: scenePoint(o + od * (R0 * 1.2)))
-            ol.addLine(to: scenePoint(o + od * (R0 + 0.16)))
-            if let cd = pv.cueDir {
-                cl.move(to: scenePoint(pv.ghost + cd * (R0 * 1.2)))
-                cl.addLine(to: scenePoint(pv.ghost + cd * (R0 + 0.09)))
+            // SHORT deflection lines on purpose (long guides are what cheaters patch in), stopped at the cushions.
+            func segment(_ path: CGMutablePath, from p: Vec2, dir: Vec2, length: Double) {
+                let a = R0 * 1.2, e = min(R0 + length, EightBallStage.distanceToRails(from: p, dir: dir))
+                guard e > a + 0.012 else { return }
+                path.move(to: scenePoint(p + dir * a))
+                path.addLine(to: scenePoint(p + dir * e))
             }
+            segment(ol, from: s.pos[b], dir: od, length: 0.16)
+            if let cd = pv.cueDir { segment(cl, from: pv.ghost, dir: cd, length: 0.09) }
         }
         objLine.path = ol
         objLine.lineWidth = width
         cueLine.path = cl
         cueLine.lineWidth = width
+    }
+
+    /// Distance from `p` along the unit `dir` to the cushion nose lines (the felt rectangle). Rendering only.
+    static func distanceToRails(from p: Vec2, dir: Vec2) -> Double {
+        var t = Double.infinity
+        if dir.x > 1e-9 { t = min(t, (T.width - p.x) / dir.x) }
+        if dir.x < -1e-9 { t = min(t, -p.x / dir.x) }
+        if dir.y > 1e-9 { t = min(t, (T.length - p.y) / dir.y) }
+        if dir.y < -1e-9 { t = min(t, -p.y / dir.y) }
+        return max(0, t)
     }
 
     private func updateCallMark(_ visible: Bool) {
@@ -588,7 +653,7 @@ final class EightBallStage: GameStage<EightBallRules> {
             hintNode.run(.fadeOut(withDuration: 0.15))
             return
         }
-        let tex = Art.pill(text, fontSize: 13, color: UIColor(hex: 0x2E2166))
+        let tex = Art.pill(text, fontSize: 12.5, color: UIColor(hex: 0x3A2C80))
         hintNode.texture = tex
         hintNode.size = tex.size()
         hintNode.alpha = 0
@@ -602,8 +667,9 @@ final class EightBallStage: GameStage<EightBallRules> {
             tray.removeAllChildren()
             let d: CGFloat = 15, gap: CGFloat = 2.5, pad: CGFloat = 6
             let w = pad * 2 + d * 8 + gap * 7, h: CGFloat = 22
-            let back = SKSpriteNode(texture: Art.trayBack(size: CGSize(width: w, height: h)))
-            back.size = CGSize(width: w, height: h)
+            let shooting = s.result == nil && s.turn == seat
+            let back = SKSpriteNode(texture: Art.trayBack(size: CGSize(width: w, height: h), accent: shooting ? color(for: seat) : nil))
+            back.size = CGSize(width: w + 8, height: h + 8)
             let sign: CGFloat = seat == 0 ? 1 : -1
             back.position = CGPoint(x: sign * w / 2, y: 0)
             tray.addChild(back)
@@ -676,6 +742,8 @@ final class EightBallStage: GameStage<EightBallRules> {
         let targetPull = CGFloat(pow(Double(move.p) / 1000, 1 / 1.6))
         aimAngle = newAngle
         calledPocket = move.k
+        spin = move.s ?? 0
+        layoutSpin()
         placement = start[0]
 
         var steps: [SKAction] = []
@@ -1027,7 +1095,10 @@ final class EightBallStage: GameStage<EightBallRules> {
         guard controlsActive, let s = shownState else { return }
         let onEight = R.isOnEight(s.turn, s)
         if columnRect.insetBy(dx: -14, dy: -10).contains(p) {
-            if p.y < wheelRect.maxY + 14 {
+            if p.y < spinRect.maxY + 12 {
+                drag = .spin
+                setSpin(at: p)
+            } else if p.y < wheelRect.maxY + 14 {
                 drag = .wheel(lastY: p.y)
             } else if onEight && calledPocket == nil {
                 nudgePocketMarks()
@@ -1072,6 +1143,8 @@ final class EightBallStage: GameStage<EightBallRules> {
             if tick != lastTick { lastTick = tick; selection.selectionChanged() }
             layoutCue()
             layoutPower()
+        case .spin:
+            setSpin(at: p)
         case .wheel(let lastY):
             let dy = p.y - lastY
             aimAngle += Double(dy) * 0.0012
@@ -1139,7 +1212,7 @@ final class EightBallStage: GameStage<EightBallRules> {
             calledPocket = k
             haptic(.medium)
             refreshControls()
-        case .wheel:
+        case .wheel, .spin:
             refreshControls()
         }
     }

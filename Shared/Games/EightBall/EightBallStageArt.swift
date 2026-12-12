@@ -32,7 +32,7 @@ enum EightBallStageArt {
     // MARK: Room background
 
     static func background(size: CGSize, tableCenter: CGPoint, tableSize: CGSize) -> SKTexture {
-        GameArt.texture("eb-room-\(Int(tableCenter.x))-\(Int(tableCenter.y))-\(Int(tableSize.width))", size: size, scale: 1) { ctx, rect in
+        GameArt.texture("eb-room-\(Int(size.width))x\(Int(size.height))-\(Int(tableCenter.x))-\(Int(tableCenter.y))-\(Int(tableSize.width))", size: size, scale: 1) { ctx, rect in
             GameArt.linearGradient(ctx, in: rect, colors: [UIColor(hex: 0x2B1C5E), UIColor(hex: 0x120B2C)],
                                    start: .zero, end: CGPoint(x: 0, y: rect.height))
             // UIKit y-down: convert the scene table center.
@@ -280,7 +280,7 @@ enum EightBallStageArt {
 
     /// Cue stick pointing +x, tip at the right edge. `length` / `thick` in points.
     static func cue(length: CGFloat, thick: CGFloat) -> SKTexture {
-        GameArt.texture("eb-cue", size: CGSize(width: length, height: thick)) { ctx, rect in
+        GameArt.texture("eb-cue-\(Int(length))-\(Int(thick * 10))", size: CGSize(width: length, height: thick)) { ctx, rect in
             let tipT = thick * 0.42, h = rect.height
             func y(_ x: CGFloat) -> CGFloat { // half thickness at x (taper)
                 let t = x / rect.width
@@ -339,7 +339,7 @@ enum EightBallStageArt {
     // MARK: Controls
 
     static func powerTrack(size: CGSize) -> SKTexture {
-        GameArt.texture("eb-power-track", size: size) { ctx, rect in
+        GameArt.texture("eb-power-track-\(Int(size.width))x\(Int(size.height))", size: size) { ctx, rect in
             let body = UIBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), cornerRadius: rect.width / 2)
             ctx.saveGState()
             ctx.addPath(body.cgPath)
@@ -366,7 +366,7 @@ enum EightBallStageArt {
 
     /// Power gradient (top = soft, bottom = full) — shown cropped to the pull amount.
     static func powerFill(size: CGSize) -> SKTexture {
-        GameArt.texture("eb-power-fill", size: size) { ctx, rect in
+        GameArt.texture("eb-power-fill-\(Int(size.width))x\(Int(size.height))", size: size) { ctx, rect in
             ctx.addPath(UIBezierPath(roundedRect: rect.insetBy(dx: 4, dy: 4), cornerRadius: (rect.width - 8) / 2).cgPath)
             ctx.clip()
             GameArt.linearGradient(ctx, in: rect, colors: [UIColor(hex: 0x2BD67B), UIColor(hex: 0xFFE14D), UIColor(hex: 0xFF8A1F),
@@ -380,7 +380,7 @@ enum EightBallStageArt {
 
     /// Grip knob of the power bar (chevrons point down: pull).
     static func powerKnob(size: CGSize) -> SKTexture {
-        GameArt.texture("eb-power-knob", size: size) { ctx, rect in
+        GameArt.texture("eb-power-knob-\(Int(size.width))x\(Int(size.height))", size: size) { ctx, rect in
             let r = rect.insetBy(dx: 1.5, dy: 1.5)
             let body = UIBezierPath(roundedRect: r, cornerRadius: r.height * 0.45)
             ctx.saveGState()
@@ -417,7 +417,7 @@ enum EightBallStageArt {
 
     /// Knob face while dragging (no arrow; the stage writes the power number on it).
     static func powerKnobPlain(size: CGSize) -> SKTexture {
-        GameArt.texture("eb-power-knob-plain", size: size) { ctx, rect in
+        GameArt.texture("eb-power-knob-plain-\(Int(size.width))x\(Int(size.height))", size: size) { ctx, rect in
             let r = rect.insetBy(dx: 1.5, dy: 1.5)
             let body = UIBezierPath(roundedRect: r, cornerRadius: r.height * 0.45)
             ctx.saveGState()
@@ -437,7 +437,7 @@ enum EightBallStageArt {
 
     /// Fine-tune wheel body (a vertical cylinder seen from the front).
     static func wheel(size: CGSize) -> SKTexture {
-        GameArt.texture("eb-wheel", size: size) { ctx, rect in
+        GameArt.texture("eb-wheel-\(Int(size.width))x\(Int(size.height))", size: size) { ctx, rect in
             let body = UIBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), cornerRadius: rect.width * 0.35)
             ctx.saveGState()
             ctx.addPath(body.cgPath)
@@ -452,8 +452,54 @@ enum EightBallStageArt {
         }
     }
 
+    /// Spin control: a big glossy cue-ball face with a crosshair (texture is `d + 8` square for the rim).
+    static func spinBall(diameter d: CGFloat) -> SKTexture {
+        GameArt.texture("eb-spin-ball-\(Int(d))", size: CGSize(width: d + 8, height: d + 8)) { ctx, rect in
+            let c = CGPoint(x: rect.midX, y: rect.midY), r = d / 2
+            let disc = CGRect(x: c.x - r, y: c.y - r, width: d, height: d)
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 3, color: UIColor(white: 0, alpha: 0.55).cgColor)
+            ctx.setFillColor(UIColor(hex: 0x6A55C8).cgColor)
+            ctx.fillEllipse(in: disc.insetBy(dx: -2, dy: -2))
+            ctx.restoreGState()
+            ctx.saveGState()
+            ctx.addEllipse(in: disc)
+            ctx.clip()
+            GameArt.radialGradient(ctx, center: CGPoint(x: c.x - r * 0.35, y: c.y - r * 0.4), radius: r * 1.5,
+                                   colors: [UIColor.white, ivory, UIColor(hex: 0xC9C2B0)], locations: [0, 0.45, 1])
+            // Crosshair + the "natural roll" center ring.
+            ctx.setStrokeColor(UIColor(hex: 0x3A2A8A, alpha: 0.28).cgColor)
+            ctx.setLineWidth(1)
+            ctx.move(to: CGPoint(x: c.x, y: c.y - r * 0.8)); ctx.addLine(to: CGPoint(x: c.x, y: c.y + r * 0.8))
+            ctx.move(to: CGPoint(x: c.x - r * 0.5, y: c.y)); ctx.addLine(to: CGPoint(x: c.x + r * 0.5, y: c.y))
+            ctx.strokePath()
+            ctx.strokeEllipse(in: CGRect(x: c.x - 3.5, y: c.y - 3.5, width: 7, height: 7))
+            // Tiny up / down chevrons (follow / draw).
+            ctx.setFillColor(UIColor(hex: 0x3A2A8A, alpha: 0.45).cgColor)
+            for sgn in [-1.0, 1.0] as [CGFloat] {
+                let y0 = c.y + sgn * r * 0.86, y1 = c.y + sgn * r * 0.64
+                ctx.move(to: CGPoint(x: c.x, y: y0)); ctx.addLine(to: CGPoint(x: c.x + 3.5, y: y1))
+                ctx.addLine(to: CGPoint(x: c.x - 3.5, y: y1)); ctx.closePath()
+            }
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
+    }
+
+    /// Where the cue tip hits the cue ball (the spin control's dot).
+    static let spinDot: SKTexture = GameArt.texture("eb-spin-dot", size: CGSize(width: 11, height: 11)) { ctx, rect in
+        let r = rect.insetBy(dx: 1, dy: 1)
+        ctx.setFillColor(UIColor.white.cgColor)
+        ctx.fillEllipse(in: r)
+        GameArt.radialGradient(ctx, center: CGPoint(x: rect.midX - 1, y: rect.midY - 1), radius: r.width / 2 - 1,
+                               colors: [UIColor(hex: 0xFF6B6B), UIColor(hex: 0xD61F2C)])
+        ctx.setStrokeColor(UIColor.white.cgColor)
+        ctx.setLineWidth(1.4)
+        ctx.strokeEllipse(in: r.insetBy(dx: 0.7, dy: 0.7))
+    }
+
     static func rib(width: CGFloat) -> SKTexture {
-        GameArt.texture("eb-rib", size: CGSize(width: width, height: 3)) { ctx, rect in
+        GameArt.texture("eb-rib-\(Int(width))", size: CGSize(width: width, height: 3)) { ctx, rect in
             ctx.setFillColor(UIColor(white: 1, alpha: 0.75).cgColor)
             ctx.fill(CGRect(x: 0, y: 0, width: rect.width, height: 1.2))
             ctx.setFillColor(UIColor(white: 0, alpha: 0.55).cgColor)
@@ -517,13 +563,13 @@ enum EightBallStageArt {
 
     /// Small flat ball icon for the trays (UIKit drawing of the shared ball art).
     static func trayBall(_ n: Int, diameter d: CGFloat) -> SKTexture {
-        GameArt.texture("eb-tray-\(n)", size: CGSize(width: d, height: d)) { ctx, rect in
+        GameArt.texture("eb-tray-\(n)-\(Int(d * 10))", size: CGSize(width: d, height: d)) { ctx, rect in
             EightBallArt.drawBall(ctx, number: n, center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2 - 0.5)
         }
     }
 
     static func traySocket(diameter d: CGFloat) -> SKTexture {
-        GameArt.texture("eb-socket", size: CGSize(width: d, height: d)) { ctx, rect in
+        GameArt.texture("eb-socket-\(Int(d * 10))", size: CGSize(width: d, height: d)) { ctx, rect in
             let r = rect.insetBy(dx: 1, dy: 1)
             ctx.setFillColor(UIColor(white: 0, alpha: 0.35).cgColor)
             ctx.fillEllipse(in: r)
@@ -533,15 +579,21 @@ enum EightBallStageArt {
         }
     }
 
-    static func trayBack(size: CGSize) -> SKTexture {
-        GameArt.texture("eb-tray-back", size: size) { ctx, rect in
-            let body = UIBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), cornerRadius: rect.height / 2)
+    /// Tray capsule; `accent` (the shooter's seat color) gets a brighter rim + glow.
+    static func trayBack(size: CGSize, accent: UIColor? = nil) -> SKTexture {
+        let key = "eb-tray-back-\(Int(size.width))x\(Int(size.height))-\(accent?.ebHexKey ?? "off")"
+        return GameArt.texture(key, size: CGSize(width: size.width + 8, height: size.height + 8)) { ctx, rect in
+            let r = rect.insetBy(dx: 4.5, dy: 4.5)
+            let body = UIBezierPath(roundedRect: r, cornerRadius: r.height / 2)
+            ctx.saveGState()
+            if let accent { ctx.setShadow(offset: .zero, blur: 5, color: accent.withAlphaComponent(0.8).cgColor) }
             ctx.addPath(body.cgPath)
-            ctx.setFillColor(UIColor(hex: 0x0E0824, alpha: 0.7).cgColor)
+            ctx.setFillColor(UIColor(hex: 0x0E0824, alpha: accent == nil ? 0.7 : 0.85).cgColor)
             ctx.fillPath()
+            ctx.restoreGState()
             ctx.addPath(body.cgPath)
-            ctx.setStrokeColor(UIColor(hex: 0x4B3A93, alpha: 0.8).cgColor)
-            ctx.setLineWidth(1)
+            ctx.setStrokeColor((accent ?? UIColor(hex: 0x4B3A93, alpha: 0.8)).cgColor)
+            ctx.setLineWidth(accent == nil ? 1 : 1.6)
             ctx.strokePath()
         }
     }
