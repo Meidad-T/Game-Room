@@ -69,7 +69,9 @@ enum DartsRules: GameRules {
         guard state.result == nil else { return .illegal("game over") }
         guard seat == state.next else { return .illegal("not your turn") }
         guard state.dartInTurn >= 0, state.dartInTurn < dartsPerTurn else { return .illegal("no darts left") }
-        guard abs(move.x) <= DartsPhysics.maxAim, abs(move.y) <= DartsPhysics.maxAim else { return .illegal("aim off the wall") }
+        // No abs(): abs(Int.min) traps, and a forged message must never crash the receiver.
+        let lim = DartsPhysics.maxAim
+        guard move.x >= -lim, move.x <= lim, move.y >= -lim, move.y <= lim else { return .illegal("aim off the wall") }
         guard move.h >= DartsPhysics.minHold else { return .illegal("released too fast") }
         guard move.h <= DartsPhysics.maxHold else { return .illegal("held too long") }
         return .ok
@@ -197,6 +199,9 @@ enum DartsRules: GameRules {
 
     // MARK: Bot
 
+    /// Bot hand error (board units, ~1 sd per axis), drawn per dart.
+    static let botSigma = (65.0, 120.0)
+
     /// Picks a sensible bed: treble 20 while far out, then checkout-minded targets.
     static func botTarget(remaining rem: Int, rng: inout SeededRandom) -> (n: Int, m: Int) {
         if rem > 60 { return rng.chance(0.12) ? (19, 3) : (20, 3) }
@@ -218,8 +223,8 @@ enum DartsRules: GameRules {
         // The bot watches the reticle and corrects most (not all) of the sway with its finger,
         // plus a roughly Gaussian hand error.
         let sway = DartsPhysics.sway(seed: state.seed, dart: state.thrown).offset(ticks: h)
-        let correction = rng.double(0.7, 1.0)
-        let sigma = rng.double(50, 95)
+        let correction = rng.double(0.65, 1.0)
+        let sigma = rng.double(botSigma.0, botSigma.1)
         func gauss() -> Double { (rng.unit() + rng.unit() + rng.unit() - 1.5) * 2 }
         let aim = target - sway * correction + Vec2(gauss() * sigma, gauss() * sigma)
         let lim = Double(DartsPhysics.maxAim)
