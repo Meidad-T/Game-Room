@@ -283,6 +283,66 @@ final class EightBallTests: XCTestCase {
         XCTAssertFalse(after.isBreak)
     }
 
+    func testEightOnTheBreakWithScratchIsRespottedAndFouls() {
+        // Full follow: the cue ball chases the 8 into the same corner on the break.
+        var s = custom([0: Vec2(0.6, 0.6), 8: Vec2(0.3, 0.3), 3: Vec2(1, 2)])
+        s.isBreak = true
+        s.bih = 2
+        let r = R.resolve(shot(Vec2(-1, -1), 300, spin: 100), by: 0, in: s)
+        XCTAssertEqual(Set(r.outcome.pocketed.map(\.ball)), [0, 8])
+        XCTAssertNil(r.state.result, "the 8 on the break never ends the game")
+        XCTAssertTrue(r.state.on[8])
+        XCTAssertEqual(r.state.pos[8], T.footSpot)
+        XCTAssertEqual(r.state.last?.foul, "Scratch")
+        XCTAssertEqual(R.phase(of: r.state), .turn(1), "a foul on the break still passes the turn")
+        XCTAssertEqual(r.state.bih, 1)
+        XCTAssertTrue(r.state.on[0])
+    }
+
+    func testFirstContactFouls() {
+        let miss = EightBallBot.rotate(Vec2(-1, -1).normalized, 0.08)
+        // Open table: the 8 is never a legal first contact.
+        let open = custom([0: cueSpot, 8: objSpot, 1: Vec2(1, 2)])
+        let a = R.apply(shot(miss, 300), by: 0, to: open)
+        XCTAssertNil(a.result)
+        XCTAssertEqual(a.last?.foul, "Hit the 8 first")
+        XCTAssertEqual(R.phase(of: a), .turn(1))
+        XCTAssertEqual(a.bih, 1)
+        // On the 8 (stripes cleared): touching a solid first is a foul, even with a call.
+        let onEight = custom([0: cueSpot, 3: objSpot, 8: Vec2(1, 2)], group: [2, 1])
+        XCTAssertTrue(R.isOnEight(0, onEight))
+        var m = shot(miss, 300)
+        m.k = 4
+        let b = R.apply(m, by: 0, to: onEight)
+        XCTAssertNil(b.result)
+        XCTAssertEqual(b.last?.foul, "Wrong ball first")
+        XCTAssertEqual(b.bih, 1)
+        // Opponent's group ball first while groups are set.
+        let set = custom([0: cueSpot, 3: objSpot, 9: Vec2(1, 2)], group: [2, 1])
+        XCTAssertEqual(R.apply(shot(miss, 300), by: 0, to: set).last?.foul, "Wrong ball first")
+        // Legal contact, nothing potted, a rail hit afterwards: no foul, turn passes, no ball in hand.
+        let fine = custom([0: cueSpot, 9: objSpot, 3: Vec2(1, 2)], group: [2, 1])
+        let c = R.apply(shot(miss, 300), by: 0, to: fine)
+        XCTAssertNil(c.last?.foul)
+        XCTAssertEqual(R.phase(of: c), .turn(1))
+        XCTAssertEqual(c.bih, 0)
+    }
+
+    func testSpinIsPartOfTheMove() {
+        let s = custom([0: cueSpot, 1: objSpot, 9: Vec2(1, 2)], group: [1, 2])
+        var m = shot(Vec2(-1, -1), 450, spin: 100)
+        XCTAssertEqual(R.validate(m, by: 0, in: s), .ok)
+        let follow = R.apply(m, by: 0, to: s)
+        m.s = -100
+        XCTAssertEqual(R.validate(m, by: 0, in: s), .ok)
+        let draw = R.apply(m, by: 0, to: s)
+        XCTAssertEqual(follow.last?.foul, "Scratch", "full follow chases the object ball in")
+        XCTAssertNil(draw.last?.foul, "full draw backs away from the pocket")
+        XCTAssertFalse(draw.on[1])
+        m.s = -101
+        XCTAssertFalse(R.validate(m, by: 0, in: s).isOK)
+    }
+
     func testShotCapEndsInDraw() {
         var s = custom([0: cueSpot, 1: objSpot, 9: Vec2(1, 2)], group: [1, 2])
         s.shots = R.maxShots - 1
