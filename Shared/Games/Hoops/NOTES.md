@@ -1,7 +1,32 @@
 # Hoops — working notes
 
-Status: **stage 2 of 3 done** (real stage: art, input, playback, juice, final icon). Stage 3 = polish/QA
-(see "Next" at the bottom).
+Status: **stage 3 of 3 done** (polish + verification). Rules/controls/tuning/anti-cheat summary for humans:
+`README.md`. This file = working notes for the next agent.
+
+## Stage 3 changes (polish/QA)
+- FEEL: input mapping made more forgiving (was a ±12% power window, now ±18-20%): `powerSlope` 0.1 -> 0.05, `powerCurve`
+  1.0 -> 0.7, `lateralDeadZone` 0.04 -> 0.08. Bot noise retuned to keep ~60-70% static / ~40% moving:
+  `botPowerNoise` 0.2, `botAimNoiseStill` 0.08, `botAimNoiseMoving` 0.13. Golden test values updated (pre-release, so
+  rulesVersion stays 1 — bump it on any change after shipping). New test `testStraightFlicksAreForgivingButSkillful`
+  (simulated fingers: steady 72% / casual 55% / sloppy 35%).
+- BUG: own live flicks on the moving hoop could trigger the replay pre-roll (the hoop "rewound" up to 1.2 s and glided
+  back before the shot) because `t` was truncated to an Int tick (up to 0.033 m of hoop travel > the 0.015 m mismatch
+  tolerance). Now the stage flags its own `submit` (`submittingOwnFlick`) and launches at once; `t` is rounded.
+  Verified with the console (`HOOPS-ANIM ... own true`, DEBUG print).
+- BUG: finished match on a moving round left the rail guide lights on; now `idleMotion(state)` = `.still` when finished
+  (hoop eases to center).
+- BUG: `HoopsArt.pill` cache key ignored the size (banner ribbons of different widths / 3-pip tray reused a stretched
+  texture). Keys now include size, and colors are keyed by RGBA (`colorKey`) instead of `UIColor.hashValue`.
+- Replay ghost flick capped to 14-24% of the play area height (a long flick used to draw a line across the court).
+- Net mesh is not rebuilt on idle frames when nothing moves (static round).
+- Layout: `HoopsCamera.fit(area, ballClearance:)` raises the release point if the resting ball would overlap the pip tray
+  (iPhone SE / iMessage expanded); the hint label moved above the chevrons (below the ball is only the tray).
+  DEBUG `-hoopsArea 375x503` lays the stage out in a smaller area (bottom-anchored) — verified SE-expanded size.
+- Art: the key now ends at a (stylized) free-throw line `freeThrowZ` 2.65 with the half circle on the shooter's side, so
+  glossy wood shows under the ball (before, the blue paint filled the whole lower half). Paint is translucent (grain shows).
+  Apron behind the baseline reflects the LED board (flipped, squashed, alpha 0.13). Restricted arc radius 0.8.
+- DEBUG `-hoopsForceReplay YES`: every move plays like the friend's turn (the Lab never replays on one device because
+  the seen-move count is shared). `-hoopsFreeze` now also keeps popups on screen (screenshots).
 
 ## Files
 - `HoopsRules.swift` — State, Move, validate/apply/phase/scoreboard/fingerprint, hoop motion from seed, bot.
@@ -68,7 +93,7 @@ The motion repeats exactly every `periodTicks`, so the stage sends `t = ticksSin
 Recommendation: start the swipe when the finger touches the ball; if the finger pauses (> ~120 ms without
 moving) or moves down, restart the start point/time there — so `ms` is the flick itself, not the hold.
 
-Mapping (HoopsPhysics):
+Mapping (HoopsPhysics) — NOTE stage 3 retuned slope/curve/dead zone (see "Stage 3 changes"); numbers below are stage 2:
 - power `p = clamp( |(sx,sy)|/1000 / (ms/1000) / 2.4 , 0.3, 2.2 )` — flick speed relative to 2.4 screen heights/s.
   e.g. 0.36 sh in 150 ms, 0.48 sh in 200 ms = ideal.
 - speed factor `f = clamp(1 + 0.1·d + 1.0·d³, 0.6, 1.4)`, d = p - 1 (flat near 1 = forgiving).
@@ -142,9 +167,13 @@ macOS and match Debug on the simulator (bit-exact).
   Operation not permitted" (sandboxed script). The identical `xcodebuild ... test` command run directly passes
   (27 tests, hoops SELFTEST OK).
 
-## Next (stage 3 ideas)
-- Check iPhone SE (375x667) and the iMessage expanded view; board may clip at the screen edge while moving (OK?).
-- "SWISH!" popup gold reads a bit dim over the board; try a brighter fill / glow.
-- Sound is not implemented (only haptics).
+- `tools/test.sh` (run as a script file) fails in the agent sandbox: testmanagerd socket "Operation not permitted".
+  The same xcodebuild command run inline (`bash -c 'xcodebuild ... test'`) passes: 28 tests, hoops SELFTEST OK.
+- `README.md` is ALSO copied into the bundle (same multiple-producers risk as NOTES.md once several games have one).
+
+## Next (ideas, not required)
+- Sound is not implemented (only haptics) — rim clank / swish / crowd cheer would add a lot.
 - Possibly a subtle aim guide while dragging (direction arrow) — currently a finger trail + ball follow only.
-- Floor reflections of the ball/board (glossy look) would add polish.
+- Real-device playtest of the power window (only simulated fingers so far); tune `idealFlick` (2.4 sh/s) if players
+  are consistently short/long.
+- Apron behind the baseline is still a fairly plain band (hint label sits there); a painted logo could fill it.
