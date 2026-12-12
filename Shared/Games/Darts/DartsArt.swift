@@ -11,6 +11,8 @@ enum DartsArt {
     static let band = UIColor(hex: 0x141213)
     static let wire = UIColor(hex: 0xD9DEE6)
     static let gold = UIColor(hex: 0xFFC83D)
+    /// Radius of the foam surround on the wall, relative to the number band (`DartsPhysics.boardEdge`).
+    static let surroundScale: CGFloat = 1.075
 
     /// Tiny deterministic PRNG for texture noise (so a texture always looks the same).
     struct Noise {
@@ -296,7 +298,7 @@ enum DartsArt {
         }
 
         // Surround: a thick black foam ring with a red pinstripe, casting a soft shadow on the wall.
-        let sr = edge * 1.1
+        let sr = edge * surroundScale
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: edge * 0.06), blur: edge * 0.16, color: UIColor(white: 0, alpha: 0.85).cgColor)
         ctx.setFillColor(UIColor(hex: 0x151112).cgColor)

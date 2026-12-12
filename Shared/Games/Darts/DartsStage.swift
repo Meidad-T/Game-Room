@@ -27,6 +27,8 @@ final class DartsStage: GameStage<DartsRules> {
     private var cardDarts: [SKSpriteNode] = []
     private let cardCaption = SKLabelNode()
     private let cardTotal = SKLabelNode()
+    private var cardSlots: [SKSpriteNode] = []
+    private var cardSlotLabels: [SKLabelNode] = []
     private let outTag = SKSpriteNode()
     private let hint = SKLabelNode()
 
@@ -45,6 +47,30 @@ final class DartsStage: GameStage<DartsRules> {
     private var shownBed: (hit: DartsHit, inner: Bool)?
     /// The move the local player just released (its reticle was already on screen: no pre-roll).
     private var liveMove: R.Move?
+    /// Completion of the move being animated (called exactly once, also if a relayout aborts the animation).
+    private var pendingCompletion: (() -> Void)?
+
+    #if DEBUG
+    private let debugSlowmo = UserDefaults.standard.double(forKey: "dartsSlowmo")
+    private let debugFrame = SKShapeNode()
+    /// `-dartsArea 375x500`: lay out in a smaller rect (bottom-centered in playArea) to check small screens.
+    private static let debugArea: CGSize? = {
+        guard let spec = UserDefaults.standard.string(forKey: "dartsArea") else { return nil }
+        let parts = spec.lowercased().split(separator: "x").compactMap { Double($0) }
+        return parts.count == 2 ? CGSize(width: parts[0], height: parts[1]) : nil
+    }()
+    #endif
+
+    /// Where the stage lays itself out (playArea; DEBUG can emulate a smaller screen).
+    private var area: CGRect {
+        #if DEBUG
+        if let s = DartsStage.debugArea {
+            let w = min(playArea.width, s.width), h = min(playArea.height, s.height)
+            return CGRect(x: playArea.midX - w / 2, y: playArea.minY, width: w, height: h)
+        }
+        #endif
+        return playArea
+    }
 
     // MARK: Coordinates
 
@@ -152,6 +178,21 @@ final class DartsStage: GameStage<DartsRules> {
         cardTotal.fontName = Theme.skFontName(.black)
         cardTotal.fontSize = 28
         cardTotal.fontColor = .white
+        // Result slots, one per dart of the turn: "T20" "5" "–".
+        for _ in 0..<R.dartsPerTurn {
+            let slot = SKSpriteNode()
+            slot.zPosition = 1
+            card.addChild(slot)
+            cardSlots.append(slot)
+            let l = SKLabelNode()
+            l.fontName = Theme.skFontName(.black)
+            l.fontSize = 14
+            l.verticalAlignmentMode = .center
+            l.horizontalAlignmentMode = .center
+            l.zPosition = 1
+            slot.addChild(l)
+            cardSlotLabels.append(l)
+        }
         outTag.zPosition = 21
         outTag.isHidden = true
         addChild(outTag)
@@ -162,20 +203,32 @@ final class DartsStage: GameStage<DartsRules> {
         hint.verticalAlignmentMode = .center
         hint.zPosition = 22
         addChild(hint)
+
+        #if DEBUG
+        if DartsStage.debugArea != nil {
+            debugFrame.strokeColor = UIColor(hex: 0x38B6FF)
+            debugFrame.lineWidth = 1
+            debugFrame.zPosition = 100
+            addChild(debugFrame)
+        }
+        #endif
     }
 
     override func layoutStage() {
         cancelHold()
-        let area = playArea
+        abortAnimation()
+        let area = self.area
         let edgeFrac = CGFloat(P.boardEdge) / CGFloat(P.unitsPerRadius)
-        outer = min(area.width * 0.47, area.height * 0.33)              // radius of the number band
+        // Radius of the number band. 0.445 w keeps the whole surround (1.075 x) on screen with a small margin.
+        outer = min(area.width * 0.445, area.height * 0.33)
         let Rpt = outer / edgeFrac                                       // double ring radius in points
         ppu = Rpt / CGFloat(P.unitsPerRadius)
         center = CGPoint(x: area.midX, y: area.minY + area.height * 0.60)
         dartSize = CGSize(width: round(Rpt * 0.24), height: round(Rpt * 0.52))
 
         let sz = size, c = center, o = outer
-        wall.texture = GameArt.texture("darts-wall-\(Int(c.x))-\(Int(c.y))-\(Int(o))", size: sz, scale: 2) { ctx, rect in
+        wall.texture = GameArt.texture("darts-wall-v3-\(Int(sz.width))x\(Int(sz.height))-\(Int(c.x))-\(Int(c.y))-\(Int(o))",
+                                       size: sz, scale: 2) { ctx, rect in
             DartsArt.drawWall(ctx, rect: rect, boardCenter: CGPoint(x: c.x, y: rect.height - c.y), edge: o)
         }
         wall.size = size
@@ -189,9 +242,9 @@ final class DartsStage: GameStage<DartsRules> {
         board.position = center
 
         // Bottom UI, kept between the play area's bottom and the board surround.
-        let surroundBottom = center.y - outer * 1.1
+        let surroundBottom = center.y - outer * DartsArt.surroundScale
         let cardH: CGFloat = 62
-        let cardW = min(area.width - 40, 290)
+        let cardW = min(area.width - 32, 320)
         let cardY = max(area.minY + 70, min(area.minY + 92, surroundBottom - cardH / 2 - 14))
         card.position = CGPoint(x: area.midX, y: cardY)
         card.size = CGSize(width: cardW, height: cardH)
@@ -203,9 +256,19 @@ final class DartsStage: GameStage<DartsRules> {
         let textX = -cardW / 2 + 26 + dx * CGFloat(R.dartsPerTurn) + 4
         cardCaption.position = CGPoint(x: textX, y: 13)
         cardTotal.position = CGPoint(x: textX - 1, y: -9)
+        let slotW: CGFloat = 36, slotGap: CGFloat = 4
+        for (i, slot) in cardSlots.enumerated() {
+            let fromRight = CGFloat(R.dartsPerTurn - 1 - i)
+            slot.size = CGSize(width: slotW, height: 24)
+            slot.position = CGPoint(x: cardW / 2 - 14 - slotW / 2 - fromRight * (slotW + slotGap), y: -9)
+        }
+        captionWidth = cardW / 2 - 14 - textX
         outTag.position = CGPoint(x: area.midX, y: cardY + cardH / 2 + 12)
         hint.position = CGPoint(x: area.midX, y: max(area.minY + 12, cardY - cardH / 2 - 20))
         cardSeat = -1
+        #if DEBUG
+        if DartsStage.debugArea != nil { debugFrame.path = CGPath(rect: area, transform: nil) }
+        #endif
         if let s = shownState { show(s) }
     }
 
@@ -221,7 +284,11 @@ final class DartsStage: GameStage<DartsRules> {
         updateHint()
     }
 
-    /// Turn card: darts left (seat-colored), whose turn, the running turn total; checkout tag above it.
+    /// Width available for the card caption (set in layoutStage).
+    private var captionWidth: CGFloat = 180
+
+    /// Turn card: darts left (seat-colored), whose turn, the running turn total, one result slot per dart;
+    /// a gold one-dart checkout tag above it.
     private func updateCard(seat: Seat, darts: [R.Dart], busted: Bool, left: Int, state: R.State) {
         if seat != cardSeat {
             cardSeat = seat
@@ -242,18 +309,38 @@ final class DartsStage: GameStage<DartsRules> {
         }
         let name = seat < playerNames.count ? playerNames[seat] : "Player \(seat + 1)"
         let total = darts.reduce(0) { $0 + $1.score }
+        let caption: (String) -> String
         if state.result != nil {
-            cardCaption.text = R.isCheckout(state) ? "\(name.uppercased()) CHECKED OUT" : "FINAL"
-            cardTotal.text = R.isCheckout(state) ? "\(total)" : "\(state.remaining[seat]) left"
+            caption = { R.isCheckout(state) ? "\($0) CHECKED OUT!" : "FINAL • \(R.maxRounds) ROUNDS" }
+            cardTotal.text = "\(total)"
             cardTotal.fontColor = Theme.gold
         } else if busted {
-            cardCaption.text = "\(name.uppercased()) • BUST"
+            caption = { "\($0) • BUST" }
             cardTotal.text = "BUST"
             cardTotal.fontColor = Theme.danger
         } else {
-            cardCaption.text = "\(name.uppercased()) • THIS TURN"
+            caption = { "\($0) • THIS TURN" }
             cardTotal.text = "\(total)"
             cardTotal.fontColor = .white
+        }
+        setCaption(caption, name: name.uppercased())
+        // Slots: thrown darts, then the dart in hand (seat-colored edge), then empty.
+        let col = color(for: seat)
+        for (i, slot) in cardSlots.enumerated() {
+            let label = cardSlotLabels[i]
+            let active = state.result == nil && !busted && i == darts.count && left > 0
+            slot.texture = slotTexture(edge: active ? col : nil)
+            if i < darts.count {
+                let hit = darts[i].hit
+                label.text = hit.label
+                label.fontColor = DartsStage.hitColor(hit)
+                if busted { label.fontColor = Theme.danger.mix(.white, 0.3) }
+            } else {
+                label.text = "–"
+                label.fontColor = UIColor(white: 1, alpha: 0.28)
+            }
+            label.fontSize = 14
+            while label.frame.width > slot.size.width - 6 && label.fontSize > 9 { label.fontSize -= 1 }
         }
         // One-dart checkout hint at the start of each dart.
         if state.result == nil, !busted, left > 0, let out = DartsStage.oneDartOut(state.remaining[seat]) {
@@ -264,6 +351,32 @@ final class DartsStage: GameStage<DartsRules> {
         } else {
             outTag.isHidden = true
         }
+    }
+
+    /// Sets the caption, shortening a long player name with "…" until it fits the card.
+    private func setCaption(_ make: (String) -> String, name: String) {
+        cardCaption.text = make(name)
+        var n = name
+        while cardCaption.frame.width > captionWidth && n.count > 1 {
+            n.removeLast()
+            cardCaption.text = make(n.trimmingCharacters(in: .whitespaces) + "…")
+        }
+    }
+
+    private func slotTexture(edge: UIColor?) -> SKTexture {
+        let key = edge.map { DartsStage.colorKey($0) } ?? "none"
+        return GameArt.texture("darts-slot-\(key)", size: CGSize(width: 36, height: 24)) { ctx, rect in
+            DartsArt.drawPanel(ctx, rect: rect.insetBy(dx: -1, dy: -1), fill: UIColor(white: 1, alpha: 0.07),
+                               edge: edge ?? UIColor(white: 1, alpha: 0.14), radius: 8)
+        }
+    }
+
+    /// Text color for a hit: gold treble/bull, green double/25, white single, gray miss.
+    static func hitColor(_ hit: DartsHit) -> UIColor {
+        if hit.isMiss { return UIColor(white: 0.62, alpha: 1) }
+        if hit.m == 3 || hit.isBull { return Theme.gold }
+        if hit.m == 2 || hit.isOuterBull { return UIColor(hex: 0x7CF0A6) }
+        return .white
     }
 
     /// Stable texture-cache key for a color.
@@ -310,7 +423,7 @@ final class DartsStage: GameStage<DartsRules> {
 
     /// Lean of a stuck dart: its tail points back toward the thrower (a camera below the screen).
     private func lean(at p: CGPoint, dart d: R.Dart) -> CGFloat {
-        let cam = CGPoint(x: center.x, y: playArea.minY - outer * 1.6)
+        let cam = CGPoint(x: center.x, y: area.minY - outer * 1.6)
         let jitter = CGFloat(((d.x &* 7 &+ d.y &* 13) % 11 + 11) % 11 - 5) * 0.014
         return atan2(cam.x - p.x, p.y - cam.y) * 0.55 + jitter
     }
@@ -347,6 +460,7 @@ final class DartsStage: GameStage<DartsRules> {
         liveMove = nil
         cancelHold()
         flying = true
+        pendingCompletion = completion
         // Board shows the thrower's turn so far (clears the previous turn on the first dart).
         if before.dartInTurn == 0 {
             dartLayer.removeAllChildren()
@@ -360,7 +474,7 @@ final class DartsStage: GameStage<DartsRules> {
         if idx >= 0 && idx < cardDarts.count {
             cardDarts[idx].run(.group([.fadeAlpha(to: 0.18, duration: 0.15), .sequence([.scale(to: 1.3, duration: 0.07), .scale(to: 1, duration: 0.1)])]))
         }
-        let throwIt: () -> Void = { [weak self] in self?.fly(t, seat: seat, before: before, after: after, completion: completion) }
+        let throwIt: () -> Void = { [weak self] in self?.fly(t, seat: seat, before: before, after: after) }
         if live {
             throwIt()
         } else {
@@ -398,15 +512,20 @@ final class DartsStage: GameStage<DartsRules> {
         }]), withKey: "preroll")
     }
 
-    private func fly(_ t: DartsThrow, seat: Seat, before: R.State, after: R.State, completion: @escaping () -> Void) {
+    private func fly(_ t: DartsThrow, seat: Seat, before: R.State, after: R.State) {
         let landing = scenePoint(t.landing)
-        let start = CGPoint(x: center.x + (landing.x - center.x) * 0.3, y: playArea.minY - 30)
+        // Launch from the thrower's hand: under the finger (derived from the move, so replays match),
+        // low on the screen, big (near the camera) and mostly visible.
+        let area = self.area
+        let fingerX = scenePoint(t.aim).x
+        let sx = min(max(fingerX * 0.7 + center.x * 0.3, area.minX + dartSize.width * 1.5), area.maxX - dartSize.width * 1.5)
+        let start = CGPoint(x: sx, y: area.minY + dartSize.height * 1.55)
         let d = R.Dart(x: t.x, y: t.y, n: t.hit.n, m: t.hit.m)
         let rest = lean(at: landing, dart: d)
         let flyer = SKSpriteNode(texture: dartTexture(seat), size: dartSize)
         flyer.anchorPoint = CGPoint(x: 0.5, y: 1)
         flyer.position = start
-        flyer.zPosition = 10
+        flyer.zPosition = 18          // above the turn card (z 20 = dartLayer 5 + 18 > 20)
         dartLayer.addChild(flyer)
         let ghost = SKSpriteNode(texture: shadowTexture, size: dartSize)
         ghost.anchorPoint = CGPoint(x: 0.5, y: 1)
@@ -431,7 +550,7 @@ final class DartsStage: GameStage<DartsRules> {
             let blend = CGFloat(max(0, min(1, (f.progress - 0.55) / 0.45)))
             if let s = node as? SKSpriteNode {
                 // Extra near-camera size at release for depth (cosmetic, on top of the flight frame's scale).
-                let near = 1 + 0.35 * CGFloat((1 - f.progress) * (1 - f.progress))
+                let near = 1 + 0.15 * CGFloat((1 - f.progress) * (1 - f.progress))
                 s.zRotation = velRot * (1 - blend) + rest * blend
                 s.xScale = CGFloat(f.scale) * near
                 s.yScale = CGFloat(f.scale) * near * (1 - 0.22 * CGFloat(abs(f.pitch)))
@@ -446,12 +565,11 @@ final class DartsStage: GameStage<DartsRules> {
         flyer.run(.sequence([flight, .run { [weak self] in
             flyer.removeFromParent()
             ghost.removeFromParent()
-            self?.landed(t, dart: d, seat: seat, before: before, after: after, completion: completion)
+            self?.landed(t, dart: d, seat: seat, before: before, after: after)
         }]))
     }
 
-    private func landed(_ t: DartsThrow, dart d: R.Dart, seat: Seat, before: R.State, after: R.State,
-                        completion: @escaping () -> Void) {
+    private func landed(_ t: DartsThrow, dart d: R.Dart, seat: Seat, before: R.State, after: R.State) {
         let p = scenePoint(t.landing)
         let pin = makePin(seat: seat, dart: d)
         dartLayer.addChild(pin)
@@ -502,7 +620,8 @@ final class DartsStage: GameStage<DartsRules> {
             popup("MISS", at: p, size: 24, fill: UIColor(white: 0.75, alpha: 1), rise: 34, hold: 0.4)
             haptic(.light)
         } else {
-            popup(hit.popup, at: p, size: 28, fill: .white, rise: 40, hold: 0.4)
+            // Singles: white with a seat-colored outline, so "5" never reads as a board number.
+            popup(hit.popup, at: p, size: 30, fill: .white, outline: color(for: seat).shade(-0.45), rise: 40, hold: 0.45)
             haptic(.medium)
         }
 
@@ -523,24 +642,46 @@ final class DartsStage: GameStage<DartsRules> {
             // Pull the darts and hand over.
             run(.sequence([.wait(forDuration: bust ? 1.1 : 0.95), .run { [weak self] in self?.pullDarts() },
                            .wait(forDuration: 0.32), .run { [weak self] in
-                self?.flying = false
                 self?.show(after)
-                completion()
-            }]))
+                self?.finishAnimation()
+            }]), withKey: "settle")
         } else {
             run(.sequence([.wait(forDuration: after.result != nil ? 1.0 : 0.3), .run { [weak self] in
-                self?.flying = false
-                completion()
-            }]))
+                self?.finishAnimation()
+            }]), withKey: "settle")
         }
+    }
+
+    /// Ends the current move's animation: calls the host's completion exactly once.
+    private func finishAnimation() {
+        flying = false
+        guard let c = pendingCompletion else { return }
+        pendingCompletion = nil
+        c()
+    }
+
+    /// A relayout (size change, e.g. the iMessage view resizing) mid-animation: drop the in-flight nodes and
+    /// actions, jump to the final state and hand control back, so the host never waits on a dead animation.
+    private func abortAnimation() {
+        guard pendingCompletion != nil || flying else { return }
+        removeAction(forKey: "preroll")
+        removeAction(forKey: "settle")
+        reticle.removeAllActions()
+        reticle.isHidden = true
+        flying = false
+        guard let c = pendingCompletion else { return }
+        pendingCompletion = nil
+        DispatchQueue.main.async { c() }      // layoutStage then shows shownState (= the move's `after`)
     }
 
     // MARK: Effects (cosmetic)
 
-    private func popup(_ text: String, at p: CGPoint, size: CGFloat, fill: UIColor, rise: CGFloat, hold: Double, delay: Double = 0) {
-        let (tex, s) = textTexture(text, size: size, fill: fill, key: DartsStage.colorKey(fill))
+    private func popup(_ text: String, at p: CGPoint, size: CGFloat, fill: UIColor, outline: UIColor = UIColor(hex: 0x1A0E08),
+                       rise: CGFloat, hold: Double, delay: Double = 0) {
+        let (tex, s) = textTexture(text, size: size, fill: fill, outline: outline,
+                                   key: DartsStage.colorKey(fill) + "o" + DartsStage.colorKey(outline))
         let n = SKSpriteNode(texture: tex, size: s)
-        let area = playArea
+        let area = self.area
         let half = s.width / 2 + 6
         var x = p.x, y = p.y + 36
         x = min(max(x, area.minX + half), area.maxX - half)
@@ -600,7 +741,7 @@ final class DartsStage: GameStage<DartsRules> {
 
     private func confetti() {
         let cols = [Theme.gold, Theme.danger, Theme.go, UIColor(hex: 0x38B6FF), .white, UIColor(hex: 0xFF5FB4)]
-        let area = playArea
+        let area = self.area
         for i in 0..<46 {
             let s = SKSpriteNode(color: cols[i % cols.count], size: CGSize(width: 7, height: 11))
             s.position = CGPoint(x: CGFloat.random(in: area.minX...area.maxX), y: area.maxY + CGFloat.random(in: 0...60))
@@ -643,7 +784,7 @@ final class DartsStage: GameStage<DartsRules> {
     // MARK: Input (hold to aim, release to throw)
 
     func beginHold(at p: CGPoint, time: TimeInterval) {
-        guard isInputEnabled, !flying, let s = shownState, s.result == nil else { return }
+        guard isInputEnabled, !flying, holdStart == nil, let s = shownState, s.result == nil else { return }
         holdStart = time
         finger = p
         sway = P.sway(seed: s.seed, dart: s.thrown)
@@ -727,8 +868,7 @@ final class DartsStage: GameStage<DartsRules> {
     override func update(_ currentTime: TimeInterval) {
         #if DEBUG
         // -dartsSlowmo 0.15 : slow motion for inspecting the flight/impact in screenshots.
-        let slow = UserDefaults.standard.double(forKey: "dartsSlowmo")
-        if slow > 0 && speed != CGFloat(slow) && speed <= 1 { speed = CGFloat(slow) }
+        if debugSlowmo > 0 && speed != CGFloat(debugSlowmo) && speed <= 1 { speed = CGFloat(debugSlowmo) }
         #endif
         guard let t0 = holdStart else { return }
         let now = ProcessInfo.processInfo.systemUptime
@@ -757,13 +897,28 @@ final class DartsStage: GameStage<DartsRules> {
         updateHint()
     }
 
-    // MARK: Debug demo (-dartsDemo aim | throw)
+    // MARK: Debug demo (-dartsDemo aim | throw | fx)
 
     #if DEBUG
     private var demoStarted = false
     private func runDemoIfRequested() {
         guard isInputEnabled, !demoStarted, let mode = UserDefaults.standard.string(forKey: "dartsDemo") else { return }
         demoStarted = true
+        if mode == "fx" {
+            // Every popup style at once, frozen mid-rise (art review).
+            let samples: [(String, Vec2, CGFloat, UIColor)] = [
+                ("T20 • 60", Vec2(0, 605), 32, Theme.gold), ("D16 • 32", Vec2(-560, -830), 30, UIColor(hex: 0x7CF0A6)),
+                ("BULL!", Vec2(0, 0), 38, Theme.gold),
+                ("MISS", Vec2(900, 1100), 24, UIColor(white: 0.75, alpha: 1)), ("BUST!", Vec2(500, -420), 40, Theme.danger),
+                ("TON 140!", Vec2(0, -700), 40, Theme.gold)]
+            popup("5", at: scenePoint(Vec2(-260, 760)), size: 30, fill: .white, outline: color(for: 1).shade(-0.45), rise: 0, hold: 60)
+            for (text, at, size, fill) in samples {
+                popup(text, at: scenePoint(at), size: size, fill: fill, rise: 0, hold: 60)
+                flash(at: scenePoint(at), color: fill, scale: 2)
+            }
+            run(.wait(forDuration: 0.25)) { [weak self] in self?.fxLayer.isPaused = true }
+            return
+        }
         // Finger 70 pt below the treble 20 so the reticle sits on it.
         let target = scenePoint(P.target(n: 20, m: 3))
         let fingerPoint = CGPoint(x: target.x, y: target.y - DartsStage.reticleLift)
