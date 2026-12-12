@@ -58,6 +58,7 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     private func showPicker() {
         removeHost()
+        isModalInPresentation = false
         guard picker == nil else { return }
         let title = UILabel()
         title.text = "Game Room"
@@ -120,6 +121,8 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
     }
 
     private func present(_ game: AnyGame, _ launch: MatchLaunch) {
+        // While a game is open, ask Messages not to swipe-dismiss us (game drags looked like a dismiss swipe).
+        isModalInPresentation = true
         removePicker()
         removeHost()
         let vc = game.makeHost(launch, transport: self)
