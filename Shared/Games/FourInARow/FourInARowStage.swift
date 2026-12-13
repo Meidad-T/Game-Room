@@ -30,7 +30,7 @@ final class FourInARowStage: GameStage<FourInARowRules> {
     private static let panelClearance: CGFloat = 40
 
     override func setUp() {
-        backgroundColor = Theme.Dusk.skyTop
+        backgroundColor = Theme.P.skyTop
         addChild(background)
         background.zPosition = -10
         fireflies.zPosition = -5
@@ -208,7 +208,7 @@ final class FourInARowStage: GameStage<FourInARowRules> {
             outline.setScale(0.94)
             outline.run(.sequence([.group([.fadeIn(withDuration: 0.3), Motion.springScale(to: 1, duration: 0.6, damping: 0.6)]),
                                    breathe]))
-            Motion.burst(at: mid, in: winLayer, colors: [color(for: seat), Theme.Dusk.gold, Theme.Dusk.glow],
+            Motion.burst(at: mid, in: winLayer, colors: [color(for: seat), Theme.P.gold, Theme.pick(Theme.Dusk.glow, Theme.Day.sky)],
                          count: 28, radius: cell * 2.2, dotSize: 3.2, zPosition: 1)
             for i in line {
                 discs[i]?.run(.sequence([Motion.springScale(to: 1.08, duration: 0.25, damping: 1),
@@ -276,14 +276,22 @@ final class FourInARowStage: GameStage<FourInARowRules> {
 
     private func layoutFireflies(meadowTop: CGFloat, boardBottom: CGFloat, boardTop: CGFloat) {
         fireflies.removeAllChildren()
+        let day = Theme.isDay
+        // Dusk: fireflies. Daylight: a few slow drifting pollen dots (no glow, no stars).
         let tex = GameArt.texture("four-firefly", size: CGSize(width: 24, height: 24)) { ctx, rect in
             let c = CGPoint(x: rect.midX, y: rect.midY)
+            if day {
+                FlatArt.glow(ctx, center: c, radius: rect.width / 3, color: .white, strength: 0.35)
+                ctx.setFillColor(UIColor(white: 1, alpha: 0.9).cgColor)
+                ctx.fillEllipse(in: CGRect(x: c.x - 1.4, y: c.y - 1.4, width: 2.8, height: 2.8))
+                return
+            }
             FlatArt.glow(ctx, center: c, radius: rect.width / 2, color: Theme.Dusk.glow, strength: 0.55)
             ctx.setFillColor(UIColor(hex: 0xFFF1D6).cgColor)
             ctx.fillEllipse(in: CGRect(x: c.x - 1.6, y: c.y - 1.6, width: 3.2, height: 3.2))
         }
         // In the grass under the board, along the tree line above it, and a couple at the board's sides.
-        for i in 0..<12 {
+        for i in 0..<(day ? 8 : 12) {
             let f = SKSpriteNode(texture: tex)
             let s = CGFloat.random(in: 14...22)
             f.size = CGSize(width: s, height: s)
@@ -306,7 +314,7 @@ final class FourInARowStage: GameStage<FourInARowRules> {
             FlatArt.glow(ctx, center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2, color: .white, strength: 0.9)
         }
         let skyLow = meadowTop + cell * 2.6
-        guard size.height - 20 > skyLow else { return }
+        guard !day, size.height - 20 > skyLow else { return }
         for _ in 0..<7 {
             let s = SKSpriteNode(texture: starTex)
             s.size = CGSize(width: 6, height: 6)
@@ -363,7 +371,7 @@ final class FourInARowStage: GameStage<FourInARowRules> {
         let cell = self.cell
         return GameArt.texture("four-back-\(Int(cell))", size: size) { ctx, rect in
             ctx.addPath(UIBezierPath(roundedRect: rect.insetBy(dx: 2, dy: 2), cornerRadius: cell * 0.36).cgPath)
-            ctx.setFillColor(Theme.Dusk.ink.withAlphaComponent(0.62).cgColor)
+            ctx.setFillColor((Theme.isDay ? Theme.Day.ink.withAlphaComponent(0.1) : Theme.Dusk.ink.withAlphaComponent(0.62)).cgColor)
             ctx.fillPath()
         }
     }
@@ -388,19 +396,21 @@ final class FourInARowStage: GameStage<FourInARowRules> {
             ctx.addPath(shape.cgPath)
             ctx.clip(using: .evenOdd)
             // One soft shade: slightly lighter at the top (lit by the sky), deeper toward the meadow.
-            GameArt.linearGradient(ctx, in: rect, colors: [Self.boardColor, Self.boardShade],
+            // Daylight: a clean white slab so coral / blue discs pop on the sunny meadow.
+            let day = Theme.isDay
+            GameArt.linearGradient(ctx, in: rect, colors: day ? [UIColor.white, UIColor(hex: 0xE8ECF2)] : [Self.boardColor, Self.boardShade],
                                    start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: rect.height))
             // Warm horizon light from the lower right, very faint.
             FlatArt.glow(ctx, center: CGPoint(x: rect.maxX, y: rect.maxY), radius: rect.width * 0.8,
-                         color: Theme.Dusk.horizon, strength: 0.12)
+                         color: Theme.P.horizon, strength: 0.12)
             ctx.restoreGState()
             // Hole edges: a thin shadow ring for depth (no bevel).
-            ctx.setStrokeColor(Theme.Dusk.ink.withAlphaComponent(0.28).cgColor)
+            ctx.setStrokeColor((day ? Theme.Day.ink.withAlphaComponent(0.12) : Theme.Dusk.ink.withAlphaComponent(0.28)).cgColor)
             ctx.setLineWidth(max(1, cell * 0.035))
             ctx.addPath(holes.cgPath)
             ctx.strokePath()
             // Hairline around the slab.
-            ctx.setStrokeColor(UIColor(white: 1, alpha: 0.1).cgColor)
+            ctx.setStrokeColor((day ? UIColor(white: 0, alpha: 0.06) : UIColor(white: 1, alpha: 0.1)).cgColor)
             ctx.setLineWidth(1)
             ctx.addPath(UIBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: cell * 0.38).cgPath)
             ctx.strokePath()
@@ -416,46 +426,73 @@ final class FourInARowStage: GameStage<FourInARowRules> {
         return GameArt.texture(key, size: size, scale: 2) { ctx, rect in
             let H = rect.height
             let ground = H - meadowTop            // UIKit y of the horizon / tree line
-            FlatArt.sky(ctx, rect, top: Theme.Dusk.skyTop, mid: Theme.Dusk.skyMid, low: UIColor(hex: 0x6A4E80))
-            let sun = CGPoint(x: rect.midX + rect.width * 0.14, y: ground - cell * 0.6)
-            FlatArt.glow(ctx, center: sun, radius: rect.width * 1.0, color: Theme.Dusk.horizon, strength: 0.55)
-            FlatArt.glow(ctx, center: sun, radius: rect.width * 0.3, color: Theme.Dusk.glow, strength: 0.3)
-            FlatArt.stars(ctx, rect, count: 60, seed: 4, maxY: max(rect.minY + 40, ground - cell * 3.2))
-            // Far hills (lightest, bluest) -> mist -> mid hills -> tree line.
-            FlatArt.hills(ctx, rect, baseline: ground - cell * 0.9, amplitude: cell * 1.5,
-                          color: UIColor(hex: 0x54467A), seed: 21, bumps: 3)
-            GameArt.linearGradient(ctx, in: CGRect(x: 0, y: ground - cell * 1.6, width: rect.width, height: cell * 1.6),
-                                   colors: [Theme.Dusk.mist.withAlphaComponent(0), Theme.Dusk.mist.withAlphaComponent(0.25)],
-                                   start: CGPoint(x: 0, y: ground - cell * 1.6), end: CGPoint(x: 0, y: ground))
-            FlatArt.hills(ctx, rect, baseline: ground - cell * 0.2, amplitude: cell * 0.85,
-                          color: UIColor(hex: 0x3B3566), seed: 33, bumps: 2)
-            FlatArt.trees(ctx, rect, baseline: ground + cell * 0.25, height: cell * 1.45,
-                          color: UIColor(hex: 0x213A4A), seed: 8, density: 0.75)
-            // Meadow: hazy near the horizon, darker toward the viewer, with two gentle rises for depth.
-            let meadow = CGRect(x: 0, y: ground + cell * 0.2, width: rect.width, height: max(1, H - ground))
-            GameArt.linearGradient(ctx, in: meadow, colors: [UIColor(hex: 0x2B4B4B), UIColor(hex: 0x1A3335), UIColor(hex: 0x14242C)],
-                                   locations: [0, 0.45, 1], start: CGPoint(x: 0, y: meadow.minY), end: CGPoint(x: 0, y: H))
             let bottom = H - boardRect.minY       // UIKit y of the board's bottom edge
-            FlatArt.hills(ctx, rect, baseline: bottom + cell * 0.9, amplitude: cell * 0.5,
-                          color: UIColor(hex: 0x17292F), seed: 41, bumps: 2)
-            FlatArt.hills(ctx, rect, baseline: bottom + cell * 2.6, amplitude: cell * 0.45,
-                          color: UIColor(hex: 0x111E26), seed: 47, bumps: 2)
-            // Warm light spilling onto the meadow from the horizon glow.
-            ctx.saveGState()
-            ctx.clip(to: meadow)
-            FlatArt.glow(ctx, center: CGPoint(x: sun.x, y: ground + cell * 0.2), radius: rect.width * 0.6,
-                         color: Theme.Dusk.horizon, strength: 0.12)
-            ctx.restoreGState()
+            let day = Theme.isDay
+            if day {
+                // Sunny meadow: pastel sky, warm haze, a few soft clouds, hazy blue far hills, sage, fresh green.
+                FlatArt.sky(ctx, rect, top: Theme.Day.skyTop, mid: Theme.Day.skyMid, low: Theme.Day.skyLow)
+                let sun = CGPoint(x: rect.midX + rect.width * 0.14, y: ground - cell * 0.6)
+                FlatArt.glow(ctx, center: sun, radius: rect.width * 0.9, color: Theme.Day.horizon, strength: 0.42)
+                // Clouds low in the sky, just above the far hills (clear of the score bar).
+                GameArt.cloud(ctx, CGRect(x: rect.width * 0.08, y: ground - cell * 2.15, width: cell * 2.0, height: cell * 0.62))
+                GameArt.cloud(ctx, CGRect(x: rect.width * 0.64, y: ground - cell * 2.55, width: cell * 1.5, height: cell * 0.46), alpha: 0.8)
+                FlatArt.hills(ctx, rect, baseline: ground - cell * 0.9, amplitude: cell * 1.5,
+                              color: Theme.Day.farHill, seed: 21, bumps: 3)
+                GameArt.linearGradient(ctx, in: CGRect(x: 0, y: ground - cell * 1.6, width: rect.width, height: cell * 1.6),
+                                       colors: [UIColor(white: 1, alpha: 0), UIColor(white: 1, alpha: 0.35)],
+                                       start: CGPoint(x: 0, y: ground - cell * 1.6), end: CGPoint(x: 0, y: ground))
+                FlatArt.hills(ctx, rect, baseline: ground - cell * 0.2, amplitude: cell * 0.85,
+                              color: Theme.Day.midHill, seed: 33, bumps: 2)
+                FlatArt.trees(ctx, rect, baseline: ground + cell * 0.25, height: cell * 1.45,
+                              color: Theme.Day.forest, seed: 8, density: 0.75)
+                let meadow = CGRect(x: 0, y: ground + cell * 0.2, width: rect.width, height: max(1, H - ground))
+                GameArt.linearGradient(ctx, in: meadow, colors: [Theme.Day.grass, Theme.Day.nearHill, UIColor(hex: 0x76B488)],
+                                       locations: [0, 0.5, 1], start: CGPoint(x: 0, y: meadow.minY), end: CGPoint(x: 0, y: H))
+                FlatArt.hills(ctx, rect, baseline: bottom + cell * 0.9, amplitude: cell * 0.5,
+                              color: UIColor(hex: 0x80BC92), seed: 41, bumps: 2)
+                FlatArt.hills(ctx, rect, baseline: bottom + cell * 2.6, amplitude: cell * 0.45,
+                              color: UIColor(hex: 0x74B387), seed: 47, bumps: 2)
+            } else {
+                FlatArt.sky(ctx, rect, top: Theme.Dusk.skyTop, mid: Theme.Dusk.skyMid, low: UIColor(hex: 0x6A4E80))
+                let sun = CGPoint(x: rect.midX + rect.width * 0.14, y: ground - cell * 0.6)
+                FlatArt.glow(ctx, center: sun, radius: rect.width * 1.0, color: Theme.Dusk.horizon, strength: 0.55)
+                FlatArt.glow(ctx, center: sun, radius: rect.width * 0.3, color: Theme.Dusk.glow, strength: 0.3)
+                FlatArt.stars(ctx, rect, count: 60, seed: 4, maxY: max(rect.minY + 40, ground - cell * 3.2))
+                // Far hills (lightest, bluest) -> mist -> mid hills -> tree line.
+                FlatArt.hills(ctx, rect, baseline: ground - cell * 0.9, amplitude: cell * 1.5,
+                              color: UIColor(hex: 0x54467A), seed: 21, bumps: 3)
+                GameArt.linearGradient(ctx, in: CGRect(x: 0, y: ground - cell * 1.6, width: rect.width, height: cell * 1.6),
+                                       colors: [Theme.Dusk.mist.withAlphaComponent(0), Theme.Dusk.mist.withAlphaComponent(0.25)],
+                                       start: CGPoint(x: 0, y: ground - cell * 1.6), end: CGPoint(x: 0, y: ground))
+                FlatArt.hills(ctx, rect, baseline: ground - cell * 0.2, amplitude: cell * 0.85,
+                              color: UIColor(hex: 0x3B3566), seed: 33, bumps: 2)
+                FlatArt.trees(ctx, rect, baseline: ground + cell * 0.25, height: cell * 1.45,
+                              color: UIColor(hex: 0x213A4A), seed: 8, density: 0.75)
+                // Meadow: hazy near the horizon, darker toward the viewer, with two gentle rises for depth.
+                let meadow = CGRect(x: 0, y: ground + cell * 0.2, width: rect.width, height: max(1, H - ground))
+                GameArt.linearGradient(ctx, in: meadow, colors: [UIColor(hex: 0x2B4B4B), UIColor(hex: 0x1A3335), UIColor(hex: 0x14242C)],
+                                       locations: [0, 0.45, 1], start: CGPoint(x: 0, y: meadow.minY), end: CGPoint(x: 0, y: H))
+                FlatArt.hills(ctx, rect, baseline: bottom + cell * 0.9, amplitude: cell * 0.5,
+                              color: UIColor(hex: 0x17292F), seed: 41, bumps: 2)
+                FlatArt.hills(ctx, rect, baseline: bottom + cell * 2.6, amplitude: cell * 0.45,
+                              color: UIColor(hex: 0x111E26), seed: 47, bumps: 2)
+                // Warm light spilling onto the meadow from the horizon glow.
+                ctx.saveGState()
+                ctx.clip(to: meadow)
+                FlatArt.glow(ctx, center: CGPoint(x: sun.x, y: ground + cell * 0.2), radius: rect.width * 0.6,
+                             color: Theme.Dusk.horizon, strength: 0.12)
+                ctx.restoreGState()
+            }
 
             // Board's feet and contact shadow.
             let bx0 = boardRect.minX, bx1 = boardRect.maxX
             let footY = bottom + cell * 0.42
             ctx.saveGState()
-            ctx.setShadow(offset: .zero, blur: cell * 0.5, color: UIColor(white: 0, alpha: 0.55).cgColor)
-            ctx.setFillColor(UIColor(white: 0, alpha: 0.35).cgColor)
+            ctx.setShadow(offset: .zero, blur: cell * 0.5, color: UIColor(white: 0, alpha: day ? 0.14 : 0.55).cgColor)
+            ctx.setFillColor(UIColor(white: 0, alpha: day ? 0.1 : 0.35).cgColor)
             ctx.fillEllipse(in: CGRect(x: bx0 + cell * 0.2, y: footY - cell * 0.12, width: bx1 - bx0 - cell * 0.4, height: cell * 0.3))
             ctx.restoreGState()
-            ctx.setFillColor(UIColor(hex: 0x2F3070).cgColor)
+            ctx.setFillColor((day ? UIColor(hex: 0xC8CED8) : UIColor(hex: 0x2F3070)).cgColor)
             for fx in [bx0 + cell * 0.55, bx1 - cell * 0.55] {
                 let foot = UIBezierPath()
                 foot.move(to: CGPoint(x: fx - cell * 0.16, y: bottom - 2))
