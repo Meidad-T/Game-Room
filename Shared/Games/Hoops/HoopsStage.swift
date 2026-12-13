@@ -1177,6 +1177,7 @@ final class HoopsStage: GameStage<HoopsRules> {
     /// `-hoopsDemo aim`   freezes a swipe in progress (shows the drag affordance).
     /// `-hoopsDemo flick` shoots every ready ball with a scripted flick through the same FlickTracker + shoot path
     ///                    (`-hoopsDemoSx 0.02 -hoopsDemoSy 0.36 -hoopsDemoMs 150`; distances in scene heights).
+    /// `-hoopsDemo banner|round` holds the turn-summary / round glass card on screen (screenshots).
     /// `-hoopsSlow 0.3`   slow-motion playback; `-hoopsFreeze 1.1` freezes each live shot at that time (screenshots).
     private func runDemoIfNeeded() {
         let d = UserDefaults.standard
@@ -1212,6 +1213,16 @@ final class HoopsStage: GameStage<HoopsRules> {
                     else { flick = self.flicks.end(at: p, time: t0 + ms / 1000) }
                 }
                 if let flick { self.shoot(flick) } else { self.swipe = nil; self.snapBack(nudge: true) }
+            }
+        case "banner", "round":
+            // Holds a glass card on screen (screenshots of the turn summary / round banner).
+            guard !demoDone else { return }
+            demoDone = true
+            if mode == "banner" {
+                updatePips([R.swish, R.make, R.miss, R.make, R.miss], total: 5, next: nil)
+                showBanner("3 / 5", "Nice shooting · 1 swish", accent: color(for: 0), hold: nil, digits: true)
+            } else {
+                showBanner("Round 2", "Your shot · the hoop moves", accent: color(for: 0), hold: nil)
             }
         default:
             break
