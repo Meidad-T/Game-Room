@@ -1,8 +1,8 @@
 import SpriteKit
 import simd
 
-/// One pool ball on screen: a sprite shaded by a tiny fragment shader (a real lit sphere whose stripe band,
-/// number disc and cue-ball dots roll with the ball) plus a soft drop shadow.
+/// One pool ball on screen: a sprite shaded by a tiny fragment shader (a flat sphere with one soft shade whose
+/// stripe band, number disc and cue-ball dots roll with the ball) plus a soft drop shadow.
 /// RENDERING ONLY: the orientation is visual and never feeds back into the rules.
 final class EightBallBallNode {
     let number: Int
@@ -38,14 +38,14 @@ final class EightBallBallNode {
         sprite.size = CGSize(width: d, height: d)
         sprite.setValue(SKAttributeValue(float: Float(3.0 / max(4, d * GameArt.screenScale))), forAttribute: "a_aa")
         shadow.texture = EightBallBallNode.shadowTexture
-        shadow.size = CGSize(width: d * 1.7, height: d * 1.7)
+        shadow.size = CGSize(width: d * 1.55, height: d * 1.55)
     }
 
     var position: CGPoint {
         get { sprite.position }
         set {
             sprite.position = newValue
-            shadow.position = CGPoint(x: newValue.x + diameter * 0.16, y: newValue.y - diameter * 0.2)
+            shadow.position = CGPoint(x: newValue.x + diameter * 0.1, y: newValue.y - diameter * 0.16)
         }
     }
 
@@ -74,7 +74,7 @@ final class EightBallBallNode {
     // MARK: Shared resources
 
     /// p = point on the unit disc, n = view normal, b = the same normal in ball (body) coordinates.
-    /// Stripe balls: white caps around body ±y. Number discs at body ±z (on the stripe). Cue: two red dots at ±z.
+    /// Stripe balls: white caps around body ±y. Number discs at body ±z (on the stripe). Cue: two small slate dots at ±z (they show the roll).
     static let shader: SKShader = {
         let src = """
         void main() {
@@ -84,7 +84,7 @@ final class EightBallBallNode {
             float z = sqrt(max(0.0, 1.0 - r * r));
             vec3 n = vec3(p.x, p.y, z);
             vec3 b = vec3(dot(a_c0, n), dot(a_c1, n), dot(a_c2, n));
-            vec3 ivory = vec3(1.0, 0.985, 0.94);
+            vec3 ivory = vec3(0.957, 0.937, 0.894);
             vec3 col = a_color.rgb;
             if (a_kind > 1.5) {
                 float cap = smoothstep(0.53, 0.575, abs(b.y));
@@ -95,21 +95,16 @@ final class EightBallBallNode {
                 float disc = smoothstep(0.862, 0.884, bz);
                 vec2 uv = vec2((b.z > 0.0 ? b.x : -b.x) * 1.04 + 0.5, b.y * 1.04 + 0.5);
                 float ink = texture2D(u_texture, uv).a;
-                vec3 discCol = mix(ivory, vec3(0.09, 0.09, 0.12), ink);
+                vec3 discCol = mix(ivory, vec3(0.106, 0.102, 0.141), ink);
                 col = mix(col, discCol, disc);
             } else {
-                float spot = smoothstep(0.962, 0.972, bz);
-                col = mix(col, vec3(0.86, 0.12, 0.14), spot);
+                float spot = smoothstep(0.968, 0.976, bz);
+                col = mix(col, vec3(0.45, 0.52, 0.66), spot);
             }
-            vec3 L = normalize(vec3(-0.42, 0.62, 0.78));
-            float diff = max(dot(n, L), 0.0);
-            vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
-            float spec = pow(max(dot(n, H), 0.0), 70.0);
-            float sheen = pow(max(dot(n, H), 0.0), 8.0) * 0.12;
-            vec3 lit = col * (0.38 + 0.72 * diff) + vec3(spec * 0.95 + sheen);
-            float bounce = smoothstep(0.55, 1.0, r) * max(0.0, -p.y) * 0.18;
-            lit += col * bounce;
-            lit *= 1.0 - 0.32 * pow(1.0 - z, 2.0);
+            // Flat "Dusk" look: ONE soft shade (lit side / shadow side), no specular, no rim light.
+            vec3 L = normalize(vec3(-0.45, 0.55, 0.70));
+            float lit1 = smoothstep(-0.25, 0.55, dot(n, L));
+            vec3 lit = col * (0.76 + 0.24 * lit1);
             gl_FragColor = vec4(lit * edge, edge);
         }
         """
@@ -124,19 +119,19 @@ final class EightBallBallNode {
     static func numberTexture(_ n: Int) -> SKTexture {
         GameArt.texture("eb-num-\(n)", size: CGSize(width: 40, height: 40), scale: 2) { ctx, rect in
             guard n > 0 else { return }
-            let font = Theme.font(n >= 10 ? 23 : 27, .heavy)
+            let font = Theme.pro(n >= 10 ? 22 : 26, .bold)
             GameArt.drawText("\(n)", font: font, color: .black, center: CGPoint(x: rect.midX, y: rect.midY + 0.5),
                              in: ctx, shadow: false)
             if n == 6 || n == 9 {
                 ctx.setFillColor(UIColor.black.cgColor)
-                ctx.fill(CGRect(x: rect.midX - 6, y: rect.midY + 12, width: 12, height: 2.2))
+                ctx.fill(CGRect(x: rect.midX - 5, y: rect.midY + 12, width: 10, height: 1.8))
             }
         }
     }
 
     static let shadowTexture: SKTexture = GameArt.texture("eb-ball-shadow", size: CGSize(width: 48, height: 48), scale: 1) { ctx, rect in
         GameArt.radialGradient(ctx, center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2,
-                               colors: [UIColor(white: 0, alpha: 0.55), UIColor(white: 0, alpha: 0.3), UIColor(white: 0, alpha: 0)],
-                               locations: [0, 0.45, 1])
+                               colors: [UIColor(white: 0, alpha: 0.42), UIColor(white: 0, alpha: 0.2), UIColor(white: 0, alpha: 0)],
+                               locations: [0, 0.42, 1])
     }
 }

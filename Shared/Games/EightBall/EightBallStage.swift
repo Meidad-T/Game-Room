@@ -14,6 +14,7 @@ final class EightBallStage: GameStage<EightBallRules> {
     typealias R = EightBallRules
     typealias T = EightBallTable
     typealias Art = EightBallStageArt
+    typealias D = Theme.Dusk
 
     // MARK: Layout
 
@@ -25,6 +26,11 @@ final class EightBallStage: GameStage<EightBallRules> {
     private var wheelRect = CGRect.zero          // fine-tune wheel (scene)
     private var spinRect = CGRect.zero           // spin (follow / draw) ball (scene)
     private var ballD: CGFloat = 12
+    /// Power knob height; the knob travels `powerTravel` points (capped so full power is never a very long
+    /// downward drag — inside iMessage a long pull-down can also trigger Messages' swipe-to-collapse).
+    private let knobH: CGFloat = 26
+    private static let maxPowerTravel: CGFloat = 250
+    private var powerTravel: CGFloat { max(40, powerRect.height - knobH) }
 
     // MARK: Nodes
 
@@ -145,10 +151,10 @@ final class EightBallStage: GameStage<EightBallRules> {
             line.isAntialiased = true
             guideLayer.addChild(line)
         }
-        aimLine.strokeColor = UIColor(white: 1, alpha: 0.85)
-        objLine.strokeColor = UIColor(white: 1, alpha: 0.9)
-        cueLine.strokeColor = UIColor(hex: 0x9FE3FF, alpha: 0.75)
-        badMark.strokeColor = Theme.danger
+        aimLine.strokeColor = UIColor(white: 1, alpha: 0.5)
+        objLine.strokeColor = UIColor(white: 1, alpha: 0.8)
+        cueLine.strokeColor = D.sky.withAlphaComponent(0.75)
+        badMark.strokeColor = D.rose
         for _ in 0..<6 {
             let m = SKSpriteNode()
             m.zPosition = 7
@@ -164,7 +170,7 @@ final class EightBallStage: GameStage<EightBallRules> {
         cueShadow.anchorPoint = CGPoint(x: 1, y: 0.5)
         cueShadow.color = .black
         cueShadow.colorBlendFactor = 1
-        cueShadow.alpha = 0.32
+        cueShadow.alpha = Self.cueShadowAlpha
         world.addChild(cueShadow)
         cueNode.zPosition = 11
         cueStick.anchorPoint = CGPoint(x: 1, y: 0.5)
@@ -193,27 +199,18 @@ final class EightBallStage: GameStage<EightBallRules> {
         powerKnob.zPosition = 2
         controls.addChild(powerKnob)
         for l in [powerLabel, powerTitle, wheelTitle, spinTitle] {
-            l.fontName = Theme.skFontName(.heavy)
             l.verticalAlignmentMode = .center
             l.horizontalAlignmentMode = .center
             l.zPosition = 3
             controls.addChild(l)
         }
-        powerTitle.fontSize = 9
-        powerTitle.text = "POWER"
-        powerTitle.fontColor = UIColor(white: 1, alpha: 0.65)
-        wheelTitle.fontSize = 9
-        wheelTitle.text = "FINE"
-        wheelTitle.fontColor = UIColor(white: 1, alpha: 0.65)
-        spinTitle.fontSize = 9
-        spinTitle.text = "SPIN"
-        spinTitle.fontColor = UIColor(white: 1, alpha: 0.65)
+        setTitle(powerTitle, "Power")
+        setTitle(wheelTitle, "Fine")
+        setTitle(spinTitle, "Spin")
         spinBall.zPosition = 0
         controls.addChild(spinBall)
         spinDot.zPosition = 1
         controls.addChild(spinDot)
-        powerLabel.fontSize = 12
-        powerLabel.fontColor = UIColor(hex: 0x3A2A8A)
         wheelNode.zPosition = 0
         controls.addChild(wheelNode)
         wheelCrop.zPosition = 1
@@ -273,7 +270,7 @@ final class EightBallStage: GameStage<EightBallRules> {
 
         ballD = CGFloat(2 * T.ballRadius) * scale
         for b in balls { b.setDiameter(ballD) }
-        let cueLen = CGFloat(1.45) * scale, cueThick = max(7, CGFloat(0.036) * scale)
+        let cueLen = CGFloat(1.45) * scale, cueThick = max(5, CGFloat(0.026) * scale)
         cueStick.texture = Art.cue(length: cueLen, thick: cueThick)
         cueStick.size = CGSize(width: cueLen, height: cueThick)
         cueShadow.texture = cueStick.texture
@@ -288,13 +285,13 @@ final class EightBallStage: GameStage<EightBallRules> {
         // Pocket call markers.
         let markD = CGFloat(0.13) * scale
         for (k, m) in pocketMarks.enumerated() {
-            m.texture = Art.ring(diameter: markD, color: .white, width: 2.5, key: "pocket-\(Int(markD))")
+            m.texture = Art.ring(diameter: markD, color: UIColor(white: 1, alpha: 0.9), width: 1.5, key: "pocket-\(Int(markD))")
             m.size = CGSize(width: markD + 8, height: markD + 8)
             m.position = scenePoint(Art.holes[k].0)
         }
 
         // Control column: power bar on top, fine-tune wheel, spin ball at the bottom.
-        let trackW: CGFloat = 32, spinD: CGFloat = 38
+        let trackW: CGFloat = 30, spinD: CGFloat = 36
         spinRect = CGRect(x: columnRect.midX - spinD / 2, y: columnRect.minY + 2, width: spinD, height: spinD)
         spinBall.texture = Art.spinBall(diameter: spinD)
         spinBall.size = CGSize(width: spinD + 8, height: spinD + 8)
@@ -303,9 +300,12 @@ final class EightBallStage: GameStage<EightBallRules> {
         spinDot.size = CGSize(width: 11, height: 11)
         spinTitle.position = CGPoint(x: spinRect.midX, y: spinRect.maxY + 11)
         let wheelH = min(130, columnRect.height * 0.22)
-        wheelRect = CGRect(x: columnRect.midX - trackW / 2, y: spinRect.maxY + 30, width: trackW, height: wheelH)
-        powerRect = CGRect(x: columnRect.midX - trackW / 2, y: wheelRect.maxY + 34, width: trackW,
-                           height: columnRect.maxY - 18 - (wheelRect.maxY + 34))
+        let wheelMinY = spinRect.maxY + 30
+        let powerH = min(Self.maxPowerTravel + knobH, columnRect.maxY - 18 - (wheelMinY + wheelH + 34))
+        powerRect = CGRect(x: columnRect.midX - trackW / 2, y: columnRect.maxY - 18 - powerH, width: trackW, height: powerH)
+        // Spare height (tall phones, where the power bar is capped) is shared evenly around the wheel.
+        let spare = max(0, powerRect.minY - 34 - wheelMinY - wheelH)
+        wheelRect = CGRect(x: columnRect.midX - trackW / 2, y: wheelMinY + spare / 2, width: trackW, height: wheelH)
         powerTrack.texture = Art.powerTrack(size: powerRect.size)
         powerTrack.size = powerRect.size
         powerTrack.position = CGPoint(x: powerRect.midX, y: powerRect.midY)
@@ -313,10 +313,11 @@ final class EightBallStage: GameStage<EightBallRules> {
         powerFill.size = powerRect.size
         powerFill.position = CGPoint(x: powerRect.midX, y: powerRect.midY)
         powerMask.position = CGPoint(x: powerRect.midX, y: powerRect.maxY)
-        knobTex = Art.powerKnob(size: CGSize(width: trackW + 10, height: 30))
-        knobDragTex = Art.powerKnobPlain(size: CGSize(width: trackW + 10, height: 30))
+        let knobSize = CGSize(width: trackW + 8, height: knobH)
+        knobTex = Art.powerKnob(size: knobSize)
+        knobDragTex = Art.powerKnobPlain(size: knobSize)
         powerKnob.texture = knobTex
-        powerKnob.size = CGSize(width: trackW + 10, height: 30)
+        powerKnob.size = knobSize
         powerTitle.position = CGPoint(x: powerRect.midX, y: powerRect.maxY + 10)
         wheelNode.texture = Art.wheel(size: wheelRect.size)
         wheelNode.size = wheelRect.size
@@ -399,7 +400,7 @@ final class EightBallStage: GameStage<EightBallRules> {
         guideState = nil
         for n in [cueNode, cueShadow] as [SKNode] { n.removeAllActions() }
         cueNode.alpha = 1
-        cueShadow.alpha = 0.32
+        cueShadow.alpha = Self.cueShadowAlpha
         aimAngle = defaultAim(s)
         #if DEBUG
         runDemoIfRequested()
@@ -466,24 +467,24 @@ final class EightBallStage: GameStage<EightBallRules> {
             handRing.position = p
             handBadge.position = CGPoint(x: p.x + ballD * 0.95, y: p.y + ballD * 0.95)
             let ok = placementOK
-            handRing.texture = Art.ring(diameter: ballD * 2.3, color: ok ? Theme.go : Theme.danger, width: 2.5,
+            handRing.texture = Art.ring(diameter: ballD * 2.3, color: ok ? D.mint : D.rose, width: 1.5,
                                         key: ok ? "hand-ok-\(Int(ballD))" : "hand-bad-\(Int(ballD))")
             if handRing.action(forKey: "pulse") == nil {
-                handRing.run(.repeatForever(.sequence([.scale(to: 1.12, duration: 0.5), .scale(to: 0.95, duration: 0.5)])),
-                             withKey: "pulse")
+                handRing.run(.repeatForever(.sequence([Self.eased(.scale(to: 1.08, duration: 0.8)),
+                                                       Self.eased(.scale(to: 0.96, duration: 0.8))])), withKey: "pulse")
             }
         }
         kitchenNode.isHidden = !(placing && bih == 2)
-        if case .place = drag { kitchenNode.fillColor = UIColor(white: 1, alpha: 0.13) }
-        else { kitchenNode.fillColor = UIColor(white: 1, alpha: 0.06) }
+        if case .place = drag { kitchenNode.fillColor = UIColor(white: 1, alpha: 0.09) }
+        else { kitchenNode.fillColor = UIColor(white: 1, alpha: 0.045) }
 
         // Pocket calls.
         for (k, m) in pocketMarks.enumerated() {
             let show = active && onEight
             if show && m.action(forKey: "pulse") == nil {
                 m.alpha = 1
-                m.run(.repeatForever(.sequence([.group([.scale(to: 1.15, duration: 0.55), .fadeAlpha(to: 0.45, duration: 0.55)]),
-                                                .group([.scale(to: 1.0, duration: 0.55), .fadeAlpha(to: 1, duration: 0.55)])])),
+                m.run(.repeatForever(.sequence([.group([Self.eased(.scale(to: 1.12, duration: 0.8)), Self.eased(.fadeAlpha(to: 0.4, duration: 0.8))]),
+                                                .group([Self.eased(.scale(to: 1.0, duration: 0.8)), Self.eased(.fadeAlpha(to: 1, duration: 0.8))])])),
                       withKey: "pulse")
             }
             if !show { m.removeAllActions(); m.alpha = 0 }
@@ -493,9 +494,10 @@ final class EightBallStage: GameStage<EightBallRules> {
 
         // Power bar + wheel.
         let canShoot = active && !(onEight && calledPocket == nil)
-        controls.alpha = active ? 1 : 0.35
+        controls.alpha = active ? 1 : 0.4
         powerKnob.alpha = canShoot ? 1 : 0.4
-        powerTitle.text = onEight && calledPocket == nil && active ? "CALL" : "POWER"
+        let needCall = onEight && calledPocket == nil && active
+        setTitle(powerTitle, needCall ? "Call" : "Power", color: needCall ? D.gold : nil)
         layoutPower()
         updateHint()
     }
@@ -512,12 +514,16 @@ final class EightBallStage: GameStage<EightBallRules> {
     }
 
     private func layoutPower() {
-        let travel = powerRect.height - 30
-        powerMask.size = CGSize(width: powerRect.width, height: max(0.01, 15 + pull * travel))
-        powerKnob.position = CGPoint(x: powerRect.midX, y: powerRect.maxY - 15 - pull * travel)
+        let travel = powerTravel
+        powerMask.size = CGSize(width: powerRect.width, height: max(0.01, knobH / 2 + pull * travel))
+        powerKnob.position = CGPoint(x: powerRect.midX, y: powerRect.maxY - knobH / 2 - pull * travel)
         if case .power = drag {
             powerLabel.isHidden = false
-            powerLabel.text = "\(Int((pull * 100).rounded()))"
+            let pct = "\(Int((pull * 100).rounded()))"
+            if powerLabel.attributedText?.string != pct {
+                powerLabel.attributedText = NSAttributedString(string: pct, attributes: [
+                    .font: Theme.digits(12, .semibold), .foregroundColor: Art.inkText])
+            }
             powerLabel.position = powerKnob.position
             if powerKnob.texture !== knobDragTex { powerKnob.texture = knobDragTex }
         } else {
@@ -569,7 +575,7 @@ final class EightBallStage: GameStage<EightBallRules> {
         let pv = R.aimPreview(s, aim: dir, cueAt: cue)
         let R0 = T.ballRadius
         let c = scenePoint(cue + dir * (R0 * 1.15)), g = scenePoint(pv.ghost)
-        let width = max(1.2, ballD * 0.12)
+        let width = max(1, ballD * 0.08)
         let line = CGMutablePath()
         if (pv.ghost - cue).length > R0 * 2.3 {
             line.move(to: c)
@@ -584,8 +590,8 @@ final class EightBallStage: GameStage<EightBallRules> {
         if let b = pv.ball, !s.isBreak {
             legal = R.isLegalFirstContact(b, seat: s.turn, onEight: R.isOnEight(s.turn, s), in: s)
         }
-        ghostRing.strokeColor = legal ? UIColor(white: 1, alpha: 0.95) : Theme.danger
-        ghostRing.fillColor = legal ? UIColor(white: 1, alpha: 0.12) : Theme.danger.withAlphaComponent(0.18)
+        ghostRing.strokeColor = legal ? UIColor(white: 1, alpha: 0.85) : D.rose
+        ghostRing.fillColor = legal ? UIColor(white: 1, alpha: 0.06) : D.rose.withAlphaComponent(0.14)
         let bad = CGMutablePath()
         if !legal {
             let k = ballD * 0.28
@@ -593,7 +599,7 @@ final class EightBallStage: GameStage<EightBallRules> {
             bad.move(to: CGPoint(x: g.x - k, y: g.y + k)); bad.addLine(to: CGPoint(x: g.x + k, y: g.y - k))
         }
         badMark.path = bad
-        badMark.lineWidth = width * 1.3
+        badMark.lineWidth = width * 1.2
 
         let ol = CGMutablePath(), cl = CGMutablePath()
         if legal, let b = pv.ball, let od = pv.objectDir {
@@ -621,28 +627,29 @@ final class EightBallStage: GameStage<EightBallRules> {
         guard let k = want else { return }
         let p = scenePoint(Art.holes[k].0)
         let d = CGFloat(0.15) * scale
-        let ring = SKSpriteNode(texture: Art.ring(diameter: d, color: Theme.gold, width: 3, key: "call-\(Int(d))"))
+        let ring = SKSpriteNode(texture: Art.ring(diameter: d, color: D.gold, width: 2, key: "call-\(Int(d))"))
         ring.size = CGSize(width: d + 8, height: d + 8)
         ring.position = p
-        ring.run(.repeatForever(.sequence([.scale(to: 1.12, duration: 0.4), .scale(to: 1.0, duration: 0.4)])))
+        ring.run(.repeatForever(.sequence([Self.eased(.scale(to: 1.08, duration: 0.7)), Self.eased(.scale(to: 1.0, duration: 0.7))])))
         callMark.addChild(ring)
-        let icon = SKSpriteNode(texture: Art.trayBall(8, diameter: 18))
-        icon.size = CGSize(width: 18, height: 18)
+        let icon = SKSpriteNode(texture: Art.trayBall(8, diameter: 16))
+        icon.size = CGSize(width: 16, height: 16)
         // Badge sits on the felt side of the pocket.
         let inward = T.pocketAxis[k] * -1
         icon.position = CGPoint(x: p.x + CGFloat(inward.x) * d * 0.95, y: p.y + CGFloat(inward.y) * d * 0.95)
-        icon.run(.repeatForever(.sequence([.scale(to: 1.15, duration: 0.4), .scale(to: 1.0, duration: 0.4)])))
+        icon.setScale(0.6)
+        icon.run(Motion.springScale(to: 1, duration: 0.5, damping: 0.6))
         callMark.addChild(icon)
     }
 
     private func updateHint() {
         var text = ""
         if let s = shownState, controlsActive {
-            if s.isBreak { text = "Place the cue ball · pull POWER down to break" }
+            if s.isBreak { text = "Place the cue ball · pull Power down to break" }
             else if R.isOnEight(s.turn, s) && calledPocket == nil { text = "Tap a pocket to call the 8" }
-            else if R.isOnEight(s.turn, s) { text = "Pull POWER down to shoot the 8" }
+            else if R.isOnEight(s.turn, s) { text = "Pull Power down to shoot the 8" }
             else if s.bih != 0 { text = "Ball in hand · drag the cue ball" }
-            else { text = "Drag the table to aim · pull POWER to shoot" }
+            else { text = "Drag the table to aim · pull Power to shoot" }
         }
         guard text != hintText else { return }
         hintText = text
@@ -651,19 +658,19 @@ final class EightBallStage: GameStage<EightBallRules> {
             hintNode.run(.fadeOut(withDuration: 0.15))
             return
         }
-        let tex = Art.pill(text, fontSize: 12.5, color: UIColor(hex: 0x3A2C80))
+        let tex = Art.pill(text, fontSize: 12, dot: nil, textColor: UIColor(white: 1, alpha: 0.82))
         hintNode.texture = tex
         hintNode.size = tex.size()
         hintNode.alpha = 0
-        hintNode.setScale(0.9)
-        hintNode.run(.group([.fadeIn(withDuration: 0.2), .scale(to: 1, duration: 0.2)]))
+        hintNode.setScale(0.96)
+        hintNode.run(.group([.fadeIn(withDuration: 0.25), Motion.springScale(to: 1, duration: 0.5, damping: 0.85)]))
     }
 
     private func updateTrays(_ s: R.State) {
         for seat in 0..<2 {
             let tray = trays[seat]
             tray.removeAllChildren()
-            let d: CGFloat = 15, gap: CGFloat = 2.5, pad: CGFloat = 6
+            let d: CGFloat = 14, gap: CGFloat = 3, pad: CGFloat = 6
             let w = pad * 2 + d * 8 + gap * 7, h: CGFloat = 22
             let shooting = s.result == nil && s.turn == seat
             let back = SKSpriteNode(texture: Art.trayBack(size: CGSize(width: w, height: h), accent: shooting ? color(for: seat) : nil))
@@ -673,10 +680,8 @@ final class EightBallStage: GameStage<EightBallRules> {
             tray.addChild(back)
             let g = s.group[seat]
             if g == 0 {
-                let l = SKLabelNode(text: "OPEN TABLE")
-                l.fontName = Theme.skFontName(.heavy)
-                l.fontSize = 10
-                l.fontColor = UIColor(white: 1, alpha: 0.55)
+                let l = SKLabelNode()
+                l.attributedText = Theme.label("Open table", size: 9.5, color: UIColor(white: 1, alpha: 0.55))
                 l.verticalAlignmentMode = .center
                 l.position = back.position
                 l.zPosition = 1
@@ -693,11 +698,12 @@ final class EightBallStage: GameStage<EightBallRules> {
                 node.zPosition = 2
                 if b == 8 && !cleared { node.alpha = 0.3 }
                 if b == 8 && cleared && s.on[b] && s.result == nil {
-                    let glow = SKSpriteNode(texture: Art.glow(diameter: 30, color: Theme.gold, key: "tray8"))
-                    glow.size = CGSize(width: 30, height: 30)
+                    let glow = SKSpriteNode(texture: Art.glow(diameter: 28, color: D.gold, key: "tray8"))
+                    glow.size = CGSize(width: 28, height: 28)
                     glow.position = node.position
                     glow.zPosition = 1
-                    glow.run(.repeatForever(.sequence([.fadeAlpha(to: 0.3, duration: 0.5), .fadeAlpha(to: 1, duration: 0.5)])))
+                    glow.run(.repeatForever(.sequence([Self.eased(.fadeAlpha(to: 0.35, duration: 0.9)),
+                                                       Self.eased(.fadeAlpha(to: 1, duration: 0.9))])))
                     tray.addChild(glow)
                 }
                 tray.addChild(node)
@@ -772,7 +778,7 @@ final class EightBallStage: GameStage<EightBallRules> {
                 self.updateGuide(visible: true)
                 self.updateCallMark(move.k != nil)
                 self.cueNode.run(.fadeIn(withDuration: 0.15))
-                self.cueShadow.run(.fadeAlpha(to: 0.32, duration: 0.15))
+                self.cueShadow.run(.fadeAlpha(to: Self.cueShadowAlpha, duration: 0.15))
             })
             steps.append(.wait(forDuration: 0.3))
             steps.append(pullAction(from: 0, to: targetPull, duration: 0.5))
@@ -781,7 +787,7 @@ final class EightBallStage: GameStage<EightBallRules> {
             cueNode.isHidden = false
             cueShadow.isHidden = false
             cueNode.alpha = 1
-            cueShadow.alpha = 0.32
+            cueShadow.alpha = Self.cueShadowAlpha
             guideLayer.isHidden = true
         }
         steps.append(strikeAction(from: windup ? targetPull : cuePull))
@@ -796,10 +802,9 @@ final class EightBallStage: GameStage<EightBallRules> {
             self.cueShadow.run(.sequence([.wait(forDuration: 0.05), .fadeOut(withDuration: 0.3)]))
             if before.isBreak {
                 self.haptic(.heavy)
-                self.shake(amount: 5)
+                self.shake(amount: 2)          // a gentle nudge, never screen-shaking chaos
             } else {
                 self.haptic(move.p > 650 ? .heavy : .medium)
-                if move.p > 850 { self.shake(amount: 2.5) }
             }
             self.playback = Playback(outcome: outcome, t: 0, rate: isReplay ? 1.15 : 1, before: before, after: after,
                                      nextEvent: 0, prev: start, completion: completion)
@@ -869,7 +874,7 @@ final class EightBallStage: GameStage<EightBallRules> {
             if e.speed > 1.6 {
                 let pa = balls[e.a].position, pb = balls[e.b].position
                 flash(at: CGPoint(x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2),
-                      size: ballD * (1.2 + CGFloat(min(e.speed, 6)) * 0.25), alpha: min(0.9, CGFloat(e.speed) * 0.15))
+                      size: ballD * (1.1 + CGFloat(min(e.speed, 6)) * 0.15), alpha: min(0.4, CGFloat(e.speed) * 0.08))
             }
         case .cushion:
             if e.speed > 1.4 && e.t - lastClickT > 0.08 {
@@ -894,19 +899,21 @@ final class EightBallStage: GameStage<EightBallRules> {
             let g = before.group[before.turn]
             return g == 0 || R.inGroup(n, g)
         }()
-        let color: UIColor = n == 0 ? Theme.danger : (n == 8 ? Theme.gold : EightBallArt.color(n).shade(0.2))
+        let color: UIColor = n == 0 ? D.rose : (n == 8 ? D.gold : EightBallArt.color(n).shade(0.15))
         burst(at: hole, color: color, big: n == 8 || mine)
         if n != 0 {
-            let icon = SKSpriteNode(texture: Art.trayBall(n, diameter: 20))
-            icon.size = CGSize(width: 20, height: 20)
+            let icon = SKSpriteNode(texture: Art.trayBall(n, diameter: 18))
+            icon.size = CGSize(width: 18, height: 18)
             let inward = T.pocketAxis[k] * -1
-            icon.position = CGPoint(x: hole.x + CGFloat(inward.x) * 34, y: hole.y + CGFloat(inward.y) * 34)
+            icon.position = CGPoint(x: hole.x + CGFloat(inward.x) * 32, y: hole.y + CGFloat(inward.y) * 32)
             icon.zPosition = 2
-            icon.setScale(0.2)
+            icon.alpha = 0
+            icon.setScale(0.6)
             fxLayer.addChild(icon)
-            icon.run(.sequence([.scale(to: 1.25, duration: 0.12), .scale(to: 1, duration: 0.08),
-                                .group([.moveBy(x: 0, y: 16, duration: 0.6),
-                                        .sequence([.wait(forDuration: 0.3), .fadeOut(withDuration: 0.3)])]),
+            let rise = SKAction.moveBy(x: 0, y: 12, duration: 0.9)
+            rise.timingMode = .easeOut
+            icon.run(.sequence([.group([.fadeIn(withDuration: 0.15), Motion.springScale(to: 1, duration: 0.45, damping: 0.6)]),
+                                .group([rise, .sequence([.wait(forDuration: 0.4), .fadeOut(withDuration: 0.5)])]),
                                 .removeFromParent()]))
         }
     }
@@ -952,72 +959,71 @@ final class EightBallStage: GameStage<EightBallRules> {
 
     private func showRecap(_ s: R.State) {
         guard let r = s.last else { return }
+        // Small, calm glass pills: (text, status dot, font size).
         var pills: [(String, UIColor, CGFloat)] = []
-        if let foul = r.foul { pills.append(("FOUL · \(foul)", Theme.danger, 18)) }
+        if let foul = r.foul { pills.append(("Foul · \(foul)", D.rose, 15)) }
         if let note = r.note {
             let good = note == "8 ball sunk!" || note == "Solids!" || note == "Stripes!" || note == "8 re-spotted"
-            pills.append((note, good ? Theme.gold : Theme.danger, note == "8 ball sunk!" ? 24 : 20))
+            let text = note.hasSuffix("!") && note != "8 ball sunk!" ? String(note.dropLast()) : note
+            pills.append((text, good ? (note == "8 ball sunk!" ? D.gold : D.mint) : D.rose, note == "8 ball sunk!" ? 18 : 15))
         } else if r.foul == nil && r.continued && !r.potted.isEmpty {
-            let words = ["Nice shot!", "Great pot!", "Clean!", "Smooth!"]
-            let text = r.potted.count >= 3 ? "Triple!" : (r.potted.count == 2 ? "Double!" : words[s.shots % words.count])
-            pills.append((text, UIColor(hex: 0x8A5CF6), 20))   // violet: reads on the green felt
+            let words = ["Nice shot", "Clean pot", "Smooth", "Lovely"]
+            let text = r.potted.count >= 3 ? "Triple" : (r.potted.count == 2 ? "Double" : words[s.shots % words.count])
+            pills.append((text, D.mint, 15))
         }
         if r.foul != nil, s.result == nil, s.bih != 0 {
             let name = s.turn < playerNames.count ? playerNames[s.turn] : "Opponent"
-            pills.append(("\(name): ball in hand", UIColor(hex: 0x5A46B8), 13))
+            pills.append(("Ball in hand · \(name)", color(for: s.turn), 12))
         }
         var y = tableCenter.y + tableSize.height * 0.06
         for (i, p) in pills.enumerated() {
-            popup(p.0, color: p.1, size: p.2, at: CGPoint(x: tableCenter.x, y: y), delay: Double(i) * 0.12)
-            y -= p.2 * 2.2
+            popup(p.0, color: p.1, size: p.2, at: CGPoint(x: tableCenter.x, y: y), delay: Double(i) * 0.1)
+            y -= p.2 * 2.6
         }
-        if r.note == "8 ball sunk!" { confetti() }
+        if r.note == "8 ball sunk!" { celebrate() }
     }
 
+    /// A small glass pill that springs in, rests, then drifts up and fades (DESIGN §5 entrances / exits).
     private func popup(_ text: String, color: UIColor, size: CGFloat, at p: CGPoint, delay: Double) {
-        let tex = Art.pill(text, fontSize: size, color: color)
+        let tex = Art.pill(text, fontSize: size, dot: color, strong: true)
         let n = SKSpriteNode(texture: tex)
         n.size = tex.size()
-        n.position = p
-        n.setScale(0.3)
+        n.position = CGPoint(x: p.x, y: p.y - 10)
+        n.setScale(0.94)
         n.alpha = 0
         popupLayer.addChild(n)
-        let pop = SKAction.sequence([.group([.fadeIn(withDuration: 0.1), .scale(to: 1.12, duration: 0.14)]), .scale(to: 1, duration: 0.08)])
-        n.run(.sequence([.wait(forDuration: delay), pop, .wait(forDuration: 1.3),
-                         .group([.moveBy(x: 0, y: 24, duration: 0.35), .fadeOut(withDuration: 0.35)]), .removeFromParent()]))
+        let rise = SKAction.moveBy(x: 0, y: 10, duration: 0.5)
+        rise.timingMode = .easeOut
+        let exitRise = SKAction.moveBy(x: 0, y: 8, duration: 0.3)
+        exitRise.timingMode = .easeIn
+        n.run(.sequence([.wait(forDuration: delay),
+                         .group([.fadeIn(withDuration: 0.2), rise, Motion.springScale(to: 1, duration: 0.5, damping: 0.7)]),
+                         .wait(forDuration: 1.4),
+                         .group([exitRise, .fadeOut(withDuration: 0.3), .scale(to: 0.98, duration: 0.3)]), .removeFromParent()]))
     }
 
     private func flashReplayTag() {
-        let tex = Art.pill("REPLAY", fontSize: 11, color: UIColor(hex: 0x5A46B8))
+        let tex = Art.pill("Replay", fontSize: 11, dot: D.sky)
         let n = SKSpriteNode(texture: tex)
         n.size = tex.size()
         n.position = hintNode.position     // the hint row is empty while a shot plays
         n.alpha = 0
         popupLayer.addChild(n)
-        n.run(.sequence([.fadeAlpha(to: 0.9, duration: 0.2), .wait(forDuration: 1.6), .fadeOut(withDuration: 0.4), .removeFromParent()]))
+        n.run(.sequence([.fadeIn(withDuration: 0.25), .wait(forDuration: 1.6), .fadeOut(withDuration: 0.4), .removeFromParent()]))
     }
 
+    /// Pocket moment: a thin ring opening up + a few small dots (palette colors).
     private func burst(at p: CGPoint, color: UIColor, big: Bool) {
-        let ring = SKSpriteNode(texture: Art.ring(diameter: 40, color: color, width: 3, key: "burst-\(color.ebHexKey)"))
+        let ring = SKSpriteNode(texture: Art.ring(diameter: 40, color: color.withAlphaComponent(0.9), width: 1.5, key: "burst"))
         ring.size = CGSize(width: 48, height: 48)
         ring.position = p
-        ring.setScale(0.3)
+        ring.setScale(0.35)
         fxLayer.addChild(ring)
-        ring.run(.sequence([.group([.scale(to: big ? 1.5 : 1.1, duration: 0.35), .fadeOut(withDuration: 0.35)]), .removeFromParent()]))
-        let count = big ? 12 : 7
-        for i in 0..<count {
-            let s = SKSpriteNode(texture: Art.spark)
-            s.size = CGSize(width: 7, height: 7)
-            s.color = color
-            s.colorBlendFactor = 0.6
-            s.position = p
-            fxLayer.addChild(s)
-            let a = CGFloat(i) / CGFloat(count) * 2 * .pi + CGFloat.random(in: -0.3...0.3)
-            let r = CGFloat.random(in: 18...(big ? 40 : 28))
-            let mv = SKAction.moveBy(x: cos(a) * r, y: sin(a) * r, duration: 0.45)
-            mv.timingMode = .easeOut
-            s.run(.sequence([.group([mv, .fadeOut(withDuration: 0.45), .scale(to: 0.3, duration: 0.45)]), .removeFromParent()]))
-        }
+        let grow = SKAction.scale(to: big ? 1.25 : 0.95, duration: 0.45)
+        grow.timingMode = .easeOut
+        ring.run(.sequence([.group([grow, .fadeOut(withDuration: 0.45)]), .removeFromParent()]))
+        Motion.burst(at: p, in: fxLayer, colors: [color, D.glow], count: big ? 14 : 8, radius: big ? 34 : 24,
+                     dotSize: 2.2, zPosition: 1)
     }
 
     private func flash(at p: CGPoint, size: CGFloat, alpha: CGFloat) {
@@ -1027,7 +1033,7 @@ final class EightBallStage: GameStage<EightBallRules> {
         s.alpha = alpha
         s.blendMode = .add
         fxLayer.addChild(s)
-        s.run(.sequence([.group([.scale(to: 1.6, duration: 0.15), .fadeOut(withDuration: 0.15)]), .removeFromParent()]))
+        s.run(.sequence([.group([.scale(to: 1.4, duration: 0.18), .fadeOut(withDuration: 0.18)]), .removeFromParent()]))
     }
 
     private func shake(amount: CGFloat) {
@@ -1043,22 +1049,36 @@ final class EightBallStage: GameStage<EightBallRules> {
         world.run(.sequence(seq), withKey: "shake")
     }
 
-    private func confetti() {
-        let colors: [UIColor] = [Theme.gold, Theme.go, UIColor(hex: 0x38B6FF), UIColor(hex: 0xFF5FB4), .white]
-        for i in 0..<60 {
-            let s = SKSpriteNode(color: colors[i % colors.count], size: CGSize(width: 5, height: 9))
-            s.position = CGPoint(x: tableCenter.x + CGFloat.random(in: -tableSize.width / 2...tableSize.width / 2),
-                                 y: tableCenter.y + tableSize.height / 2 + 20)
-            s.zRotation = CGFloat.random(in: 0...(2 * .pi))
-            popupLayer.addChild(s)
-            let fall = SKAction.moveBy(x: CGFloat.random(in: -60...60), y: -tableSize.height * CGFloat.random(in: 0.6...1.0),
-                                       duration: Double.random(in: 1.4...2.4))
-            fall.timingMode = .easeIn
-            s.run(.sequence([.wait(forDuration: Double.random(in: 0...0.5)),
-                             .group([fall, .rotate(byAngle: CGFloat.random(in: -8...8), duration: 2),
-                                     .sequence([.wait(forDuration: 1.2), .fadeOut(withDuration: 0.6)])]),
-                             .removeFromParent()]))
+    /// Win moment: a soft glow over the table and two small palette bursts (no confetti storm).
+    private func celebrate() {
+        let glow = SKSpriteNode(texture: Art.glow(diameter: 200, color: D.glow, key: "win"))
+        glow.size = CGSize(width: tableSize.width * 1.2, height: tableSize.width * 1.2)
+        glow.position = CGPoint(x: tableCenter.x, y: tableCenter.y + tableSize.height * 0.06)
+        glow.alpha = 0
+        glow.zPosition = -2
+        popupLayer.addChild(glow)
+        glow.run(.sequence([.fadeAlpha(to: 0.45, duration: 0.4), .wait(forDuration: 0.6), .fadeOut(withDuration: 1.2), .removeFromParent()]))
+        let colors = [D.gold, D.mint, D.glow, D.sky, D.coral]
+        Motion.burst(at: CGPoint(x: tableCenter.x, y: tableCenter.y + tableSize.height * 0.06), in: popupLayer, colors: colors,
+                     count: 36, radius: tableSize.width * 0.42, dotSize: 3.2, zPosition: -1)
+        run(.wait(forDuration: 0.25)) { [weak self] in
+            guard let self else { return }
+            Motion.burst(at: CGPoint(x: self.tableCenter.x, y: self.tableCenter.y + self.tableSize.height * 0.06), in: self.popupLayer,
+                         colors: colors, count: 24, radius: self.tableSize.width * 0.28, dotSize: 2.4, zPosition: -1)
         }
+    }
+
+    /// Ease-in-out version of an action (calm idle pulses).
+    private static func eased(_ a: SKAction) -> SKAction {
+        a.timingMode = .easeInEaseOut
+        return a
+    }
+
+    private static let cueShadowAlpha: CGFloat = 0.2
+
+    /// Small uppercase tracked SF Pro label for the control column.
+    private func setTitle(_ l: SKLabelNode, _ text: String, color: UIColor? = nil) {
+        l.attributedText = Theme.label(text, size: 9, color: color ?? UIColor(white: 1, alpha: 0.62))
     }
 
     // MARK: Touches
@@ -1083,7 +1103,16 @@ final class EightBallStage: GameStage<EightBallRules> {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let t = activeTouch, touches.contains(t) else { return }
         activeTouch = nil
-        if case .power = drag { pull = 0; cuePull = 0 }
+        // A cancelled touch (e.g. the system took the gesture) never fires a shot and never loses the aim:
+        // power drops back to zero, an unfinished ball-in-hand drag snaps back to the last legal spot.
+        switch drag {
+        case .power?:
+            pull = 0; cuePull = 0
+        case .place?:
+            if !placementOK { placement = lastGoodPlacement; placementOK = true }
+        default:
+            break
+        }
         drag = nil
         refreshControls()
     }
@@ -1134,7 +1163,7 @@ final class EightBallStage: GameStage<EightBallRules> {
         guard let d = drag, controlsActive, let s = shownState else { return }
         switch d {
         case .power(let startY):
-            let travel = powerRect.height - 30
+            let travel = powerTravel
             pull = max(0, min(1, (startY - p.y) / travel))
             cuePull = pull
             let tick = Int(pull * 20)
@@ -1230,13 +1259,13 @@ final class EightBallStage: GameStage<EightBallRules> {
         for m in pocketMarks where !m.isHidden {
             m.run(.sequence([.scale(to: 1.5, duration: 0.1), .scale(to: 1, duration: 0.15)]))
         }
-        popup("Call a pocket first", color: Theme.warning, size: 15, at: tableCenter, delay: 0)
+        popup("Call a pocket first", color: D.gold, size: 14, at: tableCenter, delay: 0)
     }
 
     private func shoot(_ s: R.State) {
         let m = currentMove(s)
         if case .illegal(let why) = R.validate(m, by: s.turn, in: s) {
-            popup(why.prefix(1).uppercased() + why.dropFirst(), color: Theme.warning, size: 15, at: tableCenter, delay: 0)
+            popup(why.prefix(1).uppercased() + why.dropFirst(), color: D.rose, size: 14, at: tableCenter, delay: 0)
             pull = 0; cuePull = 0
             refreshControls()
             return
@@ -1265,11 +1294,13 @@ final class EightBallStage: GameStage<EightBallRules> {
     /// `-eight-ballDemo place`  ball in hand: drag the cue ball over the head string (illegal tint), freeze
     /// `-eight-ballDemo replay` plays a bot break through the replay animation path (windup + guide), visual only
     /// `-eight-ballDemo eight`  local "on the 8" view (visual only): pocket markers, then a scripted pocket tap
+    /// `-eight-ballDemo popups` the recap pills (foul + ball in hand, then a pot, then the win moment), visual only;
+    ///                          `-eight-ballPopup N` freezes on step N (0 foul, 1 pot, 2 win) for a screenshot
     private func runDemoIfRequested() {
         guard let mode = UserDefaults.standard.string(forKey: "eight-ballDemo"), let s = shownState else { return }
         let col = CGPoint(x: powerRect.midX, y: powerRect.maxY - 10)
         func scene(_ v: Vec2) -> CGPoint { convert(scenePoint(v), from: world) }
-        let travel = powerRect.height - 30
+        let travel = powerTravel
         demoScript = []
         switch mode {
         case "aim":
@@ -1328,6 +1359,32 @@ final class EightBallStage: GameStage<EightBallRules> {
                 self.setInputEnabled(false)
                 self.animate(m, by: s.turn, from: s, to: after, isReplay: true) {}
             })]
+        case "popups":
+            let freeze = UserDefaults.standard.object(forKey: "eight-ballPopup") as? Int
+                ?? Int(UserDefaults.standard.string(forKey: "eight-ballPopup") ?? "")
+            let steps: [() -> Void] = [
+                { [weak self] in
+                    guard let self else { return }
+                    self.popup("Foul · Scratch", color: D.rose, size: 15, at: CGPoint(x: self.tableCenter.x, y: self.tableCenter.y + self.tableSize.height * 0.06), delay: 0)
+                    self.popup("Ball in hand · \(self.playerNames.last ?? "Friend")", color: self.color(for: 1), size: 12,
+                               at: CGPoint(x: self.tableCenter.x, y: self.tableCenter.y + self.tableSize.height * 0.06 - 39), delay: 0.1)
+                },
+                { [weak self] in
+                    guard let self else { return }
+                    self.popup("Nice shot", color: D.mint, size: 15, at: CGPoint(x: self.tableCenter.x, y: self.tableCenter.y + self.tableSize.height * 0.06), delay: 0)
+                },
+                { [weak self] in
+                    guard let self else { return }
+                    self.popup("8 ball sunk!", color: D.gold, size: 18, at: CGPoint(x: self.tableCenter.x, y: self.tableCenter.y + self.tableSize.height * 0.06), delay: 0)
+                    self.celebrate()
+                },
+            ]
+            if let f = freeze, steps.indices.contains(f) {
+                popupLayer.speed = 1
+                demoScript = [(0.8, steps[f]), (0.45, { [weak self] in self?.popupLayer.speed = 0 })]
+            } else {
+                demoScript = steps.map { (1.2, $0) }
+            }
         case "eight":
             var v = s
             v.isBreak = false

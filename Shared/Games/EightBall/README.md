@@ -14,7 +14,7 @@ then call a pocket and sink the 8.
 | `EightBallGame.swift` | plugin descriptor, icon, flat ball art (trays, icon) |
 | `EightBallStage.swift` | SpriteKit stage: layout, controls, guide, playback, effects, DEBUG demo flags |
 | `EightBallStageArt.swift` | code-drawn, cached textures (room, table, cue, controls, pills, trays) |
-| `EightBallBallNode.swift` | a ball = sprite + fragment shader (lit sphere whose stripe/number roll) + shadow |
+| `EightBallBallNode.swift` | a ball = sprite + fragment shader (flat ball, one soft shade; stripe/number roll) + shadow |
 | `Tests/EightBallTests.swift` | 20 tests incl. a FROZEN golden break |
 
 ## Rules as implemented
@@ -78,6 +78,9 @@ Shots last ~2-4 s (median bot shot 2.4 s, break 3-4 s). `-O` and `-Onone` give b
   wheel turns 0.0012 rad (0.07°) per point with selection ticks.
 - **Power**: drag the **POWER** bar down from anywhere on it (the cue pulls back with it), release to shoot.
   p = round(u^1.6 · 1000) (fine control at low power); releasing under 3 % cancels. Ticks every 5 %.
+  Knob travel is capped at 250 pt (full power is never a very long pull-down — inside iMessage a long downward drag
+  can also start Messages' swipe-to-collapse). A cancelled touch never shoots and never changes the aim: power drops
+  to 0, an unfinished ball-in-hand drag snaps back to the last legal spot.
 - **Spin**: drag on the **SPIN** cue ball: dot up = follow, down = draw, steps of 10 (±10 snaps to center).
   Resets to center every turn. Replays show the friend's spin on the dot.
 - **Ball in hand**: drag the cue ball (touch within ~2 ball diameters). Green ring = legal, red = illegal (snaps back
@@ -95,9 +98,16 @@ Shots last ~2-4 s (median bot shot 2.4 s, break 3-4 s). `-O` and `-Onone` give b
 enforces bit-identity) — and plays the 60 fps frames at real time × `speed` (Skip) × 1.15 for replays. Live shots
 strike from the already pulled-back cue; replays (and Lab autoplay) get the full windup: cue ball slides to the
 placement, cue + guide fade in, pull back to the move's power, strike. Events drive the juice: pocket = drop into the
-hole + spark burst + ball badge + haptic, hard ball hits = flash + light haptic, rails = soft haptic, break / hard
-shots shake the table. The recap pills show FOUL · reason / group claimed / "8 ball sunk!" / "Nice shot!" / "Double!" /
-"<name>: ball in hand"; confetti on a win.
+hole + thin ring + small dot burst + ball badge + haptic, hard ball hits = soft flash + light haptic, rails = soft
+haptic, the break gives the table a gentle 2 pt nudge. The recap pills are small glass pills with a status dot:
+"Foul · reason" / "Solids" / "Stripes" / "8 ball sunk!" / "Nice shot" / "Double" / "Ball in hand · <name>"; a win gets a
+warm glow + two small palette bursts.
+
+## Look ("Dusk & calm", docs/DESIGN.md)
+Dim dusk room (deep gradient + one warm lamp glow), flat dark-walnut rails with small warm diamonds, teal felt with
+an elliptical lamp vignette (no cloth texture), pockets = plain dark circles, flat balls (one soft shade, no gloss,
+SF Pro numbers), slim flat cue, thin guide + ghost outline, frosted-glass controls / trays / pills with tracked SF Pro
+labels. Palette tokens: `EightBallStageArt` (felt/wood/glass) + `EightBallArt.colors` (balls) + `Theme.Dusk`.
 
 ## Bot
 Ghost-ball shot finder over every (target, pocket) pair: cut angle (cos ≥ 0.25), pocket acceptance angle, clear cue
@@ -125,5 +135,7 @@ random kitchen spot, at the apex, p 900-1000 with draw. 40-match contract run: w
 - `-eight-ballDemo place` ball in hand on the break dragged past the head string (red ring)
 - `-eight-ballDemo eight` visual-only "on the 8": pocket rings, scripted call of pocket 5
 - `-eight-ballDemo replay` a bot break through the replay animation path
+- `-eight-ballDemo popups` the recap pills (foul + ball in hand, a pot, the win moment); add `-eight-ballPopup N`
+  (0 / 1 / 2) to freeze on one for a screenshot
 - `-eight-ballLayout se|imsg` lay out inside a simulated iPhone SE play area (375 x 547) or the SE inside the
   iMessage expanded view (375 x 491)
