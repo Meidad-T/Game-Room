@@ -389,6 +389,7 @@ final class CupPongStage: GameStage<CupPongRules> {
                 self.updatePips(results, next: nil)
                 self.celebrate(after)
             } else if turnOver {
+                self.rerack(to: after.racks[owner])
                 self.updatePips(results, next: nil)
             } else {
                 self.rerack(to: after.racks[owner])
