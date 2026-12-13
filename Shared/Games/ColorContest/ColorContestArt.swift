@@ -13,6 +13,12 @@ enum ColorContestArt {
 
     static func background(size: CGSize) -> SKTexture {
         GameArt.texture("cc-bg", size: size, scale: 1) { ctx, rect in
+            if Theme.isDay {
+                // Clean, very light gray so the target color pops (DESIGN §8).
+                GameArt.linearGradient(ctx, in: rect, colors: [UIColor(hex: 0xF4F5F8), UIColor(hex: 0xECEEF3)],
+                                       locations: [0, 1], start: CGPoint(x: rect.midX, y: 0), end: CGPoint(x: rect.midX, y: rect.height))
+                return
+            }
             GameArt.linearGradient(ctx, in: rect, colors: [Theme.Dusk.skyTop, UIColor(hex: 0x1C1A3C), Theme.Dusk.skyMid],
                                    locations: [0, 0.55, 1], start: CGPoint(x: rect.midX, y: 0), end: CGPoint(x: rect.midX, y: rect.height))
             FlatArt.glow(ctx, center: CGPoint(x: rect.midX, y: rect.height * 1.02), radius: rect.width * 0.9,
@@ -43,14 +49,15 @@ enum ColorContestArt {
 
     /// Glass card (ink @ 55% + hairline), continuous-ish corners.
     static func card(size: CGSize, radius: CGFloat = 24, alpha: CGFloat = 0.55) -> SKTexture {
-        let fill = Theme.Dusk.ink.withAlphaComponent(alpha)
+        let day = Theme.isDay
+        let fill = day ? UIColor(hex: 0xF2F2F7) : Theme.Dusk.ink.withAlphaComponent(alpha)
         return GameArt.texture("cc-card-\(radius)-\(alpha)", size: size) { ctx, rect in
             let p = UIBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), cornerRadius: radius)
             ctx.addPath(p.cgPath)
             ctx.setFillColor(fill.cgColor)
             ctx.fillPath()
             ctx.addPath(p.cgPath)
-            ctx.setStrokeColor(UIColor(white: 1, alpha: 0.12).cgColor)
+            ctx.setStrokeColor(day ? UIColor(white: 0, alpha: 0.06).cgColor : UIColor(white: 1, alpha: 0.12).cgColor)
             ctx.setLineWidth(1)
             ctx.strokePath()
         }
@@ -61,11 +68,12 @@ enum ColorContestArt {
         GameArt.texture("cc-pill-\(primary)", size: size) { ctx, rect in
             let p = UIBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), cornerRadius: rect.height / 2)
             ctx.addPath(p.cgPath)
-            ctx.setFillColor(primary ? UIColor.white.cgColor : UIColor(white: 1, alpha: 0.12).cgColor)
+            let day = Theme.isDay
+            ctx.setFillColor(primary ? Theme.P.primary.cgColor : (day ? UIColor(white: 0, alpha: 0.05) : UIColor(white: 1, alpha: 0.12)).cgColor)
             ctx.fillPath()
             if !primary {
                 ctx.addPath(p.cgPath)
-                ctx.setStrokeColor(UIColor(white: 1, alpha: 0.16).cgColor)
+                ctx.setStrokeColor((day ? UIColor(white: 0, alpha: 0.08) : UIColor(white: 1, alpha: 0.16)).cgColor)
                 ctx.setLineWidth(1)
                 ctx.strokePath()
             }
@@ -88,10 +96,11 @@ enum ColorContestArt {
             let r = rect.insetBy(dx: 2, dy: 2)
             let frame = UIBezierPath(roundedRect: r, cornerRadius: r.height * 0.2)
             ctx.addPath(frame.cgPath)
-            ctx.setStrokeColor(UIColor(white: 1, alpha: 0.85).cgColor)
+            let ink = Theme.isDay ? UIColor(hex: 0x1C1C1E, alpha: 0.6) : UIColor(white: 1, alpha: 0.85)
+            ctx.setStrokeColor(ink.cgColor)
             ctx.setLineWidth(2.5)
             ctx.strokePath()
-            ctx.setFillColor(UIColor(white: 1, alpha: 0.85).cgColor)
+            ctx.setFillColor(ink.cgColor)
             ctx.fillEllipse(in: CGRect(x: r.minX + r.width * 0.62, y: r.minY + r.height * 0.18, width: r.width * 0.16, height: r.width * 0.16))
             ctx.move(to: CGPoint(x: r.minX + r.width * 0.14, y: r.maxY - r.height * 0.2))
             ctx.addLine(to: CGPoint(x: r.minX + r.width * 0.4, y: r.minY + r.height * 0.42))
@@ -111,7 +120,7 @@ final class ColorContestLabel: SKLabelNode {
     var kern: CGFloat
     var string: String = "" { didSet { if string != oldValue { refresh() } } }
 
-    init(_ text: String = "", font: UIFont, color: UIColor = .white, kern: CGFloat = 0) {
+    init(_ text: String = "", font: UIFont, color: UIColor = Theme.P.text, kern: CGFloat = 0) {
         uiFont = font
         uiColor = color
         self.kern = kern
@@ -136,7 +145,7 @@ final class ColorContestLabel: SKLabelNode {
 
     /// Small uppercase tracked label (DESIGN §3).
     static func caps(_ text: String, size: CGFloat = 12, alpha: CGFloat = 0.7) -> ColorContestLabel {
-        ColorContestLabel(text.uppercased(), font: Theme.pro(size, .semibold), color: UIColor(white: 1, alpha: alpha), kern: size * 0.14)
+        ColorContestLabel(text.uppercased(), font: Theme.pro(size, .semibold), color: Theme.P.text.withAlphaComponent(alpha), kern: size * 0.14)
     }
 }
 
@@ -261,6 +270,128 @@ final class ColorContestDotGrid: SKNode {
             let band = max(0, 1 - abs(w - diagonal[i]) / 0.12)
             dots[i].alpha = 0.22 + 0.5 * CGFloat(band)
             dots[i].setScale(baseScale * (0.62 + 0.25 * CGFloat(band)))
+        }
+    }
+}
+
+// MARK: - Header badge, sheet, buttons, time-up face
+
+extension ColorContestArt {
+    /// Closed pebble / sticker outline: a soft superellipse with a few gentle bulges (seeded per color), sampled
+    /// clockwise from the top center, fitted into a `w` x `h` box centered on the origin (SpriteKit y-up).
+    static func blob(width w: CGFloat, height h: CGFloat, seed: UInt32, count n: Int = 180) -> [CGPoint] {
+        var s = (seed &* 2_654_435_761) | 1
+        func rnd() -> CGFloat { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return CGFloat(s % 10_000) / 10_000 }
+        let p1 = rnd() * 2 * .pi, p2 = rnd() * 2 * .pi, p3 = rnd() * 2 * .pi
+        let a1: CGFloat = 0.03, a2: CGFloat = 0.045 + 0.02 * rnd(), a3: CGFloat = 0.016
+        let e: CGFloat = 2 / 2.8
+        var pts: [CGPoint] = []
+        pts.reserveCapacity(n)
+        var mx: CGFloat = 0.001, my: CGFloat = 0.001
+        for i in 0..<n {
+            let t = CGFloat.pi / 2 - 2 * .pi * CGFloat(i) / CGFloat(n)
+            let c = cos(t), sn = sin(t)
+            let bx = (c < 0 ? -1 : 1) * pow(abs(c), e), by = (sn < 0 ? -1 : 1) * pow(abs(sn), e)
+            let r = 1 + a1 * sin(2 * t + p1) + a2 * sin(3 * t + p2) + a3 * sin(5 * t + p3)
+            let p = CGPoint(x: bx * r, y: by * r)
+            mx = max(mx, abs(p.x)); my = max(my, abs(p.y))
+            pts.append(p)
+        }
+        return pts.map { CGPoint(x: $0.x / mx * w / 2, y: $0.y / my * h / 2) }
+    }
+
+    /// Offsets a clockwise (y-up) closed outline outward by `d`.
+    static func offset(_ pts: [CGPoint], by d: CGFloat) -> [CGPoint] {
+        let n = pts.count
+        guard n > 2 else { return pts }
+        return (0..<n).map { i in
+            let a = pts[(i + n - 1) % n], b = pts[(i + 1) % n]
+            let tx = b.x - a.x, ty = b.y - a.y, l = max(0.0001, (tx * tx + ty * ty).squareRoot())
+            return CGPoint(x: pts[i].x - ty / l * d, y: pts[i].y + tx / l * d)
+        }
+    }
+
+    static func closedPath(_ pts: [CGPoint]) -> CGPath {
+        let p = CGMutablePath()
+        guard let f = pts.first else { return p }
+        p.move(to: f)
+        for q in pts.dropFirst() { p.addLine(to: q) }
+        p.closeSubpath()
+        return p
+    }
+
+    /// Extra transparent space above the sheet (its soft top shadow).
+    static let sheetShadow: CGFloat = 18
+
+    /// Bottom sheet with rounded top corners (size includes `sheetShadow` on top; the bottom runs off-screen).
+    static func sheet(size: CGSize, radius: CGFloat = 26) -> SKTexture {
+        GameArt.texture("cc-sheet-\(radius)", size: size) { ctx, rect in
+            let r = CGRect(x: 0, y: sheetShadow, width: rect.width, height: rect.height - sheetShadow + radius)
+            let p = UIBezierPath(roundedRect: r, byRoundingCorners: [.topLeft, .topRight], cornerRadii: CGSize(width: radius, height: radius))
+            if Theme.isDay {
+                ctx.saveGState()
+                ctx.setShadow(offset: .zero, blur: 14, color: UIColor(white: 0, alpha: 0.08).cgColor)
+                ctx.addPath(p.cgPath)
+                ctx.setFillColor(UIColor.white.cgColor)
+                ctx.fillPath()
+                ctx.restoreGState()
+            } else {
+                ctx.addPath(p.cgPath)
+                ctx.setFillColor(UIColor(hex: 0x1A1836, alpha: 0.96).cgColor)
+                ctx.fillPath()
+                ctx.addPath(p.cgPath)
+                ctx.setStrokeColor(UIColor(white: 1, alpha: 0.10).cgColor)
+                ctx.setLineWidth(1)
+                ctx.strokePath()
+            }
+        }
+    }
+
+    /// Flat solid capsule.
+    static func capsule(size: CGSize, color: UIColor, key: String) -> SKTexture {
+        GameArt.texture("cc-cap-\(key)", size: size) { ctx, rect in
+            ctx.addPath(UIBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: rect.height / 2).cgPath)
+            ctx.setFillColor(color.cgColor)
+            ctx.fillPath()
+        }
+    }
+
+    /// SF Symbol as a texture (tinted).
+    static func symbol(_ name: String, pointSize: CGFloat, color: UIColor) -> SKTexture? {
+        let cfg = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+        guard let img = UIImage(systemName: name, withConfiguration: cfg)?.withTintColor(color, renderingMode: .alwaysOriginal) else { return nil }
+        return SKTexture(image: GameArt.image(size: img.size) { _, _ in img.draw(at: .zero) })
+    }
+
+    /// Soft radial glow in any color (active player halo).
+    static func glow(color: UIColor, key: String, side: CGFloat, strength: CGFloat) -> SKTexture {
+        GameArt.texture("cc-glowc-\(key)-\(strength)", size: CGSize(width: side, height: side)) { ctx, rect in
+            FlatArt.glow(ctx, center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2, color: color, strength: strength)
+        }
+    }
+
+    /// A simple flat sad face (time ran out, no photo). Not an emoji: a quiet line drawing.
+    static func sadFace(side: CGFloat) -> SKTexture {
+        GameArt.texture("cc-sad", size: CGSize(width: side, height: side)) { ctx, rect in
+            let ink = Theme.P.text
+            let lw = side * 0.035
+            let r = rect.insetBy(dx: lw, dy: lw)
+            ctx.setFillColor(ink.withAlphaComponent(Theme.isDay ? 0.04 : 0.07).cgColor)
+            ctx.fillEllipse(in: r)
+            ctx.setStrokeColor(ink.withAlphaComponent(0.5).cgColor)
+            ctx.setLineWidth(lw)
+            ctx.strokeEllipse(in: r)
+            let eye = side * 0.075
+            ctx.setFillColor(ink.withAlphaComponent(0.72).cgColor)
+            for dx in [-side * 0.165, side * 0.165] {
+                ctx.fillEllipse(in: CGRect(x: rect.midX + dx - eye / 2, y: rect.minY + side * 0.39 - eye / 2, width: eye, height: eye))
+            }
+            ctx.setStrokeColor(ink.withAlphaComponent(0.72).cgColor)
+            ctx.setLineWidth(side * 0.045)
+            ctx.setLineCap(.round)
+            ctx.addArc(center: CGPoint(x: rect.midX, y: rect.minY + side * 0.82), radius: side * 0.2,
+                       startAngle: -.pi * 0.76, endAngle: -.pi * 0.24, clockwise: false)
+            ctx.strokePath()
         }
     }
 }

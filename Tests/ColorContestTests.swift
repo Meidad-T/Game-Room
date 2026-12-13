@@ -94,7 +94,7 @@ final class ColorContestTests: XCTestCase {
         let good = move(100)
         XCTAssertEqual(R.validate(good, by: 0, in: s), .ok)
         XCTAssertNotEqual(R.validate(good, by: 1, in: s), .ok, "out of turn")
-        for ms in [-1, 46_001, Int.min, Int.max, Int(Int32.max)] {
+        for ms in [-1, 92_001, Int.min, Int.max, Int(Int32.max)] {
             var m = good; m.ms = ms
             XCTAssertNotEqual(R.validate(m, by: 0, in: s), .ok, "ms \(ms)")
         }
@@ -108,7 +108,7 @@ final class ColorContestTests: XCTestCase {
         }
         // Timeout move is legal; bounds are inclusive.
         XCTAssertEqual(R.validate(R.timeoutMove(), by: 0, in: s), .ok)
-        var edge = good; edge.ms = 46_000
+        var edge = good; edge.ms = 92_000
         XCTAssertEqual(R.validate(edge, by: 0, in: s), .ok)
         edge.ms = 0
         XCTAssertEqual(R.validate(edge, by: 0, in: s), .ok)
@@ -268,5 +268,15 @@ final class ColorContestTests: XCTestCase {
         XCTAssertLessThan(score(coffee, "Leaf Green"), 2)
         XCTAssertLessThan(score(park, "Brick Red"), 2)
         XCTAssertLessThan(score(lavender, "Sunset Orange"), 2)
+    }
+
+    func testRoundTimerIs90Seconds() {
+        XCTAssertEqual(R.roundSeconds, 90)
+        XCTAssertGreaterThanOrEqual(R.maxMillis, R.roundSeconds * 1000)
+        XCTAssertLessThanOrEqual(R.maxMillis, 92_000)
+        let s = newState()
+        XCTAssertEqual(R.validate(R.timeoutMove(), by: 0, in: s), .ok, "the 90 s time-out move is legal")
+        var late = move(100); late.ms = R.roundSeconds * 1000 + 1500
+        XCTAssertEqual(R.validate(late, by: 0, in: s), .ok, "a little grace after the clock")
     }
 }
