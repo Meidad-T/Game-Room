@@ -98,8 +98,12 @@ moves during the replay**, so physics games should re-run their deterministic si
 `animate` to get the exact trajectory `apply` computed. If you animate in `update(_:)`, multiply
 dt by `self.speed` (the Skip button speeds replays up).
 
-Useful: `localSeat`, `playerNames`, `color(for: seat)`, `haptic()`, `GameArt` (gradients, spheres,
-cached textures, text), `Theme` (colors, rounded fonts).
+Useful: `localSeat`, `playerNames`, `color(for: seat)`, `haptic()`, `hostViewController` (present system UI such
+as a photo picker), `GameArt` (gradients, cached textures, text), `Theme` + `Theme.Dusk` (palette, fonts),
+`FlatArt` (sky, glow, stars, hills, trees, skyline, string lights, flat balls), `Motion` (springs, pops, eased
+counters, particle bursts) and `FlickTracker` (robust flick-to-throw input that survives Messages stealing touches).
+
+**Look and feel: follow `docs/DESIGN.md` ("Dusk & calm": flat, layered, sleek — no glossy 3D, no cartoon).**
 
 All art is drawn in code (CoreGraphics → `GameArt.texture`). No image files needed.
 

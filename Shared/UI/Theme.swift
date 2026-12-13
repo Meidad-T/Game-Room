@@ -3,10 +3,10 @@ import SpriteKit
 
 /// Game Room's shared look. Games may use these so the whole room feels like one product.
 public enum Theme {
-    public static let backgroundTop = UIColor(hex: 0x33206B)
-    public static let backgroundBottom = UIColor(hex: 0x150D33)
-    public static let panel = UIColor(hex: 0x241A52)
-    public static let panelEdge = UIColor(hex: 0x4B3A93)
+    public static let backgroundTop = UIColor(hex: 0x2A2452)
+    public static let backgroundBottom = UIColor(hex: 0x12122A)
+    public static let panel = UIColor(hex: 0x1B1938)
+    public static let panelEdge = UIColor(white: 1, alpha: 0.12)
     public static let text = UIColor.white
     public static let textDim = UIColor(white: 1, alpha: 0.65)
     public static let go = UIColor(hex: 0x2BD67B)
@@ -16,7 +16,7 @@ public enum Theme {
     public static let warning = UIColor(hex: 0xFFB020)
 
     /// Player colors by seat (seat 0 = coral, seat 1 = sky blue, ...).
-    public static let seatColors: [UIColor] = [UIColor(hex: 0xFF6B4A), UIColor(hex: 0x38B6FF),
+    public static let seatColors: [UIColor] = [UIColor(hex: 0xFF8A6B), UIColor(hex: 0x7CC6FF),
                                                UIColor(hex: 0x8BE04E), UIColor(hex: 0xFF5FB4)]
     public static func seatColor(_ seat: Seat) -> UIColor { seatColors[((seat % seatColors.count) + seatColors.count) % seatColors.count] }
 

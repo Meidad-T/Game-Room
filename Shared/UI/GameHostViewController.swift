@@ -76,6 +76,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
 
         stage.localSeat = session.localSeat
         stage.playerNames = names
+        stage.hostViewController = self
         stage.submitHandler = { [weak self] move in self?.localMove(move) }
     }
 

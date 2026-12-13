@@ -32,6 +32,9 @@ open class GameStage<R: GameRules>: SKScene {
     public static var panelZone: CGFloat { 150 }
     /// Display labels per seat (e.g. ["You", "Friend"]).
     public internal(set) var playerNames: [String] = []
+    /// The view controller hosting this stage — use it to present system UI (e.g. a photo picker):
+    /// `hostViewController?.present(picker, animated: true)`. Works inside the Messages extension too.
+    public internal(set) weak var hostViewController: UIViewController?
 
     var submitHandler: ((R.Move) -> Void)?
     var insets: UIEdgeInsets = .zero { didSet { if insets != oldValue { relayout() } } }
