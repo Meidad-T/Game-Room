@@ -342,7 +342,6 @@ final class CupPongStage: GameStage<CupPongRules> {
         }
         cups = next
         haptic(.light)
-        floatLabel("Re-rack", at: rackCenter, color: UIColor(white: 1, alpha: 0.9))
     }
 
     private var rackCenter: CGPoint { cam.project(Vec3(0, P.cupHeight + 0.12, P.rackMidZ)) }
@@ -597,23 +596,45 @@ final class CupPongStage: GameStage<CupPongRules> {
         if f.shot.made, let s = f.shot.slot, let c = cups[s] {
             cups[s] = nil
             f.madeZ = c.mouth.zPosition + 0.1
-            f.ball.run(.sequence([.wait(forDuration: 0.2), .fadeOut(withDuration: 0.3)]))
+            // Gone before the cup fades (the ball sits between the cup's mouth and body sprites).
+            f.ball.run(.sequence([.wait(forDuration: 0.12), .fadeOut(withDuration: 0.2)]))
             sinkCup(c)
             let left = cups.count
             if left > 0 {
-                floatLabel(left == 1 ? "1 cup left" : "\(left) cups left", at: rackCenter, color: Theme.Dusk.mint)
+                // 3 / 2 / 1 left always re-racks (the slide follows at the end of the throw): one pill says both.
+                let count = left == 1 ? "1 cup left" : "\(left) cups left"
+                floatLabel(left <= 3 ? count + " · Re-rack" : count, at: rackCenter, color: Theme.Dusk.mint)
             }
         }
     }
 
-    /// Made: the cup sinks a little and fades away.
+    /// Made: the cup sinks a little and fades away. The ball drops in first (drawn between the cup's mouth and body
+    /// sprites); once it is gone the cup fades as ONE flat shape — an effect node flattens mouth + body, so the
+    /// half-faded body never shows the rim behind it. Only this one cup, only for half a second.
     private func sinkCup(_ c: CupNode) {
         let h = CupPongArt.cupGeometry(cam: cam, spot: c.spot).height
-        c.root.run(.sequence([
-            .wait(forDuration: 0.22),
-            .group([.moveBy(x: 0, y: -h * 0.12, duration: 0.45), .scale(to: 0.9, duration: 0.45), .fadeOut(withDuration: 0.4)]),
-            .removeFromParent(),
-        ]))
+        c.root.removeAction(forKey: "slide")
+        c.root.run(.sequence([.wait(forDuration: 0.3), .run { [weak self] in
+            guard let self else { return }
+            c.root.removeAllActions()
+            let group = SKEffectNode()
+            group.shouldRasterize = false
+            group.position = c.root.position
+            group.zPosition = c.body.zPosition
+            group.zRotation = c.root.zRotation
+            for (s, z) in [(c.mouth, CGFloat(0)), (c.body, CGFloat(0.2))] {
+                s.removeFromParent()
+                s.zPosition = z
+                group.addChild(s)
+            }
+            c.root.removeFromParent()
+            self.world.addChild(group)
+            group.run(.sequence([
+                .group([.moveBy(x: 0, y: -h * 0.12, duration: 0.45), .scale(to: 0.9, duration: 0.45), .fadeOut(withDuration: 0.4),
+                        .rotate(toAngle: 0, duration: 0.2)]),
+                .removeFromParent(),
+            ]))
+        }]))
     }
 
     private func splash(_ c: CupNode) {
