@@ -60,12 +60,15 @@ public protocol GamePlugin: GameRegistrant {
     static var descriptor: GameDescriptor { get }
     /// A fresh SpriteKit stage that renders this game and turns touches into `Rules.Move`s.
     @MainActor static func makeStage() -> GameStage<Rules>
+    /// `true` once the game draws a Daylight look (docs/DESIGN.md §8). Games without it always show Dusk in-game.
+    static var supportsDaylight: Bool { get }
     /// Draws the picker icon (and bubble art) filling `rect` — background included. Core rounds the corners.
     @MainActor static func drawIcon(in ctx: CGContext, rect: CGRect)
 }
 
 extension GamePlugin {
     public static var registration: AnyGame { AnyGame(self) }
+    public static var supportsDaylight: Bool { false }
 
     @MainActor public static func drawIcon(in ctx: CGContext, rect: CGRect) {
         GameArt.defaultIcon(in: ctx, rect: rect, descriptor: descriptor)

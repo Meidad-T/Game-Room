@@ -6,6 +6,18 @@ import SpriteKit
 final class GameHostViewController<P: GamePlugin>: UIViewController {
     typealias R = P.Rules
 
+    /// Owner token of the Dusk scene override (games without a Daylight look). Cleared when this host goes away.
+    var themeOverrideToken: NSObject?
+
+    deinit {
+        if let t = themeOverrideToken { Theme.clearSceneOverride(owner: ObjectIdentifier(t)) }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if let t = themeOverrideToken { Theme.clearSceneOverride(owner: ObjectIdentifier(t)) }
+    }
+
     private let session: GameSession<R>
     private let transport: MatchTransport
     private let options: HostOptions

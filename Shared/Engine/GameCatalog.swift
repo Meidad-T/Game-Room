@@ -13,7 +13,13 @@ public final class AnyGame {
     public init<P: GamePlugin>(_ plugin: P.Type) {
         descriptor = P.descriptor
         _host = { launch, transport, store, options in
-            GameHostViewController<P>(launch: launch, transport: transport, store: store, options: options)
+            // Set before the host builds any chrome: games without a Daylight look stay in Dusk.
+            let token = NSObject()
+            Theme.setSceneOverride(P.supportsDaylight ? nil : .dusk, owner: token)
+            defer { if P.supportsDaylight { Theme.clearSceneOverride(owner: ObjectIdentifier(token)) } }
+            let vc = GameHostViewController<P>(launch: launch, transport: transport, store: store, options: options)
+            vc.themeOverrideToken = token
+            return vc
         }
         _icon = { ctx, rect in P.drawIcon(in: ctx, rect: rect) }
         _selfTest = { config in SelfTest.run(P.Rules.self, descriptor: P.descriptor, config: config) }

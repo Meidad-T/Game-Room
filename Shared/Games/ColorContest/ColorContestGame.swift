@@ -4,6 +4,8 @@ import UIKit
 final class ColorContestGame: NSObject, GamePlugin {
     typealias Rules = ColorContestRules
 
+    static let supportsDaylight = true
+
     static let descriptor = GameDescriptor(
         id: "color-contest", name: "Color Contest", tagline: "Find the color. Fill the frame.",
         category: .party, rulesVersion: 2, accent: 0xF28C28, sortKey: 10)

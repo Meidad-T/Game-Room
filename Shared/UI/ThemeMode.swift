@@ -22,6 +22,7 @@ extension Theme {
     /// The current look. Persisted per app/extension (UserDefaults).
     public static var mode: ThemeMode {
         get {
+            if let o = sceneOverride { return o }
             if let m = cachedMode { return m }
             #if DEBUG
             // Lab / screenshots: `-themeMode daylight` forces a mode for this launch.
@@ -40,6 +41,20 @@ extension Theme {
             UserDefaults.standard.set(newValue.rawValue, forKey: modeKey)
             NotificationCenter.default.post(name: didChange, object: nil)
         }
+    }
+
+    /// While a game WITHOUT a Daylight look is on screen, the host forces Dusk so its chrome matches the scene.
+    /// (`GamePlugin.supportsDaylight`). Owned by one host at a time.
+    public private(set) static var sceneOverride: ThemeMode?
+    private static var overrideOwner: ObjectIdentifier?
+
+    public static func setSceneOverride(_ m: ThemeMode?, owner: AnyObject) {
+        sceneOverride = m
+        overrideOwner = m == nil ? nil : ObjectIdentifier(owner)
+    }
+
+    public static func clearSceneOverride(owner: ObjectIdentifier) {
+        if overrideOwner == owner { sceneOverride = nil; overrideOwner = nil }
     }
 
     public static var isDay: Bool { mode == .daylight }
