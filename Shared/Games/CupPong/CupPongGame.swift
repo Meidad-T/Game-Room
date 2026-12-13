@@ -17,9 +17,9 @@ final class CupPongGame: NSObject, GamePlugin {
         FlatArt.glow(ctx, center: CGPoint(x: rect.midX, y: rect.minY + h * 0.78), radius: w * 0.7,
                      color: Theme.Dusk.horizon, strength: 0.45)
         // Cup.
-        let top = rect.minY + h * 0.44, bottom = rect.minY + h * 0.86
-        let rt = w * 0.25, rb = w * 0.18, cx = rect.midX
-        let rimH = w * 0.12
+        let top = rect.minY + h * 0.4, bottom = rect.minY + h * 0.88
+        let rt = w * 0.28, rb = w * 0.2, cx = rect.midX
+        let rimH = w * 0.13
         let body = UIBezierPath()
         body.move(to: CGPoint(x: cx - rt, y: top))
         body.addLine(to: CGPoint(x: cx + rt, y: top))
