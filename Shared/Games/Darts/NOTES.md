@@ -166,3 +166,37 @@ seed 0x5EED, first dart Move(0, 448, 80) → aim (0, 604.65), lands (2, 608) = T
   scene height: darts now fire on LIFT for almost every flick, so FlickTracker measures the near-peak release speed
   (an early auto-release measured the accelerating start of the stroke and made T20 nearly unreachable).
   Cancel-by-Messages still throws via flicks.cancel(). Golden refreshed.
+
+## 2026-12-13 "Dusk & calm" restyle (ART ONLY — rules, physics, input mapping, Move, rulesVersion untouched)
+Before/after: `re/shots/darts_dusk.jpg` (top row before: auto + fx; bottom row after: auto, fx, 180, SE-expanded area).
+Tests: 74 passed, darts SELFTEST OK (inline xcodebuild test).
+- Wall (`DartsArt.drawWall`, one static texture, key `darts-wall-dusk-…` incl. the play-area top): plum gradient
+  `wallTop` 0x221D31 -> `wallBottom` 0x15121F, planks = ±2.5 % tone steps + ink hairline seams + rare butt joints (no grain,
+  no knots). ONE warm light: a slim picture lamp (`drawLamp`: wall plate, arm, ink capsule shade with a lit glow-colored
+  underside) centered in the gap above the board when the gap is >= 30 pt; else the lamp is off-screen and the cone starts
+  at the scene top. Cone = 6 stacked translucent trapezoids (soft edges), warm pool (`FlatArt.glow`, Theme.Dusk.glow
+  0.16) on the wall, ink vignette. Surround = flat `surround` disc + soft ink shadow + 7 % hairline + lamp catch-light.
+- Board (`drawBoard`): flat beds `cream` 0xE9DFCB / `charcoal` 0x2B2837, rings `rose` 0xD4677A (on charcoal) / `teal`
+  0x3E978F (on cream), bull teal/rose; ONE pass of thin spider lines (`wire` @ 55 %, R·0.0045); hairline number ring;
+  numbers SF Pro semibold (R·0.118) white @ 86 %; lamp light = warm radial on top + ink 20 % shade toward the bottom.
+- Dart (`drawDart`, 40×96 texture, tip top-center): slim two-tone steel barrel (`steel`/`steelShade`) with faint grip
+  lines and a seat-colored ring, two-tone dark shaft, flat seat-colored kite flights (left lit +8 %, right shade −16 %),
+  edge-on center flight; no outlines, no gloss. Shadow = soft ink silhouette (pins 0.3, hand 0.35, flight ghost ≤ 0.28).
+- Popups: `DartsStage.hitText` → "T20 · 60" (label gold/mint/white, points white 88 %, monospaced digits), "Bull · 50",
+  "25", "5", "Miss" on a glass chip (ink 66 % + hairline tinted by the hit); "Bust" rose chip. Big moments via
+  `callout` on a larger glass capsule: "Checkout", "180" (digits heavy 44), "Ton 140", "Draw", "Game over".
+  Motion: fade + spring 0.86 -> 1 (`Motion.springScale`), 14 pt ease-out drift, fade + 0.97 out.
+- FX: thin ring flash (no add blend), 2–5 pt dot bursts (`sparks`: treble 12, bull 18, double 8), checkout/180 =
+  `celebrate` (36 + 20 palette dots from the board center; replaces the confetti rain), 6 sisal specks, world nudge
+  1.2 / 2.2 pt (was 2.5 / 4), bed highlight = flat fill 34 % (gold / mint / rose) + 1 px white 65 % edge, fades 0.6 s.
+- Chrome: turn card = glass (ink 55 %, radius 20, seat-colored hairline 32 %); caption small caps SF Pro 11 +1.4 kern
+  ("PLAYER 1 · THIS TURN", "… · BUST", "… CHECKED OUT", "FINAL · 15 ROUNDS"); total `Theme.digits(26)`; slots = glass
+  (white 6 %, radius 9, active = seat hairline), labels monospaced digits 14 (shrinks to fit). OUT tag = gold glass chip
+  ("OUT  T17"). Hint = small caps 12 white 72 %, slow breathing pulse; nudge = 1.08 + spring back.
+  All SKLabelNodes use `attributedText` (tracking + monospaced digits); `set(_:_:)` skips identical updates.
+- Icon (`DartsGame.drawIcon`): FlatArt dusk sky + warm glow from the top, flat board (no numbers, band dots), one slim
+  gold-flighted dart in the bull pointing to the top-right (kept inside the tile), one soft ink shadow.
+- DEBUG `-dartsDemo fx` now shows every chip + 2 callouts, three stuck darts (both seats) and a lit T20 bed, frozen.
+  NOTE: the `-dartsDemo flick` default script (T20 5.6 / bull 3.0 sh/s) predates the 2.6 idealSpeed retune, so it
+  lands singles now; use `-dartsDemoSpeed 4.8 -dartsDemoAngle 0` for T20s (180 in one turn).
+- Not changed: DartsPhysics `DartsHit.popup` (tested strings "T20 • 60"/"BULL!"); the stage builds its own text.

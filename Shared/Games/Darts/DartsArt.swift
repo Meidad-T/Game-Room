@@ -197,12 +197,13 @@ enum DartsArt {
 
         let sr = edge * surroundScale
         let boardTop = c.y - sr
-        // The picture lamp sits in the gap above the board when there's room, else just above the screen top.
+        // The picture lamp sits in the gap above the board when there's room; else it's off-screen above and
+        // its cone starts at the top of the scene (no hard edge mid-wall).
         let gap = boardTop - areaTop
         let hasFixture = gap >= 30
         let barW = min(edge * 0.62, 150), barH: CGFloat = 7
-        let lampY = hasFixture ? areaTop + gap * 0.5 : min(areaTop, boardTop) - 24
-        let lampTop = lampY + barH / 2
+        let lampY = areaTop + gap * 0.5
+        let lampTop = hasFixture ? lampY + barH / 2 : rect.minY
 
         // Warm light: a soft cone (stacked translucent trapezoids = soft edges) + a pool around the board.
         ctx.saveGState()
