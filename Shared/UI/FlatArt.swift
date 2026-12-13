@@ -126,14 +126,15 @@ public enum FlatArt {
                     ctx.addLine(to: CGPoint(x: x, y: ty - h * 0.5))
                     ctx.closePath()
                 }
-                ctx.fill(CGRect(x: x - w * 0.05, y: baseline - h * 0.12, width: w * 0.1, height: h * 0.12))
+                // addRect, not fill(rect): CGContext.fill(_:) clears the current path (the crown would vanish).
+                ctx.addRect(CGRect(x: x - w * 0.05, y: baseline - h * 0.12, width: w * 0.1, height: h * 0.12))
             } else {
                 // Round tree: blob on a trunk.
                 let r = w * 0.55
                 ctx.addEllipse(in: CGRect(x: x - r, y: baseline - h * 0.95, width: r * 2, height: r * 2.1))
                 ctx.addEllipse(in: CGRect(x: x - r * 1.25, y: baseline - h * 0.62, width: r * 1.3, height: r * 1.3))
                 ctx.addEllipse(in: CGRect(x: x - r * 0.05, y: baseline - h * 0.66, width: r * 1.3, height: r * 1.3))
-                ctx.fill(CGRect(x: x - w * 0.06, y: baseline - h * 0.3, width: w * 0.12, height: h * 0.3))
+                ctx.addRect(CGRect(x: x - w * 0.06, y: baseline - h * 0.3, width: w * 0.12, height: h * 0.3))
             }
             ctx.fillPath()
             x += w * CGFloat(0.55 + 0.6 * rng.unit()) / max(0.3, density)

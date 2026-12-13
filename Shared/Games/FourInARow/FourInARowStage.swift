@@ -190,7 +190,7 @@ final class FourInARowStage: GameStage<FourInARowRules> {
 
         let winners = Set(line)
         for (i, d) in discs where !winners.contains(i) {
-            if animated { d.run(.fadeAlpha(to: 0.45, duration: 0.5)) } else { d.alpha = 0.45 }
+            if animated { d.run(.fadeAlpha(to: 0.55, duration: 0.5)) } else { d.alpha = 0.55 }
         }
         let breathe = SKAction.repeatForever(.sequence([.fadeAlpha(to: 0.65, duration: 1.3), .fadeAlpha(to: 1, duration: 1.3)]))
         if animated {
@@ -419,8 +419,8 @@ final class FourInARowStage: GameStage<FourInARowRules> {
                                    start: CGPoint(x: 0, y: ground - cell * 1.6), end: CGPoint(x: 0, y: ground))
             FlatArt.hills(ctx, rect, baseline: ground - cell * 0.2, amplitude: cell * 0.85,
                           color: UIColor(hex: 0x3B3566), seed: 33, bumps: 2)
-            FlatArt.trees(ctx, rect, baseline: ground + cell * 0.25, height: cell * 1.8,
-                          color: UIColor(hex: 0x1D3443), seed: 8, density: 0.8)
+            FlatArt.trees(ctx, rect, baseline: ground + cell * 0.25, height: cell * 1.45,
+                          color: UIColor(hex: 0x213A4A), seed: 8, density: 0.75)
             // Meadow: hazy near the horizon, darker toward the viewer, with two gentle rises for depth.
             let meadow = CGRect(x: 0, y: ground + cell * 0.2, width: rect.width, height: max(1, H - ground))
             GameArt.linearGradient(ctx, in: meadow, colors: [UIColor(hex: 0x2B4B4B), UIColor(hex: 0x1A3335), UIColor(hex: 0x14242C)],

@@ -94,6 +94,53 @@ final class CoreTests: XCTestCase {
     }
 }
 
+/// The message bubble is what people see in the chat (even without the app): render it for every game.
+final class BubbleArtTests: XCTestCase {
+    @MainActor func testBubbleRendersForEveryGame() throws {
+        var images: [UIImage] = []
+        for game in GameCatalog.all {
+            for finished in [false, true] {
+                let board = Scoreboard(lines: [.init(score: finished ? "4" : "2"), .init(score: finished ? "3" : "1")],
+                                       status: finished ? nil : "Round 2")
+                let c = BubbleRenderer.content(descriptor: game.descriptor, board: board,
+                                               phase: finished ? .finished(.win(0)) : .turn(1),
+                                               iconDrawer: { game.drawIcon(in: $0, rect: $1) })
+                let img = try XCTUnwrap(c.image, game.id)
+                XCTAssertEqual(img.size, BubbleRenderer.size, game.id)
+                XCTAssertEqual(c.caption, game.descriptor.name)
+                XCTAssertFalse((c.subcaption ?? "").isEmpty)
+                images.append(img)
+            }
+        }
+        // Contact sheet for review -> re/shots/bubbles_test.png (simulator tests can write to the host checkout).
+        let cell = BubbleRenderer.size, gap: CGFloat = 12
+        let rows = (images.count + 1) / 2
+        let sheet = GameArt.image(size: CGSize(width: cell.width * 2 + gap * 3, height: (cell.height + gap) * CGFloat(rows) + gap),
+                                  scale: 2) { ctx, rect in
+            ctx.setFillColor(UIColor(white: 0.08, alpha: 1).cgColor)
+            ctx.fill(rect)
+            for (i, img) in images.enumerated() {
+                let o = CGPoint(x: gap + CGFloat(i % 2) * (cell.width + gap), y: gap + CGFloat(i / 2) * (cell.height + gap))
+                UIBezierPath(roundedRect: CGRect(origin: o, size: cell), cornerRadius: 18).addClip()
+                img.draw(in: CGRect(origin: o, size: cell))
+                ctx.resetClip()
+            }
+        }
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("re/shots", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? sheet.pngData()?.write(to: dir.appendingPathComponent("bubbles_test.png"))
+    }
+
+    @MainActor func testSpriteKitFontResolvesToSFPro() {
+        for w in [UIFont.Weight.regular, .medium, .semibold, .bold, .heavy, .black] {
+            let name = Theme.skFontName(w)
+            XCTAssertNotNil(UIFont(name: name, size: 12), "\(name) must resolve (SKLabelNode falls back to Times otherwise)")
+            XCTAssertNotEqual(UIFont(name: name, size: 12)?.familyName, "Times New Roman")
+        }
+    }
+}
+
 extension SeededRandom {
     /// First two outputs for raw seed 1, stream 0. FROZEN FOREVER: if this changes, every match ever sent replays differently.
     static let golden: [UInt64] = [16370461092467808051, 2407658645704656535]
