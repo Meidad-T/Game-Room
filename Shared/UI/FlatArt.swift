@@ -50,14 +50,14 @@ extension Theme {
 /// Rendering only — free to use any math/randomness. Pass a fixed `seed` so a scene looks the same every launch.
 public enum FlatArt {
     /// Vertical sky gradient (top -> mid -> low).
-    public static func sky(_ ctx: CGContext, _ rect: CGRect, top: UIColor = Theme.Dusk.skyTop,
-                           mid: UIColor = Theme.Dusk.skyMid, low: UIColor = Theme.Dusk.skyLow) {
+    public static func sky(_ ctx: CGContext, _ rect: CGRect, top: UIColor = Theme.P.skyTop,
+                           mid: UIColor = Theme.P.skyMid, low: UIColor = Theme.P.skyLow) {
         GameArt.linearGradient(ctx, in: rect, colors: [top, mid, low], locations: [0, 0.55, 1],
                                start: CGPoint(x: rect.midX, y: rect.minY), end: CGPoint(x: rect.midX, y: rect.maxY))
     }
 
     /// Soft radial glow (sunset, lamp light). `strength` = center alpha.
-    public static func glow(_ ctx: CGContext, center: CGPoint, radius: CGFloat, color: UIColor = Theme.Dusk.horizon,
+    public static func glow(_ ctx: CGContext, center: CGPoint, radius: CGFloat, color: UIColor = Theme.P.horizon,
                             strength: CGFloat = 0.55) {
         ctx.saveGState()
         GameArt.radialGradient(ctx, center: center, radius: radius,
@@ -173,7 +173,7 @@ public enum FlatArt {
 
     /// A drooping string of warm lights between two points.
     public static func stringLights(_ ctx: CGContext, from a: CGPoint, to b: CGPoint, sag: CGFloat, bulbs: Int,
-                                    wire: UIColor = Theme.Dusk.ink, bulb: UIColor = Theme.Dusk.glow, bulbRadius: CGFloat = 3) {
+                                    wire: UIColor = Theme.P.ink, bulb: UIColor = Theme.P.glow, bulbRadius: CGFloat = 3) {
         let c = CGPoint(x: (a.x + b.x) / 2, y: max(a.y, b.y) + sag)
         ctx.setStrokeColor(wire.withAlphaComponent(0.8).cgColor)
         ctx.setLineWidth(1)

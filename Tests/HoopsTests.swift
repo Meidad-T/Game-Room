@@ -134,7 +134,7 @@ final class HoopsTests: XCTestCase {
         s = R.apply(straight, by: 0, to: s)
         XCTAssertEqual(s.last, R.swish)
         // A rim-in (found by the tuning sweep): made, not a swish.
-        let rimIn = R.Move(sx: 12, sy: 300, ms: 150, t: 0)
+        let rimIn = R.Move(sx: 12, sy: 200, ms: 150, t: 0)
         let shot = P.simulate(rimIn, motion: .still, full: true)
         XCTAssertTrue(shot.made)
         XCTAssertFalse(shot.swish)
@@ -226,19 +226,19 @@ final class HoopsTests: XCTestCase {
         let move = R.Move(sx: 37, sy: 412, ms: 170, t: 55)
         let v = P.launchVelocity(sx: move.sx, sy: move.sy, ms: move.ms)
         XCTAssertEqual([v.x.bitPattern, v.y.bitPattern, v.z.bitPattern],
-                       [4590281642500578696, 4618833662033848818, 4616113380719966792])
+                       [4590296359149980130, 4618852388259739002, 4616136779090050386])
         let shot = P.simulate(move, motion: motion, full: true)
         XCTAssertFalse(shot.made)
-        XCTAssertEqual(shot.steps, 511)
+        XCTAssertEqual(shot.steps, 512)
         XCTAssertEqual(shot.events.map(\.kind), [.floor])
-        XCTAssertEqual(shot.events.map(\.step), [367])
+        XCTAssertEqual(shot.events.map(\.step), [368])
         let last = shot.frames.last!
         XCTAssertEqual([last.ball.x.bitPattern, last.ball.y.bitPattern, last.ball.z.bitPattern, last.hoopX.bitPattern],
-                       [4593461836766368411, 4611862759723475719, 4618679634710115401, 4603119888054793450])
+                       [4593509233472305681, 4611889569884787464, 4618717313316026786, 4603097578092046349])
         // And the straight flick is a swish that drops through at step 267.
         let s = P.simulate(straight, motion: .still, full: true)
         XCTAssertTrue(s.made && s.swish)
-        XCTAssertEqual(s.makeStep, 265)
+        XCTAssertEqual(s.makeStep, 266)
     }
 
     // MARK: Physics sanity
@@ -250,7 +250,7 @@ final class HoopsTests: XCTestCase {
         XCTAssertTrue(shot(1, 0).swish, "ideal flick")
         for p in [0.96, 0.98, 1.02, 1.04] { XCTAssertTrue(shot(p, 0).made, "medium flick \(p) should score") }
         for l in [-0.06, 0.06] { XCTAssertTrue(shot(1, l).made, "slightly off-line flick \(l) should score") }
-        let airball = shot(0.25, 0)
+        let airball = shot(0.12, 0)
         XCTAssertFalse(airball.made)
         XCTAssertFalse(airball.events.contains { $0.kind == .rim || $0.kind == .board }, "weak flick is an airball")
         XCTAssertFalse(shot(P.powerMax, 0).made, "way too hard")
@@ -288,9 +288,9 @@ final class HoopsTests: XCTestCase {
         }
         let steady = rate(0.3, 4), casual = rate(0.4, 6), sloppy = rate(0.5, 9)
         print("HOOPS-FEEL static make rate steady \(steady) casual \(casual) sloppy \(sloppy)")
-        XCTAssertTrue((0.75...0.99).contains(steady), "steady \(steady)")
-        XCTAssertTrue((0.55...0.92).contains(casual), "casual \(casual)")
-        XCTAssertLessThan(sloppy, 0.75)
+        XCTAssertTrue((0.8...0.99).contains(steady), "steady \(steady)")
+        XCTAssertTrue((0.6...0.95).contains(casual), "casual \(casual)")
+        XCTAssertLessThan(sloppy, 0.8)
         XCTAssertLessThan(sloppy, casual)
     }
 

@@ -94,3 +94,25 @@ extrusions, rainbow gradients.
 
 Flat glyph of the game's hero object on a dusk-gradient tile (rounded by the core), 2–4 colors, one soft shade,
 no gloss. Must read at 60 pt.
+
+## 8. Second look: "Daylight" (A/B test — the owner will pick one later)
+
+Every screen and every game must support BOTH modes. Read `Theme.mode` / `Theme.isDay` / `Theme.P` (current palette,
+same token names as `Theme.Dusk`, see Shared/UI/ThemeMode.swift) when building art. Texture caches already include the
+mode. The toggle (sun/moon) sits top-right on the game picker; games pick the mode up when a match opens.
+
+Daylight = a bright, calm, pastel day with a native-Apple-app feel. Same principles as Dusk (flat, layered, restrained,
+springy motion, SF Pro) — only the light changes:
+- Sky: `Theme.Day.skyTop` #9FD0F5 → `skyMid` #C9E6FA → `skyLow` #F3F8FC, a soft warm sun haze (`horizon` #FFE2C4)
+  and maybe a pale sun disc (`glow`). A few soft flat clouds (rounded blobs, white 80–90%) drifting very slowly.
+  No stars. Fireflies become a few slow drifting petals/pollen dots or nothing.
+- Layers: hazy blue far hills (`farHill` #B9D7E6), sage mid (`midHill` #A8D1B5), fresh green near (`nearHill` #86BE97),
+  trees `forest` #5FA27C, grass `grass` #9BD0A2. Atmospheric depth = farther is paler and bluer.
+- Shadows: soft, short, black at 8–12%. Never harsh.
+- Chrome: light glass (`.systemThinMaterialLight` / white 78% + black 7% hairline), text `#1C1C1E` (100 / 62 / 38%),
+  primary button = solid ink pill (#1C1C1E) with white text, secondary = light glass pill. Seat colors: coral #FF6B4A,
+  blue #2F8CFF. Success mint #30C48D, gold #FFB020, rose #FF3B5C.
+- Game settings by day: Hoops = sunny park court (clouds, trees, light court); Darts = bright calm wall (pale plaster or
+  light oak, window light) with a cream/sage/terracotta board; 8 Ball = light room, fresh teal-green felt, light oak
+  rails; Cup Pong = sunny backyard picnic table, pastel bunting instead of string lights; Four in a Row = sunny meadow;
+  Color Contest = clean bright UI (white / very light gray) so the target color pops.

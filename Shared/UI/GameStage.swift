@@ -35,6 +35,17 @@ open class GameStage<R: GameRules>: SKScene {
     /// The view controller hosting this stage — use it to present system UI (e.g. a photo picker):
     /// `hostViewController?.present(picker, animated: true)`. Works inside the Messages extension too.
     public internal(set) weak var hostViewController: UIViewController?
+    /// The shared score bar (avatar circles + points), in scene coordinates.
+    public internal(set) var hudBand: CGRect = .zero
+    /// The free middle of the score bar, between the two avatar circles. Games may draw their own hero element here
+    /// (Color Contest puts the target color badge in it). Empty if the bar has no free middle.
+    public internal(set) var hudCenterSlot: CGRect = .zero
+    /// Override to `true` if you draw your own content in `hudCenterSlot` (the host then hides its status line).
+    open var hidesHUDStatus: Bool { false }
+    /// Override to `true` to hide the shared score bar completely and draw your own header (Color Contest does).
+    /// Then `playArea` starts right under the safe area and you show names/points yourself (`playerNames`,
+    /// `color(for:)`, your scoreboard).
+    open var hidesHUD: Bool { false }
 
     var submitHandler: ((R.Move) -> Void)?
     var insets: UIEdgeInsets = .zero { didSet { if insets != oldValue { relayout() } } }

@@ -66,8 +66,8 @@ enum HoopsPhysics {
     /// reaches the rim and the skill is the DIRECTION (and timing on the moving hoop). Lazy swipes (p < weakPower)
     /// fall short fast.
     static let depthSlope = 0.03
-    static let shortSlope = 0.045
-    static let weakU = -0.5
+    static let shortSlope = 0.02
+    static let weakU = -0.7
     static let weakDrop = 0.9
     static let speedFactorMin = 0.6, speedFactorMax = 1.1
     /// Lateral aim at the rim distance (m) per unit of sx/sy.

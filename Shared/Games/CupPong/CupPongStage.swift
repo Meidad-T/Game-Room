@@ -773,7 +773,7 @@ final class CupPongStage: GameStage<CupPongRules> {
         guard canThrow, swipeDown == nil else { return }
         let p = t.location(in: self)
         guard p.y < area.minY + area.height * 0.6 else { return }
-        flicks.autoReleaseDistance = max(110, size.height * 0.17)
+        flicks.autoReleaseDistance = max(160, size.height * 0.45)  // fire on LIFT: an early release measured the accelerating start (airballs)
         flicks.begin(t, event, in: self)
         swipeDown = p
         updateHint()

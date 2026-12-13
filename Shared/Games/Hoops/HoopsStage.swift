@@ -1054,7 +1054,7 @@ final class HoopsStage: GameStage<HoopsRules> {
         let p = t.location(in: self)
         // Start anywhere in the lower part of the court (not just on the ball).
         guard p.y < area.minY + area.height * 0.62 else { return }
-        flicks.autoReleaseDistance = max(110, size.height * 0.17)
+        flicks.autoReleaseDistance = max(160, size.height * 0.45)  // fire on LIFT: an early release measured the accelerating start (airballs)
         flicks.begin(t, event, in: self)
         swipe = Swipe(down: p, points: [p])
         updateHint()
@@ -1104,7 +1104,9 @@ final class HoopsStage: GameStage<HoopsRules> {
         trail.path = nil
         guard let seat = localSeat, let state = shownState, canShoot else { return snapBack(nudge: false) }
         let h = max(1, size.height)
-        let v = f.vector(over: Self.flickWindow)
+        // A flick cut short by Messages (touch cancelled) only measured its start: count it as at least a normal flick.
+        let speed = f.trigger == .cancelled ? max(f.speed, CGFloat(P.idealFlick) * h) : f.speed
+        let v = CGVector(dx: f.direction.dx * speed * CGFloat(Self.flickWindow), dy: f.direction.dy * speed * CGFloat(Self.flickWindow))
         let ms = Int((Self.flickWindow * 1000).rounded())
         var sx = Int((v.dx / h * 1000).rounded())
         var sy = Int((v.dy / h * 1000).rounded())

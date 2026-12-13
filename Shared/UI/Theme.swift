@@ -3,12 +3,13 @@ import SpriteKit
 
 /// Game Room's shared look. Games may use these so the whole room feels like one product.
 public enum Theme {
-    public static let backgroundTop = UIColor(hex: 0x2A2452)
-    public static let backgroundBottom = UIColor(hex: 0x12122A)
-    public static let panel = UIColor(hex: 0x1B1938)
-    public static let panelEdge = UIColor(white: 1, alpha: 0.12)
-    public static let text = UIColor.white
-    public static let textDim = UIColor(white: 1, alpha: 0.65)
+    // Chrome base colors follow the current theme mode (Dusk / Daylight).
+    public static var backgroundTop: UIColor { P.skyMid }
+    public static var backgroundBottom: UIColor { P.skyTop }
+    public static var panel: UIColor { P.card }
+    public static var panelEdge: UIColor { P.cardEdge }
+    public static var text: UIColor { P.text }
+    public static var textDim: UIColor { P.textDim }
     public static let go = UIColor(hex: 0x2BD67B)
     public static let goDark = UIColor(hex: 0x14A65A)
     public static let gold = UIColor(hex: 0xFFC83D)
@@ -16,7 +17,8 @@ public enum Theme {
     public static let warning = UIColor(hex: 0xFFB020)
 
     /// Player colors by seat (seat 0 = coral, seat 1 = sky blue, ...).
-    public static let seatColors: [UIColor] = [UIColor(hex: 0xFF8A6B), UIColor(hex: 0x7CC6FF),
+    public static var seatColors: [UIColor] { isDay ? [Day.coral, Day.sky, UIColor(hex: 0x34C759), UIColor(hex: 0xFF4FA3)] : duskSeatColors }
+    static let duskSeatColors: [UIColor] = [UIColor(hex: 0xFF8A6B), UIColor(hex: 0x7CC6FF),
                                                UIColor(hex: 0x8BE04E), UIColor(hex: 0xFF5FB4)]
     public static func seatColor(_ seat: Seat) -> UIColor { seatColors[((seat % seatColors.count) + seatColors.count) % seatColors.count] }
 
@@ -92,7 +94,8 @@ public enum GameArt {
     /// A cached SpriteKit texture drawn with CoreGraphics. `key` must uniquely describe the drawing.
     public static func texture(_ key: String, size: CGSize, scale: CGFloat = 0,
                                _ draw: (CGContext, CGRect) -> Void) -> SKTexture {
-        let k = "\(key)|\(Int(size.width))x\(Int(size.height))@\(scale)" as NSString
+        // The theme mode is part of every key: switching Dusk <-> Daylight never reuses the other theme's art.
+        let k = "\(Theme.mode.rawValue)|\(key)|\(Int(size.width))x\(Int(size.height))@\(scale)" as NSString
         if let t = textureCache.object(forKey: k) { return t }
         let t = SKTexture(image: image(size: size, scale: scale, draw))
         textureCache.setObject(t, forKey: k)
@@ -103,7 +106,7 @@ public enum GameArt {
 
     /// The rounded game icon used by the picker and bubbles.
     @MainActor public static func icon(for game: AnyGame, side: CGFloat) -> UIImage {
-        let k = "\(game.id)|\(side)" as NSString
+        let k = "\(Theme.mode.rawValue)|\(game.id)|\(side)" as NSString
         if let i = iconCache.object(forKey: k) { return i }
         let img = image(size: CGSize(width: side, height: side)) { ctx, rect in
             let path = UIBezierPath(roundedRect: rect, cornerRadius: side * 0.23)

@@ -137,6 +137,10 @@ final class ScoreHUDView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// Height the HUD covers (for the stage's playArea).
+    /// Free middle of the bar (HUD coordinates) between the two avatar circles, for a game's own hero element
+    /// (`GameStage.hudCenterSlot`). The compact circle layout provides it; empty means "no free middle".
+    var centerSlot: CGRect { .zero }
+
     var coveredHeight: CGFloat { 6 + Self.chipHeight + 9 + 15 + 10 + (badge.isHidden ? 0 : 34) }
 
     func configure(names: [String], localSeat: Seat?) {

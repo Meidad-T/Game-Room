@@ -92,8 +92,15 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         bannerTop.constant = hud.coveredHeight + 2
-        stage.insets = UIEdgeInsets(top: view.safeAreaInsets.top + hud.coveredHeight, left: 0,
+        hud.isHidden = stage.hidesHUD
+        stage.insets = UIEdgeInsets(top: view.safeAreaInsets.top + (stage.hidesHUD ? 0 : hud.coveredHeight), left: 0,
                                     bottom: view.safeAreaInsets.bottom + 8, right: 0)
+        // Tell the stage where the score bar is (scene coordinates, y up) and which middle part is free.
+        let hudFrame = CGRect(x: 0, y: view.safeAreaInsets.top, width: view.bounds.width, height: hud.coveredHeight)
+        stage.hudBand = CGRect(x: hudFrame.minX, y: view.bounds.height - hudFrame.maxY, width: hudFrame.width, height: hudFrame.height)
+        let slot = hud.centerSlot
+        stage.hudCenterSlot = slot.isEmpty ? .zero : CGRect(x: slot.minX, y: view.bounds.height - (view.safeAreaInsets.top + slot.maxY),
+                                                              width: slot.width, height: slot.height)
         if !started, skView.bounds.width > 10 {
             started = true
             stage.size = skView.bounds.size
