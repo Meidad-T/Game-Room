@@ -186,3 +186,28 @@ macOS and match Debug on the simulator (bit-exact).
 - Power curve flattened: idealFlick 3.0 h/s, u = (p-1)/(p+1), factor 1 + 0.03u (u>=0) / 1 + 0.045u (u<0), minus
   0.9*(-0.5-u) below u=-0.5. Straight flicks from ~1.6 to ~9 screen heights/s score; skill = direction (±6°) + timing.
 - Bot aim noise 0.17 (still) / 0.2 (moving) -> ~55% / ~47%. Golden test refreshed.
+
+## 2026-12-13 "Dusk & calm" restyle (ART ONLY — rules, physics, input, Move, rulesVersion untouched)
+Before/after: `re/shots/hoops_dusk.jpg` (2 before, 4 after). Tests: 74 passed, hoops SELFTEST OK.
+- Scene (`HoopsArt.background`, static texture): FlatArt sky to the horizon + horizon/glow radial glows + stars;
+  far skyline (0x3F3A6C, misted base); park tree line (`HoopsArt.trees`, 0x22344A); dark ground; two court lights
+  (poles behind the fence at x ±2.35, z 12.5, warm lamp heads at 5.6 m + soft glow); chain-link fence at
+  `fenceZ` 10 (height 3.3: thin diamond mesh white @10%, slim posts every 2.6 m, top rail); flat teal court
+  (`courtFar` 0x355A63 -> `courtNear` 0x1D3A41), key `keyColor` 0x2E5F63, white @72% lines, warm light pools,
+  far-court haze, ink vignette. Scenery sizes scale with `u = fenceBase - horizon` (works for any play area).
+- Hoop: flat glass board (white frame `boardWhite`, panel 0xE6E2F2 @28%, thin white target square), slim pole
+  (`poleZ` = baseline + 0.45, `poleColor` 0x3A3B60, right third one shade darker) replaces the overhead truss.
+  Moving rounds show a floor track at the pole base (`rail` node: ink slot + mint line + mint end dots).
+  Rim: flat `rimBack` 0xB9542A / `rimFront` 0xF27A3A, split rendering kept. Net: thin white lines (back 42%, front 90%).
+- Ball: `FlatArt.flatBall` (0xEE7C3C, one soft shade) + thin seam lines (24 spin frames). Soft ink floor shadow.
+- UI: tray = glass pill (ink @55% + hairline) with 26 pt flat ball dots (next = ring, make = mint check, swish =
+  gold check, miss = dim ring + rose x). Popups are SF Pro textures (`HoopsArt.text`): "Swish" gold, "Nice" /
+  "Bank shot" white, "+1" mint (right of the net), "Clank" (left of the rim), "Air ball", "On fire", "Perfect".
+  Bursts = `Motion.burst` (mint/white, gold/glow/white for swish), thin ring flash, tiny shakes (1-1.2 pt).
+  Banners = glass card (ink @60%, radius 20) with SF Pro title + subtitle and a seat-color dot.
+  Hint "FLICK UP TO SHOOT" = 12 pt tracked SF Pro @72%, kept above the floor track.
+- Icon: dusk tile + horizon glow, white glass board, orange rim, thin net, flat ball.
+- New DEBUG flag: `-hoopsDemo banner|round` holds the turn-summary / round glass card (screenshots).
+- Core issues found (not fixed, outside ownership): `FlatArt.trees` calls `ctx.fill(rect)` (clears the current
+  path) before `fillPath()`, so only trunks render — Hoops uses its own `HoopsArt.trees`. `GameArt.icon` still adds
+  a white top gloss to every icon (DESIGN.md says no gloss).

@@ -1,20 +1,31 @@
 import UIKit
 
-/// CoreGraphics art for Darts. Everything is drawn in code (no image files).
+/// CoreGraphics art for Darts in the "Dusk & calm" style (docs/DESIGN.md): a calm dark plank wall lit by one
+/// warm picture lamp, a flat matte board (cream / charcoal beds, rose / teal rings, thin spider, SF Pro numbers),
+/// slim flat darts with seat-colored flights, SF Pro popups on glass chips.
 /// All functions draw in UIKit coordinates (origin top-left, y down). Rendering only — nothing here
 /// affects outcomes, so it may use any math.
 enum DartsArt {
-    static let red = UIColor(hex: 0xD8243A)
-    static let green = UIColor(hex: 0x129659)
-    static let dark = UIColor(hex: 0x1D1A19)
-    static let cream = UIColor(hex: 0xF0DFBB)
-    static let band = UIColor(hex: 0x141213)
-    static let wire = UIColor(hex: 0xD9DEE6)
-    static let gold = UIColor(hex: 0xFFC83D)
-    /// Radius of the foam surround on the wall, relative to the number band (`DartsPhysics.boardEdge`).
+    // Board (matte, muted).
+    static let cream = UIColor(hex: 0xE9DFCB)
+    static let charcoal = UIColor(hex: 0x2B2837)
+    static let rose = UIColor(hex: 0xD4677A)
+    static let teal = UIColor(hex: 0x3E978F)
+    static let band = UIColor(hex: 0x1D1B29)
+    static let surround = UIColor(hex: 0x15131E)
+    static let wire = UIColor(hex: 0xD7D3E3)
+    // Wall + lamp.
+    static let wallTop = UIColor(hex: 0x221D31)
+    static let wallBottom = UIColor(hex: 0x15121F)
+    static let lamp = Theme.Dusk.glow
+    // Dart metal (two flat tones: lit side / shade side).
+    static let steel = UIColor(hex: 0xC9CBD6)
+    static let steelShade = UIColor(hex: 0x9093A6)
+    static let shaft = UIColor(hex: 0x2E2C40)
+    /// Radius of the board's surround on the wall, relative to the number band (`DartsPhysics.boardEdge`).
     static let surroundScale: CGFloat = 1.075
 
-    /// Tiny deterministic PRNG for texture noise (so a texture always looks the same).
+    /// Tiny deterministic PRNG for wall variation (so a texture always looks the same).
     struct Noise {
         var s: UInt64
         init(_ seed: UInt64) { s = seed &* 0x9E37_79B9_7F4A_7C15 | 1 }
@@ -36,28 +47,12 @@ enum DartsArt {
         return p
     }
 
-    private static func circle(_ c: CGPoint, _ r: CGFloat) -> CGRect { CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2) }
-
-    /// Fills the annulus r0...r1 with a diagonal metallic gradient (chrome rims).
-    private static func metalRing(_ ctx: CGContext, c: CGPoint, r0: CGFloat, r1: CGFloat, dark: Bool = false) {
-        ctx.saveGState()
-        let p = CGMutablePath()
-        p.addEllipse(in: circle(c, r1))
-        p.addEllipse(in: circle(c, r0))
-        ctx.addPath(p)
-        ctx.clip(using: .evenOdd)
-        let cols: [UIColor] = dark
-            ? [UIColor(white: 0.42, alpha: 1), UIColor(white: 0.16, alpha: 1), UIColor(white: 0.30, alpha: 1), UIColor(white: 0.08, alpha: 1)]
-            : [UIColor(white: 0.97, alpha: 1), UIColor(white: 0.55, alpha: 1), UIColor(white: 0.85, alpha: 1), UIColor(white: 0.35, alpha: 1)]
-        GameArt.linearGradient(ctx, in: circle(c, r1), colors: cols, locations: [0, 0.45, 0.7, 1],
-                               start: CGPoint(x: c.x - r1 * 0.3, y: c.y - r1), end: CGPoint(x: c.x + r1 * 0.3, y: c.y + r1))
-        ctx.restoreGState()
-    }
+    static func circle(_ c: CGPoint, _ r: CGFloat) -> CGRect { CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2) }
 
     // MARK: Board
 
-    /// Draws the full board. `radius` = outer edge of the double ring (1000 board units).
-    /// `numbers` draws the number band (out to DartsPhysics.boardEdge). `detail` adds fiber texture + 3D wires.
+    /// Draws the flat board. `radius` = outer edge of the double ring (1000 board units).
+    /// `numbers` draws the number band (out to DartsPhysics.boardEdge). `detail` adds the lamp light (one soft shade).
     static func drawBoard(_ ctx: CGContext, center c: CGPoint, radius R: CGFloat, numbers: Bool = true,
                           wires: Bool = true, detail: Bool = true) {
         let P = DartsPhysics.self
@@ -65,27 +60,13 @@ enum DartsArt {
         let edge = CGFloat(P.boardEdge) * u
         ctx.saveGState()
 
-        // Number band: deep black with a soft dome, chrome rim.
+        // Number band: flat charcoal disc.
         if numbers {
-            ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: edge * 0.03), blur: edge * 0.06,
-                          color: UIColor(white: 0, alpha: 0.7).cgColor)
             ctx.setFillColor(band.cgColor)
             ctx.fillEllipse(in: circle(c, edge))
-            ctx.restoreGState()
-            ctx.saveGState()
-            ctx.addEllipse(in: circle(c, edge))
-            ctx.clip()
-            GameArt.radialGradient(ctx, center: c, radius: edge,
-                                   colors: [UIColor(hex: 0x2C2828), UIColor(hex: 0x1A1717), UIColor(hex: 0x0B0A0A)],
-                                   locations: [0, 0.8, 1], focus: CGPoint(x: c.x - edge * 0.2, y: c.y - edge * 0.3))
-            ctx.restoreGState()
-            metalRing(ctx, c: c, r0: edge * 0.965, r1: edge, dark: true)
-            // Thin chrome number-ring wire just outside the doubles.
-            metalRing(ctx, c: c, r0: R * 1.012, r1: R * 1.03)
         }
 
-        // Sisal beds.
+        // Beds: cream / charcoal singles, rose / teal scoring rings (rose on charcoal, teal on cream).
         let w = CGFloat.pi * 2 / 20
         let rings: [(CGFloat, CGFloat, Bool)] = [
             (CGFloat(P.doubleInner) * u, CGFloat(P.doubleOuter) * u, true),
@@ -97,101 +78,62 @@ enum DartsArt {
             let a0 = CGFloat(i) * w - w / 2, a1 = a0 + w
             let even = i % 2 == 0
             for (r0, r1, scoring) in rings {
-                let col: UIColor = scoring ? (even ? red : green) : (even ? dark : cream)
+                let col: UIColor = scoring ? (even ? rose : teal) : (even ? charcoal : cream)
                 ctx.setFillColor(col.cgColor)
                 ctx.addPath(wedgePath(c: c, r0: r0, r1: r1, a0: a0, a1: a1))
                 ctx.fillPath()
             }
         }
         let ob = CGFloat(P.outerBullRadius) * u, ib = CGFloat(P.bullRadius) * u
-        ctx.setFillColor(green.cgColor)
+        ctx.setFillColor(teal.cgColor)
         ctx.fillEllipse(in: circle(c, ob))
-        ctx.setFillColor(red.cgColor)
+        ctx.setFillColor(rose.cgColor)
         ctx.fillEllipse(in: circle(c, ib))
 
-        if detail {
-            // Sisal fibers: end-on speckle + a few short radial strands, clipped to the playing area.
-            ctx.saveGState()
-            ctx.addEllipse(in: circle(c, R))
-            ctx.clip()
-            var n = Noise(0xD47)
-            let count = Int(min(9000, max(600, R * R * 0.22)))
-            for _ in 0..<count {
-                let a = n.next() * .pi * 2
-                let r = sqrt(n.next()) * R
-                let p = CGPoint(x: c.x + cos(a) * r, y: c.y + sin(a) * r)
-                let light = n.next() < 0.5
-                let s = n.range(0.35, 1.0) * max(0.6, R * 0.006)
-                ctx.setFillColor(UIColor(white: light ? 1 : 0, alpha: n.range(0.04, light ? 0.11 : 0.16)).cgColor)
-                ctx.fillEllipse(in: CGRect(x: p.x - s / 2, y: p.y - s / 2, width: s, height: s))
-            }
-            ctx.setLineCap(.round)
-            for _ in 0..<(count / 6) {
-                let a = n.next() * .pi * 2
-                let r = sqrt(n.next()) * R
-                let len = n.range(0.6, 1.6) * max(0.8, R * 0.012)
-                let p = CGPoint(x: c.x + cos(a) * r, y: c.y + sin(a) * r)
-                ctx.setStrokeColor(UIColor(white: n.next() < 0.5 ? 1 : 0, alpha: 0.06).cgColor)
-                ctx.setLineWidth(max(0.4, R * 0.003))
-                ctx.move(to: p)
-                ctx.addLine(to: CGPoint(x: p.x + cos(a) * len, y: p.y + sin(a) * len))
-                ctx.strokePath()
-            }
-            // Dome shading: light center, darker rim.
-            GameArt.radialGradient(ctx, center: c, radius: R,
-                                   colors: [UIColor(white: 1, alpha: 0.06), UIColor(white: 0, alpha: 0), UIColor(white: 0, alpha: 0.22)],
-                                   locations: [0, 0.6, 1])
-            ctx.restoreGState()
-        }
-
+        // Spider: one pass of thin flat lines (no shadow, no shine).
         if wires {
-            let lw = max(0.6, R * 0.0075)
-            let radii = [P.doubleOuter, P.doubleInner, P.trebleOuter, P.trebleInner, P.outerBullRadius, P.bullRadius]
-            func spider(color: UIColor, width: CGFloat, dx: CGFloat, dy: CGFloat) {
-                ctx.setStrokeColor(color.cgColor)
-                ctx.setLineWidth(width)
-                for r in radii {
-                    let rr = CGFloat(r) * u
-                    ctx.strokeEllipse(in: circle(CGPoint(x: c.x + dx, y: c.y + dy), rr))
-                }
-                for i in 0..<20 {
-                    let a = cgAngle(CGFloat(i) * w - w / 2)
-                    ctx.move(to: CGPoint(x: c.x + dx + cos(a) * ob, y: c.y + dy + sin(a) * ob))
-                    ctx.addLine(to: CGPoint(x: c.x + dx + cos(a) * R, y: c.y + dy + sin(a) * R))
-                }
-                ctx.strokePath()
+            let lw = max(0.5, R * 0.0045)
+            ctx.setStrokeColor(wire.withAlphaComponent(0.55).cgColor)
+            ctx.setLineWidth(lw)
+            for r in [P.doubleOuter, P.doubleInner, P.trebleOuter, P.trebleInner, P.outerBullRadius, P.bullRadius] {
+                ctx.strokeEllipse(in: circle(c, CGFloat(r) * u))
             }
-            ctx.setLineCap(.round)
-            if detail {
-                spider(color: UIColor(white: 0, alpha: 0.45), width: lw * 1.3, dx: lw * 0.5, dy: lw * 0.8)  // shadow
-                spider(color: UIColor(hex: 0x8D939C), width: lw, dx: 0, dy: 0)                             // metal
-                spider(color: UIColor(white: 1, alpha: 0.75), width: lw * 0.4, dx: -lw * 0.18, dy: -lw * 0.22)  // shine
-            } else {
-                spider(color: wire.withAlphaComponent(0.85), width: lw, dx: 0, dy: 0)
+            for i in 0..<20 {
+                let a = cgAngle(CGFloat(i) * w - w / 2)
+                ctx.move(to: CGPoint(x: c.x + cos(a) * ob, y: c.y + sin(a) * ob))
+                ctx.addLine(to: CGPoint(x: c.x + cos(a) * R, y: c.y + sin(a) * R))
+            }
+            ctx.strokePath()
+            if numbers {
+                // The number ring: a hairline just outside the doubles.
+                ctx.setStrokeColor(wire.withAlphaComponent(0.3).cgColor)
+                ctx.setLineWidth(lw)
+                ctx.strokeEllipse(in: circle(c, R * 1.03))
             }
         }
 
         if numbers {
-            let font = Theme.font(max(6, R * 0.135), .heavy)
-            let rn = (R * 1.03 + edge * 0.965) / 2
+            let font = Theme.pro(max(6, R * 0.118), .semibold)
+            let rn = (R * 1.03 + edge) / 2
             for (i, num) in P.segments.enumerated() {
                 let a = cgAngle(CGFloat(i) * w)
                 let p = CGPoint(x: c.x + cos(a) * rn, y: c.y + sin(a) * rn)
-                if detail {
-                    GameArt.drawText("\(num)", font: font, color: UIColor(white: 0, alpha: 0.8),
-                                     center: CGPoint(x: p.x, y: p.y + font.pointSize * 0.07), in: ctx, shadow: false)
-                }
-                GameArt.drawText("\(num)", font: font, color: UIColor(white: 0.97, alpha: 1), center: p, in: ctx, shadow: false)
+                GameArt.drawText("\(num)", font: font, color: UIColor(white: 1, alpha: 0.86), center: p, in: ctx, shadow: false)
             }
         }
 
         if detail {
-            // Spotlight sheen from the top-left.
+            // The lamp above: warm light on the upper half, a soft shade toward the bottom. One shade, no gloss.
             ctx.saveGState()
             ctx.addEllipse(in: circle(c, numbers ? edge : R))
             ctx.clip()
-            GameArt.radialGradient(ctx, center: CGPoint(x: c.x - R * 0.35, y: c.y - R * 0.55), radius: R * 1.1,
-                                   colors: [UIColor(white: 1, alpha: 0.13), UIColor(white: 1, alpha: 0)])
+            let top = CGPoint(x: c.x, y: c.y - edge * 1.05)
+            GameArt.radialGradient(ctx, center: top, radius: edge * 1.7,
+                                   colors: [lamp.withAlphaComponent(0.16), lamp.withAlphaComponent(0.05), lamp.withAlphaComponent(0)],
+                                   locations: [0, 0.5, 1])
+            GameArt.linearGradient(ctx, in: circle(c, edge), colors: [Theme.Dusk.ink.withAlphaComponent(0),
+                                                                     Theme.Dusk.ink.withAlphaComponent(0.2)],
+                                   start: CGPoint(x: c.x, y: c.y - edge * 0.1), end: CGPoint(x: c.x, y: c.y + edge))
             ctx.restoreGState()
         }
         ctx.restoreGState()
@@ -226,199 +168,197 @@ enum DartsArt {
 
     // MARK: Wall
 
-    /// The bar wall: dark wood planks, the board surround + its drop shadow, a warm spotlight and vignette.
-    /// `c` = board center (UIKit coords), `edge` = board number-band radius in points.
-    static func drawWall(_ ctx: CGContext, rect: CGRect, boardCenter c: CGPoint, edge: CGFloat) {
-        ctx.setFillColor(UIColor(hex: 0x24150C).cgColor)
-        ctx.fill(rect)
+    /// The calm wall: dark plum planks (hairline seams only), one warm picture lamp above the board with its soft
+    /// light cone, the flat board surround + a soft shadow, a gentle vignette.
+    /// `c` = board center, `edge` = number-band radius (points), `areaTop` = top of the play area (all UIKit coords).
+    static func drawWall(_ ctx: CGContext, rect: CGRect, boardCenter c: CGPoint, edge: CGFloat, areaTop: CGFloat) {
+        GameArt.linearGradient(ctx, in: rect, colors: [wallTop, wallBottom],
+                               start: CGPoint(x: rect.midX, y: rect.minY), end: CGPoint(x: rect.midX, y: rect.maxY))
+        // Planks: barely-there tone steps, hairline seams, an occasional butt joint.
         var n = Noise(0xBA5)
-        let plankW = max(56, rect.width / 5.2)
-        let tones: [UInt32] = [0x3A2213, 0x311C0F, 0x412716, 0x372011, 0x2C190D]
-        var x = rect.minX - n.range(0, plankW * 0.5)
+        let plankW = max(54, rect.width / 6.5)
+        var x = rect.minX - plankW * 0.35
         while x < rect.maxX {
             let pr = CGRect(x: x, y: rect.minY, width: plankW, height: rect.height)
-            let base = UIColor(hex: tones[Int(n.next() * CGFloat(tones.count)) % tones.count])
-            GameArt.linearGradient(ctx, in: pr, colors: [base.shade(0.06), base, base.shade(-0.18)],
-                                   locations: [0, 0.5, 1], start: CGPoint(x: pr.minX, y: 0), end: CGPoint(x: pr.maxX, y: 0))
-            // Grain: long wavy strands.
-            ctx.saveGState()
-            ctx.clip(to: pr)
-            for _ in 0..<16 {
-                let gx = pr.minX + n.next() * pr.width
-                let amp = n.range(1, 5), k = n.range(0.008, 0.02), ph = n.next() * 6
-                let path = CGMutablePath()
-                var y = rect.minY
-                path.move(to: CGPoint(x: gx + sin(ph) * amp, y: y))
-                while y < rect.maxY { y += 6; path.addLine(to: CGPoint(x: gx + sin(y * k + ph) * amp, y: y)) }
-                ctx.addPath(path)
-                let light = n.next() < 0.35
-                ctx.setStrokeColor(UIColor(white: light ? 1 : 0, alpha: light ? n.range(0.02, 0.05) : n.range(0.08, 0.2)).cgColor)
-                ctx.setLineWidth(n.range(0.5, 2.2))
-                ctx.strokePath()
+            let tone = n.range(-0.025, 0.025)
+            ctx.setFillColor(UIColor(white: tone > 0 ? 1 : 0, alpha: abs(tone)).cgColor)
+            ctx.fill(pr)
+            ctx.setFillColor(Theme.Dusk.ink.withAlphaComponent(0.55).cgColor)
+            ctx.fill(CGRect(x: pr.minX - 0.5, y: rect.minY, width: 1, height: rect.height))
+            ctx.setFillColor(UIColor(white: 1, alpha: 0.025).cgColor)
+            ctx.fill(CGRect(x: pr.minX + 0.5, y: rect.minY, width: 1, height: rect.height))
+            if n.next() < 0.7 {
+                let jy = rect.minY + n.next() * rect.height
+                ctx.setFillColor(Theme.Dusk.ink.withAlphaComponent(0.35).cgColor)
+                ctx.fill(CGRect(x: pr.minX, y: jy, width: pr.width, height: 1))
             }
-            // A knot now and then.
-            if n.next() < 0.6 {
-                let kc = CGPoint(x: pr.minX + n.range(0.25, 0.75) * pr.width, y: n.next() * rect.height)
-                for j in 0..<4 {
-                    let r = CGFloat(4 + j * 3)
-                    ctx.setStrokeColor(UIColor(white: 0, alpha: 0.18).cgColor)
-                    ctx.setLineWidth(1)
-                    ctx.strokeEllipse(in: CGRect(x: kc.x - r * 0.6, y: kc.y - r * 1.6, width: r * 1.2, height: r * 3.2))
-                }
-            }
-            // Butt joint somewhere along the plank.
-            let jy = n.next() * rect.height
-            ctx.setFillColor(UIColor(white: 0, alpha: 0.55).cgColor)
-            ctx.fill(CGRect(x: pr.minX, y: jy, width: pr.width, height: 1.5))
-            ctx.setFillColor(UIColor(white: 1, alpha: 0.05).cgColor)
-            ctx.fill(CGRect(x: pr.minX, y: jy + 1.5, width: pr.width, height: 1))
-            ctx.restoreGState()
-            // Plank gap.
-            ctx.setFillColor(UIColor(hex: 0x0E0805).cgColor)
-            ctx.fill(CGRect(x: pr.minX - 1, y: rect.minY, width: 2.2, height: rect.height))
-            ctx.setFillColor(UIColor(white: 1, alpha: 0.05).cgColor)
-            ctx.fill(CGRect(x: pr.minX + 1.2, y: rect.minY, width: 1, height: rect.height))
             x += plankW
         }
 
-        // Warm spotlight from above the board.
+        let sr = edge * surroundScale
+        let boardTop = c.y - sr
+        // The picture lamp sits in the gap above the board when there's room; else it's off-screen above and
+        // its cone starts at the top of the scene (no hard edge mid-wall).
+        let gap = boardTop - areaTop
+        let hasFixture = gap >= 30
+        let barW = min(edge * 0.62, 150), barH: CGFloat = 7
+        let lampY = areaTop + gap * 0.5
+        let lampTop = hasFixture ? lampY + barH / 2 : rect.minY
+
+        // Warm light: a soft cone (stacked translucent trapezoids = soft edges) + a pool around the board.
         ctx.saveGState()
-        ctx.setBlendMode(.screen)
-        GameArt.radialGradient(ctx, center: CGPoint(x: c.x, y: c.y - edge * 0.25), radius: edge * 2.3,
-                               colors: [UIColor(hex: 0xFFB45C, alpha: 0.36), UIColor(hex: 0xC8702E, alpha: 0.12), UIColor(hex: 0x000000, alpha: 0)],
-                               locations: [0, 0.5, 1])
+        let coneBottom = c.y + edge * 0.35
+        for k in 0..<6 {
+            let f = CGFloat(k) / 5
+            let topHalf = barW * (0.42 + 0.12 * f), botHalf = edge * (1.05 + 0.35 * f)
+            let cone = CGMutablePath()
+            cone.move(to: CGPoint(x: c.x - topHalf, y: lampTop))
+            cone.addLine(to: CGPoint(x: c.x + topHalf, y: lampTop))
+            cone.addLine(to: CGPoint(x: c.x + botHalf, y: coneBottom))
+            cone.addLine(to: CGPoint(x: c.x - botHalf, y: coneBottom))
+            cone.closeSubpath()
+            ctx.saveGState()
+            ctx.addPath(cone)
+            ctx.clip()
+            GameArt.linearGradient(ctx, in: rect, colors: [lamp.withAlphaComponent(0.05), lamp.withAlphaComponent(0)],
+                                   start: CGPoint(x: c.x, y: lampTop), end: CGPoint(x: c.x, y: coneBottom))
+            ctx.restoreGState()
+        }
         ctx.restoreGState()
-        // Vignette.
+        FlatArt.glow(ctx, center: CGPoint(x: c.x, y: boardTop + edge * 0.15), radius: edge * 1.75, color: lamp, strength: 0.16)
+
+        // Vignette (ink, never black).
         if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                              colors: [UIColor(white: 0, alpha: 0).cgColor, UIColor(white: 0, alpha: 0.6).cgColor,
-                                       UIColor(white: 0, alpha: 0.9).cgColor] as CFArray, locations: [0, 0.55, 1]) {
+                              colors: [Theme.Dusk.ink.withAlphaComponent(0).cgColor, Theme.Dusk.ink.withAlphaComponent(0.35).cgColor,
+                                       Theme.Dusk.ink.withAlphaComponent(0.7).cgColor] as CFArray, locations: [0, 0.6, 1]) {
             let far = hypot(max(c.x, rect.width - c.x), max(c.y, rect.height - c.y))
-            ctx.drawRadialGradient(g, startCenter: c, startRadius: edge * 1.05, endCenter: c, endRadius: far * 0.95,
-                                   options: [.drawsAfterEndLocation])
+            ctx.drawRadialGradient(g, startCenter: CGPoint(x: c.x, y: c.y - edge * 0.2), startRadius: edge * 1.1,
+                                   endCenter: c, endRadius: far, options: [.drawsAfterEndLocation])
         }
 
-        // Surround: a thick black foam ring with a red pinstripe, casting a soft shadow on the wall.
-        let sr = edge * surroundScale
+        // Surround: flat matte disc, a soft shadow below it, a hairline edge.
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: edge * 0.06), blur: edge * 0.16, color: UIColor(white: 0, alpha: 0.85).cgColor)
-        ctx.setFillColor(UIColor(hex: 0x151112).cgColor)
+        ctx.setShadow(offset: CGSize(width: 0, height: edge * 0.05), blur: edge * 0.12,
+                      color: Theme.Dusk.ink.withAlphaComponent(0.6).cgColor)
+        ctx.setFillColor(surround.cgColor)
         ctx.fillEllipse(in: circle(c, sr))
         ctx.restoreGState()
+        ctx.setStrokeColor(UIColor(white: 1, alpha: 0.07).cgColor)
+        ctx.setLineWidth(1)
+        ctx.strokeEllipse(in: circle(c, sr - 0.5))
+        // Light catching the top of the surround.
         ctx.saveGState()
         ctx.addEllipse(in: circle(c, sr))
         ctx.clip()
-        GameArt.radialGradient(ctx, center: c, radius: sr,
-                               colors: [UIColor(hex: 0x050404), UIColor(hex: 0x231C1D), UIColor(hex: 0x0E0B0B)],
-                               locations: [0.88, 0.95, 1], focus: c)
+        FlatArt.glow(ctx, center: CGPoint(x: c.x, y: boardTop), radius: edge * 0.9, color: lamp, strength: 0.12)
         ctx.restoreGState()
-        ctx.setStrokeColor(UIColor(hex: 0xE33B4E, alpha: 0.9).cgColor)
-        ctx.setLineWidth(max(1.5, edge * 0.012))
-        ctx.strokeEllipse(in: circle(c, sr * 0.975))
-        ctx.setStrokeColor(UIColor(white: 1, alpha: 0.08).cgColor)
-        ctx.setLineWidth(1)
-        ctx.strokeEllipse(in: circle(c, sr - 0.5))
+
+        if hasFixture { drawLamp(ctx, center: CGPoint(x: c.x, y: lampY), width: barW, height: barH, wallTop: areaTop) }
+    }
+
+    /// A slim picture lamp: a small wall plate, a thin arm, a capsule shade glowing warm along its underside.
+    static func drawLamp(_ ctx: CGContext, center p: CGPoint, width bw: CGFloat, height bh: CGFloat, wallTop: CGFloat) {
+        let ink = UIColor(hex: 0x0F0D1A)
+        // Arm up to a small round wall plate.
+        let plate = CGPoint(x: p.x, y: max(wallTop + 6, p.y - bh * 2.6))
+        ctx.setStrokeColor(ink.cgColor)
+        ctx.setLineWidth(2)
+        ctx.setLineCap(.round)
+        ctx.move(to: plate)
+        ctx.addLine(to: CGPoint(x: p.x, y: p.y))
+        ctx.strokePath()
+        ctx.setFillColor(ink.cgColor)
+        ctx.fillEllipse(in: circle(plate, 4.5))
+        // Glow under the shade.
+        FlatArt.glow(ctx, center: CGPoint(x: p.x, y: p.y + bh), radius: bw * 0.75, color: lamp, strength: 0.4)
+        // Shade (capsule), its lit underside a warm hairline.
+        let shade = CGRect(x: p.x - bw / 2, y: p.y - bh / 2, width: bw, height: bh)
+        ctx.addPath(UIBezierPath(roundedRect: shade, cornerRadius: bh / 2).cgPath)
+        ctx.setFillColor(ink.cgColor)
+        ctx.fillPath()
+        ctx.setFillColor(lamp.withAlphaComponent(0.95).cgColor)
+        ctx.addPath(UIBezierPath(roundedRect: CGRect(x: shade.minX + bh * 0.6, y: shade.maxY - 2, width: bw - bh * 1.2, height: 2),
+                                 cornerRadius: 1).cgPath)
+        ctx.fillPath()
     }
 
     // MARK: Dart
 
-    /// A dart seen from behind and below, tip at the TOP-CENTER of `rect`, flights at the bottom.
+    /// A slim flat dart seen from behind and below, tip at the TOP-CENTER of `rect`, flights at the bottom.
+    /// Two flat tones per part (lit left / shade right), seat-colored flights, no outlines, no gloss.
     static func drawDart(_ ctx: CGContext, rect: CGRect, color: UIColor) {
         let w = rect.width, h = rect.height, cx = rect.midX
         let top = rect.minY
         ctx.saveGState()
         // Center flight seen edge-on (behind the side flights).
         let cf = UIBezierPath()
-        cf.move(to: CGPoint(x: cx, y: top + h * 0.6))
-        cf.addLine(to: CGPoint(x: cx + w * 0.07, y: top + h * 0.97))
-        cf.addLine(to: CGPoint(x: cx - w * 0.07, y: top + h * 0.97))
+        cf.move(to: CGPoint(x: cx, y: top + h * 0.62))
+        cf.addLine(to: CGPoint(x: cx + w * 0.05, y: top + h * 0.98))
+        cf.addLine(to: CGPoint(x: cx - w * 0.05, y: top + h * 0.98))
         cf.close()
-        ctx.setFillColor(color.shade(-0.45).cgColor)
+        ctx.setFillColor(color.shade(-0.4).cgColor)
         ctx.addPath(cf.cgPath)
         ctx.fillPath()
 
-        // Side flights (kite shapes).
+        // Side flights: flat kites, the left one lit, the right one in shade.
         for side in [-1.0, 1.0] as [CGFloat] {
             let fl = UIBezierPath()
-            fl.move(to: CGPoint(x: cx + side * w * 0.04, y: top + h * 0.6))
-            fl.addQuadCurve(to: CGPoint(x: cx + side * w * 0.48, y: top + h * 0.86),
-                            controlPoint: CGPoint(x: cx + side * w * 0.42, y: top + h * 0.66))
-            fl.addLine(to: CGPoint(x: cx + side * w * 0.40, y: rect.maxY - h * 0.01))
-            fl.addLine(to: CGPoint(x: cx + side * w * 0.04, y: top + h * 0.93))
+            fl.move(to: CGPoint(x: cx + side * w * 0.03, y: top + h * 0.62))
+            fl.addQuadCurve(to: CGPoint(x: cx + side * w * 0.44, y: top + h * 0.86),
+                            controlPoint: CGPoint(x: cx + side * w * 0.36, y: top + h * 0.68))
+            fl.addLine(to: CGPoint(x: cx + side * w * 0.36, y: rect.maxY - h * 0.01))
+            fl.addLine(to: CGPoint(x: cx + side * w * 0.03, y: top + h * 0.94))
             fl.close()
+            ctx.setFillColor((side < 0 ? color.shade(0.08) : color.shade(-0.16)).cgColor)
+            ctx.addPath(fl.cgPath)
+            ctx.fillPath()
+        }
+
+        func twoTone(_ r: CGRect, radius: CGFloat, lit: UIColor, shade: UIColor) {
             ctx.saveGState()
-            ctx.addPath(fl.cgPath)
+            ctx.addPath(UIBezierPath(roundedRect: r, cornerRadius: radius).cgPath)
             ctx.clip()
-            let inner = side < 0 ? color.shade(0.35) : color.shade(0.05)
-            let outer = side < 0 ? color.shade(-0.05) : color.shade(-0.35)
-            GameArt.linearGradient(ctx, in: rect, colors: [inner, outer],
-                                   start: CGPoint(x: cx, y: top + h * 0.7), end: CGPoint(x: cx + side * w * 0.5, y: top + h * 0.95))
-            // Gloss stripe + a little white chevron emblem.
-            ctx.setStrokeColor(UIColor(white: 1, alpha: 0.45).cgColor)
-            ctx.setLineWidth(max(0.6, w * 0.05))
-            ctx.move(to: CGPoint(x: cx + side * w * 0.1, y: top + h * 0.66))
-            ctx.addQuadCurve(to: CGPoint(x: cx + side * w * 0.42, y: top + h * 0.85),
-                             control: CGPoint(x: cx + side * w * 0.34, y: top + h * 0.7))
-            ctx.strokePath()
-            ctx.setStrokeColor(UIColor(white: 1, alpha: 0.85).cgColor)
-            ctx.setLineWidth(max(0.6, w * 0.06))
-            ctx.move(to: CGPoint(x: cx + side * w * 0.12, y: top + h * 0.86))
-            ctx.addLine(to: CGPoint(x: cx + side * w * 0.24, y: top + h * 0.8))
-            ctx.addLine(to: CGPoint(x: cx + side * w * 0.3, y: top + h * 0.9))
-            ctx.strokePath()
+            ctx.setFillColor(lit.cgColor)
+            ctx.fill(r)
+            ctx.setFillColor(shade.cgColor)
+            ctx.fill(CGRect(x: r.midX + r.width * 0.08, y: r.minY, width: r.width, height: r.height))
             ctx.restoreGState()
-            ctx.setStrokeColor(color.shade(-0.6).cgColor)
-            ctx.setLineWidth(max(0.5, w * 0.035))
-            ctx.setLineJoin(.round)
-            ctx.addPath(fl.cgPath)
-            ctx.strokePath()
         }
 
         // Shaft.
-        let sw = w * 0.13
-        let shaft = CGRect(x: cx - sw / 2, y: top + h * 0.47, width: sw, height: h * 0.2)
-        ctx.saveGState()
-        ctx.addPath(UIBezierPath(roundedRect: shaft, cornerRadius: sw * 0.3).cgPath)
-        ctx.clip()
-        GameArt.linearGradient(ctx, in: shaft, colors: [UIColor(white: 0.35, alpha: 1), UIColor(white: 0.08, alpha: 1)],
-                               start: CGPoint(x: shaft.minX, y: 0), end: CGPoint(x: shaft.maxX, y: 0))
-        ctx.restoreGState()
+        let sw = w * 0.085
+        twoTone(CGRect(x: cx - sw / 2, y: top + h * 0.46, width: sw, height: h * 0.22), radius: sw * 0.4,
+                lit: shaft.shade(0.12), shade: shaft)
 
-        // Barrel: knurled tungsten with a seat-colored grip ring.
-        let bw = w * 0.27
-        let barrel = CGRect(x: cx - bw / 2, y: top + h * 0.16, width: bw, height: h * 0.33)
+        // Barrel: slim steel, a seat-colored ring near the back, a few faint grip lines.
+        let bw = w * 0.17
+        let barrel = CGRect(x: cx - bw / 2, y: top + h * 0.17, width: bw, height: h * 0.3)
+        twoTone(barrel, radius: bw * 0.45, lit: steel, shade: steelShade)
         ctx.saveGState()
         ctx.addPath(UIBezierPath(roundedRect: barrel, cornerRadius: bw * 0.45).cgPath)
         ctx.clip()
-        GameArt.linearGradient(ctx, in: barrel,
-                               colors: [UIColor(white: 0.38, alpha: 1), UIColor(white: 0.98, alpha: 1), UIColor(white: 0.62, alpha: 1), UIColor(white: 0.22, alpha: 1)],
-                               locations: [0, 0.35, 0.6, 1], start: CGPoint(x: barrel.minX, y: 0), end: CGPoint(x: barrel.maxX, y: 0))
-        ctx.setStrokeColor(UIColor(white: 0.15, alpha: 0.55).cgColor)
-        ctx.setLineWidth(max(0.5, h * 0.007))
-        var y = barrel.minY + h * 0.05
-        while y < barrel.minY + h * 0.2 {
-            ctx.move(to: CGPoint(x: barrel.minX, y: y)); ctx.addLine(to: CGPoint(x: barrel.maxX, y: y)); y += h * 0.022
+        ctx.setFillColor(UIColor(white: 0, alpha: 0.14).cgColor)
+        for k in 0..<4 {
+            ctx.fill(CGRect(x: barrel.minX, y: barrel.minY + h * (0.06 + CGFloat(k) * 0.03), width: bw, height: max(0.5, h * 0.006)))
         }
-        ctx.strokePath()
-        let grip = CGRect(x: barrel.minX, y: barrel.minY + h * 0.225, width: bw, height: h * 0.04)
-        GameArt.linearGradient(ctx, in: grip, colors: [color.shade(0.3), color.shade(-0.3)],
-                               start: CGPoint(x: grip.minX, y: 0), end: CGPoint(x: grip.maxX, y: 0))
+        ctx.setFillColor(color.cgColor)
+        ctx.fill(CGRect(x: barrel.minX, y: barrel.minY + h * 0.215, width: bw, height: h * 0.035))
         ctx.restoreGState()
 
         // Point.
-        let pw = w * 0.09
-        ctx.saveGState()
+        let pw = w * 0.06
         let pt = UIBezierPath()
         pt.move(to: CGPoint(x: cx - pw / 2, y: barrel.minY + 1))
-        pt.addLine(to: CGPoint(x: cx - pw * 0.25, y: top + h * 0.02))
         pt.addLine(to: CGPoint(x: cx, y: top))
-        pt.addLine(to: CGPoint(x: cx + pw * 0.25, y: top + h * 0.02))
         pt.addLine(to: CGPoint(x: cx + pw / 2, y: barrel.minY + 1))
         pt.close()
+        ctx.saveGState()
         ctx.addPath(pt.cgPath)
         ctx.clip()
-        GameArt.linearGradient(ctx, in: CGRect(x: cx - pw, y: top, width: pw * 2, height: h * 0.2),
-                               colors: [UIColor(white: 0.55, alpha: 1), UIColor(white: 1, alpha: 1), UIColor(white: 0.45, alpha: 1)],
-                               start: CGPoint(x: cx - pw / 2, y: 0), end: CGPoint(x: cx + pw / 2, y: 0))
+        ctx.setFillColor(steel.shade(0.25).cgColor)
+        ctx.fill(CGRect(x: cx - pw, y: top, width: pw, height: h * 0.2))
+        ctx.setFillColor(steelShade.cgColor)
+        ctx.fill(CGRect(x: cx, y: top, width: pw, height: h * 0.2))
         ctx.restoreGState()
         ctx.restoreGState()
     }
@@ -426,18 +366,18 @@ enum DartsArt {
     /// Soft dark silhouette used as the dart's shadow on the board (same layout as drawDart).
     static func drawDartShadow(_ ctx: CGContext, rect: CGRect) {
         let w = rect.width, h = rect.height, cx = rect.midX
-        let inner = rect.insetBy(dx: w * 0.12, dy: h * 0.06)
+        let inner = rect.insetBy(dx: w * 0.14, dy: h * 0.06)
         let iw = inner.width, ih = inner.height
-        ctx.setShadow(offset: .zero, blur: w * 0.1, color: UIColor(white: 0, alpha: 1).cgColor)
-        ctx.setFillColor(UIColor(white: 0, alpha: 0.9).cgColor)
+        ctx.setShadow(offset: .zero, blur: w * 0.12, color: Theme.Dusk.ink.cgColor)
+        ctx.setFillColor(Theme.Dusk.ink.withAlphaComponent(0.85).cgColor)
         let p = UIBezierPath()
         p.move(to: CGPoint(x: cx, y: inner.minY))
-        p.addLine(to: CGPoint(x: cx + iw * 0.1, y: inner.minY + ih * 0.55))
-        p.addLine(to: CGPoint(x: cx + iw * 0.45, y: inner.minY + ih * 0.86))
-        p.addLine(to: CGPoint(x: cx + iw * 0.36, y: inner.maxY))
-        p.addLine(to: CGPoint(x: cx - iw * 0.36, y: inner.maxY))
-        p.addLine(to: CGPoint(x: cx - iw * 0.45, y: inner.minY + ih * 0.86))
-        p.addLine(to: CGPoint(x: cx - iw * 0.1, y: inner.minY + ih * 0.55))
+        p.addLine(to: CGPoint(x: cx + iw * 0.08, y: inner.minY + ih * 0.56))
+        p.addLine(to: CGPoint(x: cx + iw * 0.42, y: inner.minY + ih * 0.86))
+        p.addLine(to: CGPoint(x: cx + iw * 0.34, y: inner.maxY))
+        p.addLine(to: CGPoint(x: cx - iw * 0.34, y: inner.maxY))
+        p.addLine(to: CGPoint(x: cx - iw * 0.42, y: inner.minY + ih * 0.86))
+        p.addLine(to: CGPoint(x: cx - iw * 0.08, y: inner.minY + ih * 0.56))
         p.close()
         ctx.addPath(p.cgPath)
         ctx.fillPath()
@@ -445,70 +385,56 @@ enum DartsArt {
 
     // MARK: UI bits
 
-    /// Soft round blob (particles, glows).
+    /// Small round particle (flat dot with a 1 pt soft edge).
     static func drawSoftDot(_ ctx: CGContext, rect: CGRect) {
         let c = CGPoint(x: rect.midX, y: rect.midY)
         GameArt.radialGradient(ctx, center: c, radius: rect.width / 2,
-                               colors: [UIColor(white: 1, alpha: 1), UIColor(white: 1, alpha: 0.6), UIColor(white: 1, alpha: 0)],
-                               locations: [0, 0.4, 1])
+                               colors: [UIColor(white: 1, alpha: 1), UIColor(white: 1, alpha: 1), UIColor(white: 1, alpha: 0)],
+                               locations: [0, 0.72, 1])
     }
 
-    /// A thin bright ring (impact flash).
+    /// A thin ring (impact flash), no glow.
     static func drawRing(_ ctx: CGContext, rect: CGRect) {
-        ctx.setShadow(offset: .zero, blur: rect.width * 0.05, color: UIColor.white.cgColor)
         ctx.setStrokeColor(UIColor.white.cgColor)
-        ctx.setLineWidth(rect.width * 0.045)
-        ctx.strokeEllipse(in: rect.insetBy(dx: rect.width * 0.1, dy: rect.width * 0.1))
+        ctx.setLineWidth(max(1, rect.width * 0.03))
+        ctx.strokeEllipse(in: rect.insetBy(dx: rect.width * 0.08, dy: rect.width * 0.08))
     }
 
-    /// Size of a popup image for `text` at font size `size`.
-    static func popupImageSize(_ text: String, size: CGFloat) -> CGSize {
-        let s = NSAttributedString(string: text, attributes: [.font: Theme.font(size, .black)]).size()
-        return CGSize(width: ceil(s.width + size * 0.7), height: ceil(s.height + size * 0.5))
+    /// Size of a popup image: a glass chip around the text (`chip`) or bare text with room for its soft shadow.
+    static func popupSize(_ text: NSAttributedString, fontSize: CGFloat, chip: Bool) -> CGSize {
+        let s = text.size()
+        if chip { return CGSize(width: ceil(s.width + fontSize * 1.5), height: ceil(s.height + fontSize * 0.8)) }
+        let pad = ceil(fontSize * 0.3)
+        return CGSize(width: ceil(s.width + pad * 2), height: ceil(s.height + pad * 2))
     }
 
-    /// Chunky outlined popup text ("T20 • 60", "BULL!", "BUST!").
-    static func drawPopup(_ ctx: CGContext, rect: CGRect, text: String, size: CGFloat, fill: UIColor, outline: UIColor) {
-        let font = Theme.font(size, .black)
-        let outlineAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: outline, .strokeColor: outline,
-                                                           .strokeWidth: 24.0]
-        let f = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: fill])
-        let o = NSAttributedString(string: text, attributes: outlineAttrs)
-        let ts = f.size()
-        let origin = CGPoint(x: rect.midX - ts.width / 2, y: rect.midY - ts.height / 2)
+    /// SF Pro popup: "T20 · 60" on a glass chip (hits) or bare text with a soft 30 % shadow (big moments).
+    static func drawPopup(_ ctx: CGContext, rect: CGRect, text: NSAttributedString, fontSize: CGFloat, chip: Bool,
+                          edge: UIColor = UIColor(white: 1, alpha: 0.14)) {
+        if chip { drawGlass(ctx, rect: rect, radius: rect.height / 2, edge: edge, fill: Theme.Dusk.ink.withAlphaComponent(0.66)) }
+        let ts = text.size()
         UIGraphicsPushContext(ctx)
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: size * 0.1), blur: size * 0.12, color: UIColor(white: 0, alpha: 0.5).cgColor)
-        o.draw(at: origin)
-        ctx.restoreGState()
-        f.draw(at: origin)
-        // Glossy top half.
-        ctx.saveGState()
-        ctx.clip(to: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: origin.y - rect.minY + ts.height * 0.5))
-        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: UIColor(white: 1, alpha: 0.3)]).draw(at: origin)
+        if !chip {
+            ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: max(2, fontSize * 0.14),
+                          color: UIColor(white: 0, alpha: 0.3).cgColor)
+        }
+        text.draw(at: CGPoint(x: rect.midX - ts.width / 2, y: rect.midY - ts.height / 2))
         ctx.restoreGState()
         UIGraphicsPopContext()
     }
 
-    /// Rounded glossy panel (turn card, tags).
-    static func drawPanel(_ ctx: CGContext, rect: CGRect, fill: UIColor, edge: UIColor, radius: CGFloat) {
-        let r = rect.insetBy(dx: 3, dy: 3)
-        let path = UIBezierPath(roundedRect: r, cornerRadius: radius).cgPath
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 4, color: UIColor(white: 0, alpha: 0.5).cgColor)
+    /// Frosted-glass chrome approximation (ink @ 55 % + 1 px hairline), continuous corners.
+    static func drawGlass(_ ctx: CGContext, rect: CGRect, radius: CGFloat, edge: UIColor = UIColor(white: 1, alpha: 0.12),
+                          fill: UIColor = Theme.Dusk.ink.withAlphaComponent(0.55)) {
+        let r = rect.insetBy(dx: 0.5, dy: 0.5)
+        let path = UIBezierPath(roundedRect: r, cornerRadius: min(radius, r.height / 2)).cgPath
+        ctx.addPath(path)
         ctx.setFillColor(fill.cgColor)
-        ctx.addPath(path)
         ctx.fillPath()
-        ctx.restoreGState()
-        ctx.saveGState()
         ctx.addPath(path)
-        ctx.clip()
-        GameArt.linearGradient(ctx, in: r, colors: [UIColor(white: 1, alpha: 0.16), UIColor(white: 1, alpha: 0)],
-                               start: CGPoint(x: 0, y: r.minY), end: CGPoint(x: 0, y: r.midY))
-        ctx.restoreGState()
         ctx.setStrokeColor(edge.cgColor)
-        ctx.setLineWidth(2)
-        ctx.addPath(path)
+        ctx.setLineWidth(1)
         ctx.strokePath()
     }
 }
