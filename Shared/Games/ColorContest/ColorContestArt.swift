@@ -147,6 +147,12 @@ struct ColorContestRGB {
     }
     var ui: UIColor { UIColor(red: r, green: g, blue: b, alpha: 1) }
     var luma: CGFloat { 0.2126 * r + 0.7152 * g + 0.0722 * b }
+    /// Perceptual lightness 0...1 (CIE L* / 100), same scale as the 4-bit luma grid that travels.
+    var lightness: CGFloat {
+        func lin(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        let y = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        return (y > 0.008856 ? 1.16 * pow(y, 1.0 / 3) - 0.16 : 9.033 * y)
+    }
 }
 
 /// 32x32 dot grid that a diagonal wave sweeps across (bottom-left -> top-right).
@@ -160,6 +166,10 @@ final class ColorContestDotGrid: SKNode {
     private(set) var matched: [Bool]
     /// Wave arrival per dot, 0...1 (fraction of the wave duration).
     private var arrival: [Double] = []
+    /// Plain diagonal position per dot, 0 (bottom-left) ... 1 (top-right) — for the sealed shimmer.
+    private var diagonal: [Double] = []
+    /// Arrival of every matched dot, sorted — the counter counts the dots the wave has lit.
+    private var matchedArrivals: [Double] = []
     private var settled: [Bool]
     private var lastP: [CGFloat]
     private var cell: CGFloat { side / CGFloat(Self.n) }
@@ -178,8 +188,11 @@ final class ColorContestDotGrid: SKNode {
         for i in 0..<(n * n) {
             let col = i % n, row = i / n
             let d = Double(col + (n - 1 - row)) / Double(2 * (n - 1))
-            // Wave front eases out (fast, then slowing near the top-right).
-            arrival.append(max(0, min(1, 1 - (1 - d).squareRoot() + rng.jitter(0.025))))
+            // The swept AREA eases out (1 - (1 - t)^2): the front races across the bottom-left, then slows
+            // into the top-right corner — so a counter synced to the lit dots counts fast, then settles.
+            let area = d <= 0.5 ? 2 * d * d : 1 - 2 * (1 - d) * (1 - d)
+            arrival.append(max(0, min(1, 1 - (1 - area).squareRoot() + rng.jitter(0.02))))
+            diagonal.append(d)
             let s = SKSpriteNode(texture: ColorContestArt.dot)
             s.colorBlendFactor = 1
             s.color = start[i].ui
@@ -189,6 +202,18 @@ final class ColorContestDotGrid: SKNode {
             addChild(s)
             dots.append(s)
         }
+        matchedArrivals = dots.indices.filter { i in i < matched.count && matched[i] }.map { arrival[$0] }.sorted()
+    }
+
+    /// Matched dots lit by the wave at `w` (a dot counts once its pop is well under way).
+    func litCount(at w: Double, transition: Double) -> Int {
+        let edge = w - transition * 0.3
+        var lo = 0, hi = matchedArrivals.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if matchedArrivals[mid] <= edge { lo = mid + 1 } else { hi = mid }
+        }
+        return lo
     }
 
     required init?(coder aDecoder: NSCoder) { fatalError() }
@@ -211,10 +236,11 @@ final class ColorContestDotGrid: SKNode {
                 s.color = start[i].mix(end[i], min(1, p * 1.6)).ui
                 s.setScale(baseScale * (1 + 0.16 * k))
             } else {
+                // Desaturate + shrink, with a small swell as the front passes (the "wave").
                 let e = 1 - (1 - p) * (1 - p)
                 s.color = start[i].mix(end[i], e).ui
-                s.setScale(baseScale * (1 - 0.3 * e))
-                s.alpha = 1 - 0.3 * e
+                s.setScale(baseScale * (1 - 0.28 * e + 0.12 * sin(.pi * p)))
+                s.alpha = 1 - 0.24 * e
             }
             if p >= 1 { settled[i] = true }
         }
@@ -226,7 +252,7 @@ final class ColorContestDotGrid: SKNode {
     /// Uniform sealed look with a soft shimmer band at `w` (0...1.4); reveals nothing about the photo.
     func shimmer(_ w: Double) {
         for i in dots.indices {
-            let band = max(0, 1 - abs(w - arrival[i]) / 0.12)
+            let band = max(0, 1 - abs(w - diagonal[i]) / 0.12)
             dots[i].alpha = 0.22 + 0.5 * CGFloat(band)
             dots[i].setScale(baseScale * (0.62 + 0.25 * CGFloat(band)))
         }

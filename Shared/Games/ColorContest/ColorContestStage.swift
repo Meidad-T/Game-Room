@@ -1,5 +1,7 @@
 import SpriteKit
 import PhotosUI
+import ImageIO
+import UniformTypeIdentifiers
 import UIKit
 
 /// Presents the system photo picker (works inside the Messages extension, no permission prompt).
@@ -29,18 +31,47 @@ final class ColorContestPickerCoordinator: NSObject, PHPickerViewControllerDeleg
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
         let t = token
-        guard let provider = results.first?.itemProvider, provider.canLoadObject(ofClass: UIImage.self) else {
+        guard let provider = results.first?.itemProvider else {
             onCancel?()
             return
         }
-        onChosen?()
-        provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
-            let image = object as? UIImage
+        let deliver: (UIImage?) -> Void = { [weak self] image in
             DispatchQueue.main.async {
                 guard let self, self.token == t else { return }
                 self.onImage?(image)
             }
         }
+        let type = UTType.image.identifier
+        if provider.hasItemConformingToTypeIdentifier(type) {
+            onChosen?()
+            // A downsampled decode straight from the file: a 48 MP photo never becomes a 200 MB bitmap
+            // (the Messages extension has a tight memory budget).
+            provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
+                if let url, let img = Self.thumbnail(url, maxPixel: 1024) { deliver(img); return }
+                Self.loadObject(provider, deliver)
+            }
+        } else if provider.canLoadObject(ofClass: UIImage.self) {
+            onChosen?()
+            Self.loadObject(provider, deliver)
+        } else {
+            onCancel?()
+        }
+    }
+
+    private static func loadObject(_ provider: NSItemProvider, _ deliver: @escaping (UIImage?) -> Void) {
+        guard provider.canLoadObject(ofClass: UIImage.self) else { deliver(nil); return }
+        provider.loadObject(ofClass: UIImage.self) { object, _ in deliver(object as? UIImage) }
+    }
+
+    /// EXIF-oriented thumbnail, longest side <= `maxPixel`.
+    static func thumbnail(_ url: URL, maxPixel: Int) -> UIImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                     kCGImageSourceCreateThumbnailWithTransform: true,
+                                     kCGImageSourceShouldCacheImmediately: true,
+                                     kCGImageSourceThumbnailMaxPixelSize: maxPixel]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
     }
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { onCancel?() }
@@ -114,20 +145,33 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     /// first manual turn (instance autoTurns + 1) so autoplay turns are never hijacked.
     private static var instances = 0
     private var instance = 0
-    private var debugReplayEligible: Bool {
-        guard debugReplay > 0 else { return false }
-        guard dbg.object(forKey: "autoTurns") != nil else { return true }
-        return instance == dbg.integer(forKey: "autoTurns") + 1
+    private var debugReplayEligible: Bool { debugReplay > 0 && debugManualTurn }
+
+    /// The first manual turn (`-autoTurns K` -> stage instance K + 1), or every turn without `-autoTurns`.
+    private var debugManualTurn: Bool {
+        dbg.object(forKey: "autoTurns") == nil || instance == dbg.integer(forKey: "autoTurns") + 1
+    }
+
+    /// `-colorDemoAreaHeight H` / `-colorDemoAreaWidth W`: lay out in a smaller play area (iPhone SE / Messages
+    /// expanded checks on a big simulator). The area keeps its bottom edge and is centered horizontally.
+    private var debugArea: CGRect? {
+        let h = dbg.double(forKey: "colorDemoAreaHeight"), w = dbg.double(forKey: "colorDemoAreaWidth")
+        guard h > 0 || w > 0 else { return nil }
+        let a = playArea
+        let ww = w > 0 ? min(a.width, CGFloat(w)) : a.width, hh = h > 0 ? min(a.height, CGFloat(h)) : a.height
+        return CGRect(x: a.midX - ww / 2, y: a.minY, width: ww, height: hh)
     }
     #endif
 
     private var isFrozen: Bool {
         #if DEBUG
-        // With -colorReplayDemo only the debug replay freezes (so the Lab can hand over first).
-        if let t = debugFreeze, debugReplay > 0 ? debugReplaying : pendingCompletion != nil, clock - animStart >= t { return true }
-        if debugReplay > 0, !debugReplayEligible { return false }
-        #endif
+        // Freezes only on the first manual turn; with -colorReplayDemo only the debug replay freezes.
+        guard let t = debugFreeze, debugManualTurn else { return false }
+        let active = debugReplay > 0 ? debugReplaying : pendingCompletion != nil
+        return active && clock - animStart >= t
+        #else
         return false
+        #endif
     }
 
     // MARK: Lifecycle
@@ -299,7 +343,12 @@ final class ColorContestStage: GameStage<ColorContestRules> {
 
     // MARK: Layout metrics
 
-    private var area: CGRect { playArea }
+    private var area: CGRect {
+        #if DEBUG
+        if let a = debugArea { return a }
+        #endif
+        return playArea
+    }
     private var headerY: CGFloat { area.maxY - 26 }
     private var panelTop: CGFloat { area.minY + Self.panelZone }
     private var bigSide: CGFloat {
@@ -451,14 +500,14 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private func activateIntro(_ state: R.State) {
         guard screen == .intro else { return }
         let round = screenRound
-        let key = "colorContest.start.\(state.seed).\(round).\(viewer)"
+        let key = "\(state.seed).\(round).\(viewer)"
         timerKey = key
         let now = Date().timeIntervalSince1970
-        var start = UserDefaults.standard.object(forKey: key) as? Double ?? now
+        var start = Self.storedStart(key) ?? now
         #if DEBUG
         if debugDemo { start = now }
         #endif
-        if start > now || start == now { start = now; UserDefaults.standard.set(now, forKey: key) }
+        if start >= now { start = now; Self.storeStart(key, now) }
         timerStart = start
         showButton("Choose a photo", primary: true) { [weak self] in self?.choosePhoto() }
         #if DEBUG
@@ -508,7 +557,23 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     }
 
     private func clearTimerKey() {
-        if let k = timerKey { UserDefaults.standard.removeObject(forKey: k) }
+        if let k = timerKey { Self.storeStart(k, nil) }
+    }
+
+    /// Round start times ("seed.round.seat" -> epoch seconds), so closing and reopening doesn't reset the 45 s.
+    private static let startsKey = "colorContest.roundStarts"
+
+    private static func storedStart(_ key: String) -> Double? {
+        (UserDefaults.standard.dictionary(forKey: startsKey) as? [String: Double])?[key]
+    }
+
+    private static func storeStart(_ key: String, _ value: Double?) {
+        var all = (UserDefaults.standard.dictionary(forKey: startsKey) as? [String: Double]) ?? [:]
+        // Abandoned rounds are forgotten after a week.
+        let cutoff = Date().timeIntervalSince1970 - 7 * 86_400
+        all = all.filter { $0.value > cutoff }
+        all[key] = value
+        UserDefaults.standard.set(all, forKey: startsKey)
     }
 
     // MARK: Buttons + touches
@@ -713,24 +778,28 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         let noPhoto = !sealed && analysis == nil && !luma.contains(where: { $0 > 0 }) && !bits.contains(true)
         for i in 0..<R.cellCount {
             let col = i % 32, row = i / 32
-            let lv = CGFloat(luma[(row / 2) * 16 + col / 2]) / 15
             let s: ColorContestRGB
+            let light: CGFloat
             if sealed || noPhoto {
                 s = ColorContestRGB(gray: 0.62)
+                light = 0.5
             } else if let a = analysis, i < a.cellColors.count {
                 s = ColorContestRGB(hex: a.cellColors[i])
+                light = s.lightness
             } else {
-                s = ColorContestRGB(gray: 0.2 + 0.68 * lv).mix(ColorContestRGB(hex: 0x9C93C9), 0.12)
+                light = CGFloat(luma[(row / 2) * 16 + col / 2]) / 15
+                s = ColorContestRGB(gray: 0.16 + 0.72 * light).mix(ColorContestRGB(hex: 0x9C93C9), 0.1)
             }
             start.append(s)
             if sealed || noPhoto {
                 end.append(ColorContestRGB(gray: 0.38))
             } else if bits[i] {
                 // Vivid tint of the target, keeping a whisper of the photo's light.
-                let lift = (s.luma - 0.5) * 0.18
+                let lift = (light - 0.5) * 0.2
                 end.append(target.mix(lift >= 0 ? ColorContestRGB(gray: 1) : ColorContestRGB(gray: 0), abs(lift)))
             } else {
-                end.append(ColorContestRGB(gray: 0.22 + 0.36 * s.luma).mix(ColorContestRGB(hex: 0x5B4677), 0.16))
+                // Tonal gray (the photo stays readable as a quiet monochrome), a touch of dusk violet.
+                end.append(ColorContestRGB(gray: 0.13 + 0.52 * light).mix(ColorContestRGB(hex: 0x5B4677), 0.14))
             }
         }
         let grid = ColorContestDotGrid(side: side, start: start, end: end, matched: sealed || noPhoto ? Array(repeating: false, count: R.cellCount) : bits)
@@ -858,8 +927,11 @@ final class ColorContestStage: GameStage<ColorContestRules> {
             t = 0.55
         }
         let wave = 2.4
-        tween(t, wave + 0.35) { p in card.grid.setWave(p * (wave + 0.35) / wave, transition: 0.16) }
-        tween(t, wave + 0.25) { p in counter.string = Self.pctText(final * (1 - pow(1 - p, 3.2))) }
+        tween(t, wave + 0.35) { p in
+            let w = p * (wave + 0.35) / wave
+            card.grid.setWave(w, transition: 0.16)
+            counter.string = Self.pctText(R.percent(card.grid.litCount(at: w, transition: 0.16)))
+        }
         at(t + wave + 0.3) { [weak self] in
             guard let self else { return }
             counter.string = Self.pctText(final)
@@ -930,9 +1002,11 @@ final class ColorContestStage: GameStage<ColorContestRules> {
             theirCard.grid.finish()
             theirPct.string = Self.pctText(R.percent(theirs.cells))
         } else {
-            let final = R.percent(theirs.cells)
-            tween(0.95, wave + 0.25) { p in theirCard.grid.setWave(p * (wave + 0.25) / wave, transition: 0.18) }
-            tween(0.95, wave + 0.2) { [weak self] p in theirPct.string = Self.pctText(final * (1 - pow(1 - p, 3))) }
+            tween(0.95, wave + 0.25) { p in
+                let w = p * (wave + 0.25) / wave
+                theirCard.grid.setWave(w, transition: 0.18)
+                theirPct.string = Self.pctText(R.percent(theirCard.grid.litCount(at: w, transition: 0.18)))
+            }
         }
 
         let resultY = labelY - 26 - 50
