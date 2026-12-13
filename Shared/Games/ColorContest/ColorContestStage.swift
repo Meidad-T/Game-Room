@@ -260,7 +260,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     // MARK: Timeline
 
     override func update(_ currentTime: TimeInterval) {
-        let dt = lastTime.map { max(0, min(1.0 / 20, currentTime - $0)) } ?? 0
+        let dt = lastTime.map { max(0, min(0.1, currentTime - $0)) } ?? 0
         lastTime = currentTime
         if !isFrozen { clock += dt * Double(speed) } else { content.speed = 0 }
         runTimeline()
@@ -800,7 +800,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
                 end.append(target.mix(lift >= 0 ? ColorContestRGB(gray: 1) : ColorContestRGB(gray: 0), abs(lift)))
             } else {
                 // Tonal gray (the photo stays readable as a quiet monochrome), a touch of dusk violet.
-                end.append(ColorContestRGB(gray: 0.13 + 0.52 * light).mix(ColorContestRGB(hex: 0x5B4677), 0.14))
+                end.append(ColorContestRGB(gray: 0.15 + 0.6 * light).mix(ColorContestRGB(hex: 0x5B4677), 0.14))
             }
         }
         let grid = ColorContestDotGrid(side: side, start: start, end: end, matched: sealed || noPhoto ? Array(repeating: false, count: R.cellCount) : bits)

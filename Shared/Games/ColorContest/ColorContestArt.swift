@@ -245,8 +245,8 @@ final class ColorContestDotGrid: SKNode {
                 // Desaturate + shrink, with a small swell as the front passes (the "wave").
                 let e = 1 - (1 - p) * (1 - p)
                 s.color = start[i].mix(end[i], e).ui
-                s.setScale(baseScale * (1 - 0.28 * e + 0.12 * sin(.pi * p)))
-                s.alpha = 1 - 0.24 * e
+                s.setScale(baseScale * (1 - 0.26 * e + 0.12 * sin(.pi * p)))
+                s.alpha = 1 - 0.18 * e
             }
             if p >= 1 { settled[i] = true }
         }
