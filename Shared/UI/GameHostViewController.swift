@@ -20,6 +20,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
     private var skipping = false
     private var names: [String] = []
     private var delivered = false
+    private var bannerTop: NSLayoutConstraint!
 
     init(launch: MatchLaunch, transport: MatchTransport, store: MatchStore, options: HostOptions) {
         self.transport = transport
@@ -35,7 +36,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = Theme.backgroundBottom
+        view.backgroundColor = Theme.Dusk.skyTop
         skView.ignoresSiblingOrder = true
         skView.preferredFramesPerSecond = 120
         skView.translatesAutoresizingMaskIntoConstraints = false
@@ -51,6 +52,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
         panel.isHidden = true
         view.addSubview(panel)
 
+        bannerTop = banner.topAnchor.constraint(equalTo: hud.topAnchor, constant: hud.coveredHeight + 2)
         NSLayoutConstraint.activate([
             skView.topAnchor.constraint(equalTo: view.topAnchor),
             skView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -59,7 +61,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
             hud.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             hud.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             hud.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            banner.topAnchor.constraint(equalTo: hud.bottomAnchor, constant: 4),
+            bannerTop,
             banner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             panel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             panel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
@@ -72,7 +74,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
             return transport.displayName(seat: seat, playerID: id, isLocal: isLocal)
         }
         hud.configure(names: names, localSeat: session.localSeat)
-        hud.showWarning(session.senderLooksModified ? "⚠︎ Friend's device looks modified" : nil)
+        hud.showWarning(session.senderLooksModified ? "Friend's device looks modified" : nil)
 
         stage.localSeat = session.localSeat
         stage.playerNames = names
@@ -82,6 +84,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        bannerTop.constant = hud.coveredHeight + 2
         stage.insets = UIEdgeInsets(top: view.safeAreaInsets.top + hud.coveredHeight, left: 0,
                                     bottom: view.safeAreaInsets.bottom + 8, right: 0)
         if !started, skView.bounds.width > 10 {
@@ -100,7 +103,8 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
         if session.problem == nil, from < session.states.count - 1 {
             let mover = session.record.moves[from].s
             banner.setText("\(names[mover])'s turn")
-            UIView.animate(withDuration: 0.25) { self.banner.alpha = 1 }
+            banner.setAccent(Theme.seatColor(mover))
+            showBanner()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.replay(index: from) }
         } else {
             settle()
@@ -118,7 +122,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
     private func replay(index: Int) {
         guard index < session.states.count - 1 else {
             stage.speed = 1
-            UIView.animate(withDuration: 0.25) { self.banner.alpha = 0 }
+            hideBanner()
             settle()
             return
         }
@@ -178,12 +182,13 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
             switch problem {
             case .stale:
                 showPanel("Older move", "There's a newer move in this game. Open the latest message in the chat.",
-                          style: .normal, primary: ("Close", close))
+                          style: .normal, eyebrow: P.descriptor.name, primary: ("Close", close))
             case .error(let e):
                 showPanel(e.isTamper ? "Move rejected" : "Can't open game", e.description,
-                          style: e.isTamper ? .warning : .normal, primary: ("Close", close))
+                          style: e.isTamper ? .warning : .normal, eyebrow: e.isTamper ? "Couldn't verify" : P.descriptor.name,
+                          primary: ("Close", close))
             case .unreadable(let why):
-                showPanel("Can't open game", why, style: .normal, primary: ("Close", close))
+                showPanel("Can't open game", why, style: .normal, eyebrow: P.descriptor.name, primary: ("Close", close))
             }
             return
         }
@@ -193,11 +198,13 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
             let (title, style) = resultTitle(result)
             let score = scoreLine()
             if session.hasUnsentMoves && !delivered {
-                showPanel(title, score, style: style, primary: (transport.sendTitle, deliver))
+                showPanel(title, score, style: style, eyebrow: "Match over", primary: (transport.sendTitle, deliver))
                 autoSendIfNeeded()
             } else {
-                showPanel(title, score, style: style, primary: ("Rematch", rematch), secondary: ("Close", close))
+                showPanel(title, score, style: style, eyebrow: "Match over", primary: ("Rematch", rematch),
+                          secondary: ("Close", close))
             }
+            celebrateIfWon(result)
             return
         }
 
@@ -210,23 +217,25 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
 
         stage.setInputEnabled(false)
         if session.hasUnsentMoves && !delivered {
-            showPanel("Turn complete!", scoreLine(), style: .normal, primary: (transport.sendTitle, deliver))
+            showPanel("Turn complete", scoreLine(), style: .normal, eyebrow: P.descriptor.name,
+                      primary: (transport.sendTitle, deliver))
             autoSendIfNeeded()
         } else if session.localSeat == nil {
-            showPanel("Spectating", "This match is between other players.", style: .normal, primary: ("Close", close))
+            showPanel("Spectating", "This match is between other players.", style: .normal, eyebrow: P.descriptor.name,
+                      primary: ("Close", close))
         } else {
             let waitingFor = phase.activeSeat.map { names[$0] } ?? "your friend"
             showPanel("Waiting for \(waitingFor)", "You'll get a message when it's your turn.", style: .normal,
-                      primary: ("Close", close))
+                      eyebrow: P.descriptor.name, primary: ("Close", close))
         }
     }
 
     private func resultTitle(_ result: MatchResult) -> (String, ActionPanel.Style) {
         switch result {
-        case .draw: return ("It's a draw!", .normal)
+        case .draw: return ("It's a draw", .normal)
         case .win(let s):
-            if s == session.localSeat { return ("You win! 🏆", .win) }
-            if session.localSeat == nil { return ("\(names[s]) wins!", .normal) }
+            if s == session.localSeat { return ("You win!", .win) }
+            if session.localSeat == nil { return ("\(names[s]) wins", .normal) }
             return ("\(names[s]) wins", .lose)
         }
     }
@@ -234,7 +243,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
     private func scoreLine() -> String? {
         let b = R.scoreboard(of: session.current)
         guard b.lines.count >= 2 else { return b.status }
-        return b.lines.enumerated().map { "\(names[$0.offset]) \($0.element.score)" }.joined(separator: "  •  ")
+        return b.lines.enumerated().map { "\(names[$0.offset]) \($0.element.score)" }.joined(separator: "   ·   ")
     }
 
     private func deliver() {
@@ -260,33 +269,80 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
 
     private func autoSendIfNeeded() {
         guard options.autoSend else { return }
+        #if DEBUG
+        // Lab review flags: keep the Send card on screen (`-uiHoldTurn YES`) or the final result (`-uiHoldResult YES`).
+        let d = UserDefaults.standard
+        if session.phase.isFinished ? d.bool(forKey: "uiHoldResult") : d.bool(forKey: "uiHoldTurn") { return }
+        #endif
         DispatchQueue.main.asyncAfter(deadline: .now() + options.autoDelay + 0.6) { [weak self] in self?.deliver() }
     }
 
     // MARK: Panel
 
-    private func showPanel(_ title: String, _ subtitle: String?, style: ActionPanel.Style,
+    private var celebrated = false
+
+    /// Gold burst + success haptic, once, when the local player wins.
+    private func celebrateIfWon(_ result: MatchResult) {
+        guard !celebrated, case .win(let s) = result, s == session.localSeat else { return }
+        celebrated = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, self.panelVisible else { return }
+            self.panel.celebrate()
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
+    }
+
+    private func showPanel(_ title: String, _ subtitle: String?, style: ActionPanel.Style, eyebrow: String? = nil,
                            primary: (String, () -> Void)?, secondary: (String, () -> Void)? = nil) {
-        panel.configure(title: title, subtitle: subtitle, style: style, primary: primary, secondary: secondary)
-        // The card's height depends on its new content: resolve it now (before animating), or the
-        // buttons can end up hanging below a card sized for the previous content.
-        panel.setNeedsLayout()
-        view.setNeedsLayout()
-        view.layoutIfNeeded()
-        guard !panelVisible else { return }
+        let update = {
+            self.panel.configure(title: title, subtitle: subtitle, style: style, eyebrow: eyebrow,
+                                 primary: primary, secondary: secondary)
+            // The card's height depends on its new content: resolve it now (before animating), or the
+            // buttons can end up hanging below a card sized for the previous content.
+            self.panel.setNeedsLayout()
+            self.view.setNeedsLayout()
+            self.view.layoutIfNeeded()
+        }
+        guard !panelVisible else {
+            // Already on screen: cross-fade the content instead of re-entering.
+            UIView.transition(with: panel, duration: 0.22, options: [.transitionCrossDissolve, .allowUserInteraction],
+                              animations: update)
+            return
+        }
+        UIView.performWithoutAnimation(update)
         panelVisible = true
         panel.isHidden = false
-        panel.transform = CGAffineTransform(translationX: 0, y: 300)
-        UIView.animate(withDuration: 0.45, delay: 0.1, usingSpringWithDamping: 0.82, initialSpringVelocity: 0.4) {
+        panel.layer.removeAllAnimations()
+        // Spring fade + scale + small rise (DESIGN.md §5) — no sliding in from off-screen.
+        panel.alpha = 0
+        panel.transform = CGAffineTransform(translationX: 0, y: 14).scaledBy(x: 0.96, y: 0.96)
+        UIMotion.spring(0.55, delay: 0.08, damping: 0.82, velocity: 0.3, {
+            self.panel.alpha = 1
             self.panel.transform = .identity
-        }
+        })
     }
 
     private func hidePanel() {
         guard panelVisible else { return }
         panelVisible = false
-        UIView.animate(withDuration: 0.2, animations: { self.panel.transform = CGAffineTransform(translationX: 0, y: 300) }) { _ in
-            if !self.panelVisible { self.panel.isHidden = true }
+        UIMotion.exit(panel) {
+            if !self.panelVisible { self.panel.isHidden = true; self.panel.transform = .identity }
         }
+    }
+
+    // MARK: Replay banner
+
+    private func showBanner() {
+        banner.startPulse()
+        banner.alpha = 0
+        banner.transform = CGAffineTransform(translationX: 0, y: -6).scaledBy(x: 0.94, y: 0.94)
+        UIMotion.spring(0.5, damping: 0.8, {
+            self.banner.alpha = 1
+            self.banner.transform = .identity
+        })
+    }
+
+    private func hideBanner() {
+        UIMotion.exit(banner)
     }
 }

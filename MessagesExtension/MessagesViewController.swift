@@ -6,7 +6,7 @@ import Messages
 final class MessagesViewController: MSMessagesAppViewController, MatchTransport {
     private let background = RoomBackgroundView()
     private var picker: GamePickerView?
-    private var header: UILabel?
+    private var header: UIView?
     private var host: UIViewController?
     private var pendingLaunch: (AnyGame, MatchLaunch)?
     /// Session per match so a new turn replaces the old bubble (older ones collapse in the transcript).
@@ -60,17 +60,26 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         removeHost()
         isModalInPresentation = false
         guard picker == nil else { return }
-        let title = UILabel()
-        title.text = "Game Room"
-        title.font = Theme.font(20, .black)
-        title.textColor = .white
+        // Compact header: title + tiny subtitle, aligned with the drawer grid.
+        let name = UILabel()
+        name.text = "Game Room"
+        name.font = Theme.pro(17, .bold)
+        name.textColor = .white
+        let sub = UILabel()
+        sub.text = "Pick a game to play together"
+        sub.font = Theme.pro(12, .regular)
+        sub.textColor = UIColor(white: 1, alpha: 0.55)
+        let title = UIStackView(arrangedSubviews: [name, sub])
+        title.axis = .vertical
+        title.spacing = 1
         let p = GamePickerView(games: GameCatalog.visible)
         p.onPick = { [weak self] game in self?.pick(game) }
         for v in [title, p] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         NSLayoutConstraint.activate([
-            title.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            title.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
             title.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            p.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20),
+            p.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 0),
             p.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             p.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             p.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -140,8 +149,8 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         label.text = text
         label.numberOfLines = 0
         label.textAlignment = .center
-        label.font = Theme.font(18, .bold)
-        label.textColor = .white
+        label.font = Theme.pro(17, .semibold)
+        label.textColor = UIColor(white: 1, alpha: 0.85)
         label.frame = view.bounds.insetBy(dx: 30, dy: 30)
         label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(label)

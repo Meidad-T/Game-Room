@@ -27,8 +27,30 @@ public enum Theme {
         return base
     }
 
-    /// Font name usable by SKLabelNode (rounded heavy).
-    public static func skFontName(_ weight: UIFont.Weight = .heavy) -> String { font(20, weight).fontName }
+    /// Font name usable by SKLabelNode — SF Pro (system, default design), see docs/DESIGN.md §3.
+    /// (`UIFont.systemFont(...).fontName` is ".SFUI-…", which SpriteKit can't resolve and renders as Times;
+    /// the ".AppleSystemUIFont…" names resolve to the real system font.)
+    public static func skFontName(_ weight: UIFont.Weight = .heavy) -> String {
+        if let cached = skNames[weight.rawValue] { return cached }
+        let candidates: [String]
+        switch weight {
+        case ..<UIFont.Weight.thin: candidates = [".AppleSystemUIFontUltraLight", ".AppleSystemUIFontLight"]
+        case ..<UIFont.Weight.light: candidates = [".AppleSystemUIFontThin", ".AppleSystemUIFontLight"]
+        case ..<UIFont.Weight.regular: candidates = [".AppleSystemUIFontLight", ".AppleSystemUIFont"]
+        case ..<UIFont.Weight.medium: candidates = [".AppleSystemUIFont"]
+        case ..<UIFont.Weight.semibold: candidates = [".AppleSystemUIFontMedium", ".AppleSystemUIFontDemi"]
+        case ..<UIFont.Weight.bold: candidates = [".AppleSystemUIFontDemi", ".AppleSystemUIFontBold"]
+        case ..<UIFont.Weight.heavy: candidates = [".AppleSystemUIFontBold"]
+        case ..<UIFont.Weight.black: candidates = [".AppleSystemUIFontHeavy", ".AppleSystemUIFontBold"]
+        default: candidates = [".AppleSystemUIFontBlack", ".AppleSystemUIFontHeavy"]
+        }
+        // Verify the name really resolves to the system family; otherwise fall back to SF Rounded (always resolves).
+        let name = candidates.first { UIFont(name: $0, size: 12)?.familyName.hasPrefix(".AppleSystemUIFont") == true }
+            ?? font(20, weight).fontName
+        skNames[weight.rawValue] = name
+        return name
+    }
+    private static var skNames: [CGFloat: String] = [:]
 }
 
 extension UIColor {
@@ -89,24 +111,37 @@ public enum GameArt {
             ctx.addPath(path.cgPath)
             ctx.clip()
             game.drawIcon(in: ctx, rect: rect)
-            // Soft top gloss shared by all icons.
-            linearGradient(ctx, in: CGRect(x: 0, y: 0, width: side, height: side * 0.5),
-                           colors: [UIColor(white: 1, alpha: 0.18), UIColor(white: 1, alpha: 0)],
-                           start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: side * 0.5))
             ctx.restoreGState()
+            // Flat look: no gloss, just a faint hairline so dark icons don't melt into dark backgrounds.
+            let inset = max(0.5, side * 0.006)
+            ctx.addPath(UIBezierPath(roundedRect: rect.insetBy(dx: inset, dy: inset), cornerRadius: side * 0.23 - inset).cgPath)
+            ctx.setStrokeColor(UIColor(white: 1, alpha: 0.12).cgColor)
+            ctx.setLineWidth(inset * 2)
+            ctx.strokePath()
         }
         iconCache.setObject(img, forKey: k)
         return img
     }
 
-    /// Fallback icon: accent gradient + the game's initial.
+    /// Fallback icon: dusk tile with a soft accent glow + the game's initial (SF Pro).
     public static func defaultIcon(in ctx: CGContext, rect: CGRect, descriptor: GameDescriptor) {
         let c = UIColor(hex: descriptor.accent)
-        linearGradient(ctx, in: rect, colors: [c.shade(0.25), c.shade(-0.3)],
-                       start: CGPoint(x: rect.minX, y: rect.minY), end: CGPoint(x: rect.maxX, y: rect.maxY))
+        duskTile(ctx, rect)
+        FlatArt.glow(ctx, center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width * 0.55, color: c, strength: 0.45)
         let letter = String(descriptor.name.prefix(1))
-        drawText(letter, font: Theme.font(rect.height * 0.55, .heavy), color: .white,
-                 center: CGPoint(x: rect.midX, y: rect.midY), in: ctx)
+        drawText(letter, font: Theme.pro(rect.height * 0.5, .bold), color: .white,
+                 center: CGPoint(x: rect.midX, y: rect.midY), in: ctx, shadow: false)
+    }
+
+    /// The standard icon backdrop: a calm dusk gradient with a low warm glow (DESIGN.md §7).
+    public static func duskTile(_ ctx: CGContext, _ rect: CGRect, glow: CGFloat = 0.38) {
+        linearGradient(ctx, in: rect, colors: [UIColor(hex: 0x1E1C40), UIColor(hex: 0x3A2F63), UIColor(hex: 0x6A4C7E)],
+                       locations: [0, 0.6, 1], start: CGPoint(x: rect.midX, y: rect.minY), end: CGPoint(x: rect.midX, y: rect.maxY))
+        ctx.saveGState()
+        ctx.clip(to: rect)
+        FlatArt.glow(ctx, center: CGPoint(x: rect.midX, y: rect.maxY), radius: rect.width * 0.85,
+                     color: Theme.Dusk.horizon, strength: glow)
+        ctx.restoreGState()
     }
 
     // MARK: Primitives
@@ -159,11 +194,19 @@ public enum GameArt {
         UIGraphicsPopContext()
     }
 
-    /// Background used behind every game unless the game draws its own.
+    /// Background used behind every game unless the game draws its own: dusk sky, faint low glow, a few stars.
     public static func roomBackground(size: CGSize) -> SKTexture {
-        texture("room-bg", size: size, scale: 1) { ctx, rect in
-            linearGradient(ctx, in: rect, colors: [Theme.backgroundTop, Theme.backgroundBottom],
-                           start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: rect.height))
-        }
+        texture("room-bg-dusk", size: size, scale: 1) { ctx, rect in roomBackdrop(ctx, rect) }
+    }
+
+    /// Draws the shared dusk room backdrop (used by `RoomBackgroundView` and `roomBackground`).
+    public static func roomBackdrop(_ ctx: CGContext, _ rect: CGRect, stars: Int = 38) {
+        FlatArt.sky(ctx, rect, top: Theme.Dusk.skyTop, mid: UIColor(hex: 0x1F1C41), low: UIColor(hex: 0x3A2D5C))
+        ctx.saveGState()
+        ctx.clip(to: rect)
+        FlatArt.glow(ctx, center: CGPoint(x: rect.midX, y: rect.maxY + rect.height * 0.08), radius: max(rect.width, rect.height) * 0.75,
+                     color: Theme.Dusk.horizon, strength: 0.22)
+        ctx.restoreGState()
+        FlatArt.stars(ctx, rect, count: stars, seed: 7, maxY: rect.minY + rect.height * 0.5)
     }
 }
