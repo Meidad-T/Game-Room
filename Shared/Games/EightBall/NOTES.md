@@ -215,7 +215,7 @@ No rules / physics / Move / rulesVersion / test changes. DONE:
 - FX: pocket = thin ring + `Motion.burst` (8/14 dots, 2.2 pt); hit flash alpha <= 0.4; break nudge 2 pt (no shake on
   normal shots); win = warm glow + two palette bursts (no confetti). Idle pulses ease in/out (0.7-0.9 s).
 - Icon: dusk tile + warm glow, teal felt ground plane, flat 8 ball + cue ball resting on it with contact shadows,
-  slim cue. (The core adds a light top gloss to every icon — not ours to change.)
+  no cue (it only read as a stub at 60 pt). (The core adds a light top gloss to every icon — not ours to change.)
 - New DEBUG flag `-eight-ballDemo popups [-eight-ballPopup 0|1|2]` (recap pills + win moment).
 - Verified: aim / shoot (touch path submits `Move(dx: -792, dy: 9969, p: 771, s: -70)`) / place / eight / popups /
   `-eight-ballLayout imsg` / autoplay; tests pass. Shots: re/shots/eightball_dusk.jpg (before: eb_before_*.jpg).

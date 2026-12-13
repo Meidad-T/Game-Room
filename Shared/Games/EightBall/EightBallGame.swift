@@ -10,7 +10,7 @@ final class EightBallGame: NSObject, GamePlugin {
 
     static func makeStage() -> GameStage<EightBallRules> { EightBallStage() }
 
-    /// Icon: a flat 8 ball resting in a pool of warm lamp light on a dusk tile, a cue ball and a slim cue.
+    /// Icon: a flat 8 ball and the cue ball resting on teal felt in a pool of warm lamp light on a dusk tile.
     static func drawIcon(in ctx: CGContext, rect: CGRect) {
         let w = rect.width, h = rect.height
         func P(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * w, y: rect.minY + y * h) }
@@ -36,29 +36,11 @@ final class EightBallGame: NSObject, GamePlugin {
         ctx.restoreGState()
 
         let c8 = P(0.57, 0.46), r8 = w * 0.25
-        let cueBall = P(0.25, 0.79), rC = w * 0.085
+        let cueBall = P(0.24, 0.78), rC = w * 0.09
         // Soft contact shadows on the felt.
         ctx.setFillColor(UIColor(white: 0, alpha: 0.3).cgColor)
         ctx.fillEllipse(in: CGRect(x: c8.x - r8 * 0.85, y: c8.y + r8 * 0.86, width: r8 * 1.8, height: r8 * 0.3))
         ctx.fillEllipse(in: CGRect(x: cueBall.x - rC * 0.8, y: cueBall.y + rC * 0.78, width: rC * 1.8, height: rC * 0.4))
-        // Slim cue from the bottom-left corner toward the cue ball.
-        ctx.saveGState()
-        let ang = atan2(c8.y - cueBall.y, c8.x - cueBall.x)
-        ctx.translateBy(x: cueBall.x, y: cueBall.y)
-        ctx.rotate(by: ang)
-        let t = max(1.5, h * 0.034), gapC = rC * 1.45
-        let stick = CGRect(x: -w * 0.9, y: -t / 2, width: w * 0.9 - gapC, height: t)
-        ctx.addPath(UIBezierPath(roundedRect: stick, cornerRadius: t / 2).cgPath)
-        ctx.clip()
-        ctx.setFillColor(UIColor(hex: 0xE6D5B5).cgColor)
-        ctx.fill(stick)
-        ctx.setFillColor(EightBallStageArt.wood.cgColor)
-        ctx.fill(CGRect(x: stick.minX, y: stick.minY, width: stick.width * 0.45, height: t))
-        ctx.setFillColor(D.glow.cgColor)
-        ctx.fill(CGRect(x: stick.minX + stick.width * 0.45, y: stick.minY, width: max(1, w * 0.012), height: t))
-        ctx.setFillColor(UIColor(hex: 0x5E7FA8).cgColor)
-        ctx.fill(CGRect(x: stick.maxX - w * 0.018, y: stick.minY, width: w * 0.018, height: t))
-        ctx.restoreGState()
         // Balls.
         EightBallArt.drawBall(ctx, number: 0, center: cueBall, radius: rC)
         EightBallArt.drawEightHero(ctx, center: c8, radius: r8)

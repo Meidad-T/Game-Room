@@ -483,8 +483,8 @@ final class EightBallStage: GameStage<EightBallRules> {
             let show = active && onEight
             if show && m.action(forKey: "pulse") == nil {
                 m.alpha = 1
-                m.run(.repeatForever(.sequence([Self.eased(.group([.scale(to: 1.12, duration: 0.8), .fadeAlpha(to: 0.4, duration: 0.8)])),
-                                                Self.eased(.group([.scale(to: 1.0, duration: 0.8), .fadeAlpha(to: 1, duration: 0.8)]))])),
+                m.run(.repeatForever(.sequence([.group([Self.eased(.scale(to: 1.12, duration: 0.8)), Self.eased(.fadeAlpha(to: 0.4, duration: 0.8))]),
+                                                .group([Self.eased(.scale(to: 1.0, duration: 0.8)), Self.eased(.fadeAlpha(to: 1, duration: 0.8))])])),
                       withKey: "pulse")
             }
             if !show { m.removeAllActions(); m.alpha = 0 }
