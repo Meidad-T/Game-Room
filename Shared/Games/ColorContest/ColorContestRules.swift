@@ -112,7 +112,8 @@ enum ColorContestRules: GameRules {
     static func apply(_ move: Move, by seat: Seat, to state: State) -> State {
         var s = state
         guard s.result == nil, s.step >= 0, s.step < order.count, let mask = decodeMask(move.m) else { return s }
-        let (round, _) = order[s.step]
+        let (round, turnSeat) = order[s.step]
+        guard seat == turnSeat, round < s.rounds.count, s.rounds[round].picks.count == 2 else { return s }
         let cells = popcount(mask)
         s.rounds[round].picks[seat] = Pick(cells: cells, m: move.m, l: move.l, ms: move.ms)
         if let a = s.rounds[round].picks[0], let b = s.rounds[round].picks[1] {
