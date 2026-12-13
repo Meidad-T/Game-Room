@@ -16,7 +16,7 @@ struct ColorContestSwatch: Equatable {
 /// The Move is a SUMMARY of the picked photo (computed on the sender's phone by `ColorContestAnalyzer`):
 ///   m  base64 of a 32x32 bitmask (128 bytes, LSB-first, cell index = row * 32 + col, row 0 = TOP of the photo)
 ///   l  base64 of a 16x16 grid of 4-bit luminance (128 bytes, two cells per byte: low nibble = even index)
-///   ms time used, 0...46000 (an empty mask is the time-out move)
+///   ms time used, 0...92000 (90 s round + grace) (an empty mask is the time-out move)
 /// The score (matched cells out of 1024) is recomputed from `m` by `apply` on both phones.
 enum ColorContestRules: GameRules {
     static let gridSide = 32
@@ -24,8 +24,8 @@ enum ColorContestRules: GameRules {
     static let maskBytes = 128
     static let lumaSide = 16
     static let lumaBytes = 128
-    static let maxMillis = 46_000
-    static let roundSeconds = 45
+    static let maxMillis = 92_000
+    static let roundSeconds = 90
     static let maxRounds = 3
 
     /// (round, seat) for each step of the match.
