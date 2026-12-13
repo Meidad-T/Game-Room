@@ -19,6 +19,8 @@ import UIKit
 ///   -labReplay YES      separate match store per player (like two phones): every hand-over replays the turn
 ///   -uiHoldTurn / -uiHoldResult / -uiHoldBanner / -uiWarn YES   keep the Send card / result card / replay banner
 ///                       / warning badge on screen for review (DEBUG host flags)
+///   -labFrame WxH       host screens in a centered WxH rect (e.g. 375x667 = iPhone SE) — DEBUG
+///   -labTopInset N      extra top safe-area inset (the Messages header in the expanded view) — DEBUG
 @main
 final class LabAppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool { true }
@@ -152,10 +154,33 @@ final class LabRootViewController: UIViewController, MatchTransport {
         addChild(vc)
         vc.view.frame = view.bounds
         vc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        #if DEBUG
+        applyDebugFrame(vc)
+        #endif
         view.addSubview(vc.view)
         vc.didMove(toParent: self)
         host = vc
     }
+
+    #if DEBUG
+    /// `-labFrame 375x667` hosts the screen in a centered rect of that size (hairline outline) to check small
+    /// phones; `-labTopInset 70` adds a top safe-area inset, like the Messages header in the expanded view.
+    private func applyDebugFrame(_ vc: UIViewController) {
+        let d = UserDefaults.standard
+        let top = CGFloat(d.double(forKey: "labTopInset"))
+        if top > 0 { vc.additionalSafeAreaInsets.top = top }
+        guard let spec = d.string(forKey: "labFrame") else { return }
+        let parts = spec.lowercased().split(separator: "x").compactMap { Double($0) }
+        guard parts.count == 2, parts[0] > 100, parts[1] > 100 else { return }
+        let size = CGSize(width: min(parts[0], view.bounds.width), height: min(parts[1], view.bounds.height))
+        vc.view.frame = CGRect(x: (view.bounds.width - size.width) / 2, y: (view.bounds.height - size.height) / 2,
+                               width: size.width, height: size.height)
+        vc.view.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        vc.view.clipsToBounds = true
+        vc.view.layer.borderWidth = 1
+        vc.view.layer.borderColor = UIColor(white: 1, alpha: 0.35).cgColor
+    }
+    #endif
 
     // MARK: MatchTransport
 

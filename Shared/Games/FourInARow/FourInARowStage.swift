@@ -26,6 +26,8 @@ final class FourInARowStage: GameStage<FourInARowRules> {
     private static let boardColor = UIColor(hex: 0x4B4FAE)
     private static let boardShade = UIColor(hex: 0x3B3D94)
     private static let discScale: CGFloat = 0.8
+    /// Gap kept between `panelZone` and the board's bottom edge when there's room (pt).
+    private static let panelClearance: CGFloat = 40
 
     override func setUp() {
         backgroundColor = Theme.Dusk.skyTop
@@ -64,7 +66,12 @@ final class FourInARowStage: GameStage<FourInARowRules> {
         let gridW = cell * CGFloat(R.columns), gridH = cell * CGFloat(R.rows)
         let pad = cell * 0.24
         let boardSize = CGSize(width: gridW + pad * 2, height: gridH + pad * 2)
-        origin = CGPoint(x: area.midX - gridW / 2, y: bottom + max(10, (usable - gridH - cell * 1.6 - 40) / 2))
+        // Spare height (after the hover-disc room above the grid) goes first below the board: the Send / result
+        // card is ~30 pt taller than `panelZone`, and the board's feet should stay clear of it. The rest is
+        // split, a little more above (sky + tree line).
+        let free = usable - gridH - cell * 1.6
+        let below = free <= Self.panelClearance ? max(8, free) : Self.panelClearance + (free - Self.panelClearance) * 0.35
+        origin = CGPoint(x: area.midX - gridW / 2, y: bottom + below)
         let center = CGPoint(x: origin.x + gridW / 2, y: origin.y + gridH / 2)
 
         // The meadow recedes behind the board: its horizon (tree line) sits just above the board's top edge,
@@ -190,7 +197,7 @@ final class FourInARowStage: GameStage<FourInARowRules> {
 
         let winners = Set(line)
         for (i, d) in discs where !winners.contains(i) {
-            if animated { d.run(.fadeAlpha(to: 0.55, duration: 0.5)) } else { d.alpha = 0.55 }
+            if animated { d.run(.fadeAlpha(to: 0.6, duration: 0.5)) } else { d.alpha = 0.6 }
         }
         let breathe = SKAction.repeatForever(.sequence([.fadeAlpha(to: 0.65, duration: 1.3), .fadeAlpha(to: 1, duration: 1.3)]))
         if animated {

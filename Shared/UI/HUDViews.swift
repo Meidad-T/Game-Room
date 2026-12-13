@@ -383,14 +383,14 @@ final class ActionPanel: UIView {
         NSLayoutConstraint.activate([
             glass.topAnchor.constraint(equalTo: topAnchor), glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            texts.topAnchor.constraint(equalTo: glass.content.topAnchor, constant: 20),
+            texts.topAnchor.constraint(equalTo: glass.content.topAnchor, constant: 18),
             texts.leadingAnchor.constraint(equalTo: glass.content.leadingAnchor, constant: 22),
             texts.trailingAnchor.constraint(equalTo: glass.content.trailingAnchor, constant: -22),
-            buttons.topAnchor.constraint(equalTo: texts.bottomAnchor, constant: 18),
-            buttons.leadingAnchor.constraint(equalTo: glass.content.leadingAnchor, constant: 16),
-            buttons.trailingAnchor.constraint(equalTo: glass.content.trailingAnchor, constant: -16),
-            buttons.heightAnchor.constraint(equalToConstant: 54),
-            buttons.bottomAnchor.constraint(equalTo: glass.content.bottomAnchor, constant: -16),
+            buttons.topAnchor.constraint(equalTo: texts.bottomAnchor, constant: 16),
+            buttons.leadingAnchor.constraint(equalTo: glass.content.leadingAnchor, constant: 14),
+            buttons.trailingAnchor.constraint(equalTo: glass.content.trailingAnchor, constant: -14),
+            buttons.heightAnchor.constraint(equalToConstant: 52),
+            buttons.bottomAnchor.constraint(equalTo: glass.content.bottomAnchor, constant: -14),
         ])
     }
 
@@ -405,12 +405,23 @@ final class ActionPanel: UIView {
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 28).cgPath
     }
 
+    /// `scores` (optional) replaces the subtitle with a seat-colored score line: "● Player 1  9   ● Player 2  7".
     func configure(title t: String, subtitle s: String?, style: Style, eyebrow e: String? = nil,
+                   scores: [ScoreItem]? = nil,
                    primary: (String, () -> Void)?, secondary: (String, () -> Void)? = nil) {
         self.style = style
         title.text = t
-        subtitle.text = s
-        subtitle.isHidden = (s ?? "").isEmpty
+        if let scores, !scores.isEmpty {
+            subtitle.attributedText = Self.scoreLine(scores)
+            subtitle.isHidden = false
+        } else {
+            subtitle.attributedText = nil
+            subtitle.font = Theme.pro(15, .regular)
+            subtitle.textColor = UIColor(white: 1, alpha: 0.7)
+            subtitle.text = s
+            subtitle.isHidden = (s ?? "").isEmpty
+        }
+        let spoken = scores.map { $0.map { "\($0.name) \($0.score)" }.joined(separator: ", ") } ?? s
         let accentColor: UIColor? = {
             switch style {
             case .win: return Theme.Dusk.gold
@@ -434,7 +445,31 @@ final class ActionPanel: UIView {
         if let secondary { addButton(secondary.0, filled: false, action: secondary.1) }
         if let primary { addButton(primary.0, filled: true, action: primary.1) }
         buttons.isHidden = actions.isEmpty
-        accessibilityLabel = [e, t, s].compactMap { $0 }.joined(separator: ", ")
+        accessibilityLabel = [e, t, spoken].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    struct ScoreItem { let name: String; let score: String; let color: UIColor }
+
+    /// Seat dot + name (70%) + bold monospaced score per player, evenly spaced.
+    static func scoreLine(_ items: [ScoreItem]) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        for (i, it) in items.enumerated() {
+            if i > 0 { out.append(NSAttributedString(string: "      ", attributes: [.font: Theme.pro(15, .regular)])) }
+            out.append(NSAttributedString(string: "\u{25CF} ", attributes: [
+                .font: Theme.pro(9, .regular), .foregroundColor: it.color, .baselineOffset: 2.5,
+            ]))
+            out.append(NSAttributedString(string: it.name + "  ", attributes: [
+                .font: Theme.pro(15, .regular), .foregroundColor: UIColor(white: 1, alpha: 0.7),
+            ]))
+            out.append(NSAttributedString(string: it.score, attributes: [
+                .font: Theme.digits(15, .semibold), .foregroundColor: UIColor.white,
+            ]))
+        }
+        let p = NSMutableParagraphStyle()
+        p.alignment = .center
+        p.lineBreakMode = .byTruncatingTail
+        out.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: out.length))
+        return out
     }
 
     /// A small gold burst above the title (wins).

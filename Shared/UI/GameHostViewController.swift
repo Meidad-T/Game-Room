@@ -65,7 +65,10 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
             banner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             panel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             panel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-            panel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+            // Sit close to the home indicator (6 pt above the safe area) but never nearer than 14 pt to the edge.
+            panel.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
+            panel.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -14),
+            { let c = panel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14); c.priority = .defaultLow; return c }(),
         ])
 
         names = (0..<P.descriptor.seats).map { seat in
@@ -200,12 +203,13 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
         if case .finished(let result) = phase {
             stage.setInputEnabled(false)
             let (title, style) = resultTitle(result)
-            let score = scoreLine()
+            let (score, items) = scoreLine()
             if session.hasUnsentMoves && !delivered {
-                showPanel(title, score, style: style, eyebrow: "Match over", primary: (transport.sendTitle, deliver))
+                showPanel(title, score, style: style, eyebrow: "Match over", scores: items,
+                          primary: (transport.sendTitle, deliver))
                 autoSendIfNeeded()
             } else {
-                showPanel(title, score, style: style, eyebrow: "Match over", primary: ("Rematch", rematch),
+                showPanel(title, score, style: style, eyebrow: "Match over", scores: items, primary: ("Rematch", rematch),
                           secondary: ("Close", close))
             }
             celebrateIfWon(result)
@@ -221,7 +225,8 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
 
         stage.setInputEnabled(false)
         if session.hasUnsentMoves && !delivered {
-            showPanel("Turn complete", scoreLine(), style: .normal, eyebrow: P.descriptor.name,
+            let (score, items) = scoreLine()
+            showPanel("Turn complete", score, style: .normal, eyebrow: P.descriptor.name, scores: items,
                       primary: (transport.sendTitle, deliver))
             autoSendIfNeeded()
         } else if session.localSeat == nil {
@@ -244,10 +249,15 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
         }
     }
 
-    private func scoreLine() -> String? {
+    /// Plain fallback (status) or per-seat score items for the card's seat-colored score line.
+    private func scoreLine() -> (String?, [ActionPanel.ScoreItem]?) {
         let b = R.scoreboard(of: session.current)
-        guard b.lines.count >= 2 else { return b.status }
-        return b.lines.enumerated().map { "\(names[$0.offset]) \($0.element.score)" }.joined(separator: "   ·   ")
+        guard b.lines.count >= 2, b.lines.contains(where: { !$0.score.isEmpty }) else { return (b.status, nil) }
+        let items = b.lines.enumerated().map { seat, line in
+            ActionPanel.ScoreItem(name: seat < names.count ? names[seat] : "Player \(seat + 1)", score: line.score,
+                                  color: Theme.seatColor(seat))
+        }
+        return (nil, items)
     }
 
     private func deliver() {
@@ -297,9 +307,10 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
     }
 
     private func showPanel(_ title: String, _ subtitle: String?, style: ActionPanel.Style, eyebrow: String? = nil,
+                           scores: [ActionPanel.ScoreItem]? = nil,
                            primary: (String, () -> Void)?, secondary: (String, () -> Void)? = nil) {
         let update = {
-            self.panel.configure(title: title, subtitle: subtitle, style: style, eyebrow: eyebrow,
+            self.panel.configure(title: title, subtitle: subtitle, style: style, eyebrow: eyebrow, scores: scores,
                                  primary: primary, secondary: secondary)
             // The card's height depends on its new content: resolve it now (before animating), or the
             // buttons can end up hanging below a card sized for the previous content.

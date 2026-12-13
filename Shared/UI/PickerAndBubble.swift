@@ -32,9 +32,9 @@ enum BubbleRenderer {
             FlatArt.glow(ctx, center: CGPoint(x: rect.width * 0.74, y: rect.height * 1.02), radius: rect.width * 0.75,
                          color: Theme.Dusk.horizon, strength: 0.5)
             FlatArt.stars(ctx, rect, count: 26, seed: 3, maxY: rect.height * 0.62)
-            FlatArt.hills(ctx, rect, baseline: rect.height * 0.9, amplitude: rect.height * 0.07,
-                          color: Theme.Dusk.farHill.withAlphaComponent(0.9), seed: 5, bumps: 3)
-            FlatArt.hills(ctx, rect, baseline: rect.height * 0.99, amplitude: rect.height * 0.05,
+            FlatArt.hills(ctx, rect, baseline: rect.height * 0.92, amplitude: rect.height * 0.11,
+                          color: UIColor(hex: 0x3F3768), seed: 5, bumps: 2)
+            FlatArt.hills(ctx, rect, baseline: rect.height * 1.0, amplitude: rect.height * 0.08,
                           color: Theme.Dusk.nearHill, seed: 9, bumps: 2)
 
             // Icon with a soft accent halo.
@@ -60,7 +60,7 @@ enum BubbleRenderer {
 
             // Text column.
             let x = icon.maxX + 20, w = rect.width - x - 18
-            let eyebrow = Theme.label("Game Room", size: 9.5, color: UIColor(white: 1, alpha: 0.55))
+            let eyebrow = Theme.label("Game Room", size: 10.5, color: UIColor(white: 1, alpha: 0.6))
             let name = NSAttributedString(string: descriptor.name, attributes: [
                 .font: Theme.pro(descriptor.name.count > 12 ? 19 : 22, .bold), .foregroundColor: UIColor.white,
                 .paragraphStyle: { let p = NSMutableParagraphStyle(); p.lineHeightMultiple = 0.92; return p }(),
@@ -78,8 +78,8 @@ enum BubbleRenderer {
                 scoreText = s
             }
             let pillText = finished ? "Final" : "Your move"
-            let pillLabel = Theme.label(pillText, size: 9.5, color: finished ? Theme.Dusk.ink : .white)
-            let pillSize = CGSize(width: pillLabel.size().width + 20, height: 22)
+            let pillLabel = Theme.label(pillText, size: 10.5, color: finished ? Theme.Dusk.ink : .white)
+            let pillSize = CGSize(width: pillLabel.size().width + 22, height: 24)
 
             let eyebrowH = eyebrow.size().height
             let scoreH = scoreText.map { ceil($0.size().height) } ?? 0
@@ -317,10 +317,10 @@ public final class GameDrawerView: UIView {
         title.spacing = 1
         for v in [title, picker] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
-            title.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            title.topAnchor.constraint(equalTo: topAnchor, constant: 14),
             title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
             title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -20),
-            picker.topAnchor.constraint(equalTo: title.bottomAnchor),
+            picker.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 6),
             picker.leadingAnchor.constraint(equalTo: leadingAnchor),
             picker.trailingAnchor.constraint(equalTo: trailingAnchor),
             picker.bottomAnchor.constraint(equalTo: bottomAnchor),
