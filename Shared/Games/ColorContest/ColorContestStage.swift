@@ -110,11 +110,22 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private var debugReplay: Int { dbg.integer(forKey: "colorReplayDemo") }
     private var debugReplayDone = false
     private var debugReplaying = false
+    /// Stage instances created in this process (one per Lab hand-over) — `-colorReplayDemo` only runs on the
+    /// first manual turn (instance autoTurns + 1) so autoplay turns are never hijacked.
+    private static var instances = 0
+    private var instance = 0
+    private var debugReplayEligible: Bool {
+        guard debugReplay > 0 else { return false }
+        guard dbg.object(forKey: "autoTurns") != nil else { return true }
+        return instance == dbg.integer(forKey: "autoTurns") + 1
+    }
     #endif
 
     private var isFrozen: Bool {
         #if DEBUG
-        if let t = debugFreeze, pendingCompletion != nil || debugReplaying, clock - animStart >= t { return true }
+        // With -colorReplayDemo only the debug replay freezes (so the Lab can hand over first).
+        if let t = debugFreeze, debugReplay > 0 ? debugReplaying : pendingCompletion != nil, clock - animStart >= t { return true }
+        if debugReplay > 0, !debugReplayEligible { return false }
         #endif
         return false
     }
@@ -122,6 +133,10 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     // MARK: Lifecycle
 
     override func setUp() {
+        #if DEBUG
+        Self.instances += 1
+        instance = Self.instances
+        #endif
         background.zPosition = -20
         addChild(background)
         ambient.zPosition = -10
@@ -148,7 +163,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         render(state, animated: false)
         c?()
         #if DEBUG
-        if debugReplay > 0, !debugReplayDone { debugReplayDone = true; runDebugReplay(state, count: debugReplay) }
+        if debugReplayEligible, !debugReplayDone { debugReplayDone = true; runDebugReplay(state, count: debugReplay) }
         #endif
     }
 
@@ -173,11 +188,21 @@ final class ColorContestStage: GameStage<ColorContestRules> {
             guard s.result == nil, R.phase(of: s).activeSeat == viewer else { return }
             switch screen {
             case .intro where screenRound == R.currentRound(s): activateIntro(s)
-            case .reveal: showButton(R.currentRound(s) >= 2 ? "Tiebreaker" : "Next round", primary: true) { [weak self] in
-                guard let self, let s = self.shownState else { return }
-                self.buildIntro(s, animated: true)
-                self.activateIntro(s)
-            }
+            case .reveal:
+                showButton(R.currentRound(s) >= 2 ? "Tiebreaker" : "Next round", primary: true) { [weak self] in
+                    guard let self, let s = self.shownState else { return }
+                    self.buildIntro(s, animated: true)
+                    self.activateIntro(s)
+                }
+                #if DEBUG
+                if debugAuto {
+                    let gen = generation
+                    at(1.6) { [weak self] in
+                        guard let self, self.generation == gen, self.screen == .reveal, self.isInputEnabled else { return }
+                        self.buttonAction?()
+                    }
+                }
+                #endif
             default:
                 buildIntro(s, animated: true)
                 activateIntro(s)
@@ -765,7 +790,8 @@ final class ColorContestStage: GameStage<ColorContestRules> {
                 if both {
                     self.playReveal(round, after, myCard: card, fade: [counter, caption]) { [weak self] in self?.finishMove(after) }
                 } else {
-                    caption.string = "\(self.friendName) gets the same color next"
+                    caption.string = caption.string.hasPrefix("Time ran out") ? "Time ran out · \(self.friendName) plays next"
+                        : "\(self.friendName) gets the same color next"
                     self.at(1.2) { [weak self] in self?.finishMove(after) }
                 }
             }
