@@ -21,6 +21,7 @@ import UIKit
 ///                       / warning badge on screen for review (DEBUG host flags)
 ///   -labFrame WxH       host screens in a centered WxH rect (e.g. 375x667 = iPhone SE) — DEBUG
 ///   -labTopInset N      extra top safe-area inset (the Messages header in the expanded view) — DEBUG
+///   -themeMode daylight force a look for this launch (dusk | daylight) — DEBUG; the sun/moon toggle persists it
 @main
 final class LabAppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool { true }
@@ -70,6 +71,18 @@ final class LabRootViewController: UIViewController, MatchTransport {
     /// `-labReplay YES`: one store per player, like two phones — each hand-over replays the friend's turn.
     private let playerStores = [MatchStore(defaults: .standard, prefix: "lab.p1."), MatchStore(defaults: .standard, prefix: "lab.p2.")]
     private var store: MatchStore { flags.labReplay ? playerStores[current] : sharedStore }
+    private let homeEyebrow = UILabel()
+    private let homeTitle = UILabel()
+    private let homeSub = UILabel()
+    private var themeObserver: NSObjectProtocol?
+
+    /// Home header colors for the current look (the picker and background re-render themselves).
+    private func applyHomeColors() {
+        homeEyebrow.attributedText = Theme.label("Developer Lab", size: 11,
+                                                 color: Theme.pick(Theme.Dusk.glow.withAlphaComponent(0.85), Theme.Day.ink.withAlphaComponent(0.45)))
+        homeTitle.textColor = Theme.P.text
+        homeSub.textColor = Theme.pick(UIColor(white: 1, alpha: 0.6), Theme.Day.ink.withAlphaComponent(0.6))
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -77,21 +90,23 @@ final class LabRootViewController: UIViewController, MatchTransport {
         bg.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(bg)
 
-        let eyebrow = UILabel()
-        eyebrow.attributedText = Theme.label("Developer Lab", size: 11, color: Theme.Dusk.glow.withAlphaComponent(0.85))
-        let title = UILabel()
+        let eyebrow = homeEyebrow, title = homeTitle, sub = homeSub
         title.text = "Game Room"
         title.font = Theme.pro(34, .bold)
-        title.textColor = .white
-        let sub = UILabel()
         sub.text = "Pass & play on one phone — same engine as iMessage."
         sub.font = Theme.pro(15, .regular)
-        sub.textColor = UIColor(white: 1, alpha: 0.6)
         sub.numberOfLines = 2
+        applyHomeColors()
+        themeObserver = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
+            self?.applyHomeColors()
+        }
+        let toggle = ThemeToggle()
         let picker = GamePickerView(games: GameCatalog.all)
         picker.onPick = { [weak self] g in self?.startNewMatch(gameID: g.id) }
-        for v in [eyebrow, title, sub, picker] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        for v in [eyebrow, title, sub, picker, toggle] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         NSLayoutConstraint.activate([
+            toggle.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            toggle.centerYAnchor.constraint(equalTo: title.centerYAnchor),
             eyebrow.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 18),
             eyebrow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
             title.topAnchor.constraint(equalTo: eyebrow.bottomAnchor, constant: 2),
@@ -240,7 +255,7 @@ private final class PassScreen: UIViewController {
 
         let card = UIView()
         card.layer.shadowColor = UIColor.black.cgColor
-        card.layer.shadowOpacity = 0.35
+        card.layer.shadowOpacity = Theme.pick(0.35, 0.12)
         card.layer.shadowRadius = 22
         card.layer.shadowOffset = CGSize(width: 0, height: 12)
         let bubble = UIImageView(image: image)
@@ -248,21 +263,21 @@ private final class PassScreen: UIViewController {
         bubble.layer.cornerCurve = .continuous
         bubble.layer.masksToBounds = true
         bubble.layer.borderWidth = 0.75
-        bubble.layer.borderColor = UIColor(white: 1, alpha: 0.14).cgColor
+        bubble.layer.borderColor = Theme.pick(UIColor(white: 1, alpha: 0.14), UIColor(white: 0, alpha: 0.06)).cgColor
         bubble.contentMode = .scaleAspectFill
         bubble.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(bubble)
 
         let eyebrow = UILabel()
-        eyebrow.attributedText = Theme.label("Turn sent", size: 11, color: UIColor(white: 1, alpha: 0.55))
+        eyebrow.attributedText = Theme.label("Turn sent", size: 11, color: Theme.pick(UIColor(white: 1, alpha: 0.55), Theme.P.textFaint))
         let label = UILabel()
         label.text = text
         label.font = Theme.pro(28, .bold)
-        label.textColor = .white
+        label.textColor = Theme.P.text
         let sub = UILabel()
         sub.text = "Hand the phone over — no peeking."
         sub.font = Theme.pro(15, .regular)
-        sub.textColor = UIColor(white: 1, alpha: 0.6)
+        sub.textColor = Theme.pick(UIColor(white: 1, alpha: 0.6), Theme.Day.ink.withAlphaComponent(0.6))
         let button = PillButton(title: "I'm Ready")
         button.addTarget(self, action: #selector(go), for: .touchUpInside)
 
@@ -356,6 +371,7 @@ private final class LabDrawerPreview: UIViewController {
         chat.text = "Messages"
         chat.font = Theme.pro(17, .semibold)
         chat.textColor = UIColor(white: 1, alpha: 0.4)
+        view.backgroundColor = Theme.pick(UIColor.black, UIColor(white: 0.95, alpha: 1))
         let sheet = UIView()
         sheet.layer.cornerRadius = 12
         sheet.layer.cornerCurve = .continuous

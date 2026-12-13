@@ -138,13 +138,14 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         removePicker(); removeHost()
         // Same calm look as the drawer: tracked-caps eyebrow + SF Pro message, centered.
         let eyebrow = UILabel()
-        eyebrow.attributedText = Theme.label("Game Room", size: 11, color: Theme.Dusk.glow.withAlphaComponent(0.85))
+        eyebrow.attributedText = Theme.label("Game Room", size: 11,
+                                             color: Theme.pick(Theme.Dusk.glow.withAlphaComponent(0.85), Theme.Day.ink.withAlphaComponent(0.45)))
         let label = UILabel()
         label.text = text
         label.numberOfLines = 0
         label.textAlignment = .center
         label.font = Theme.pro(17, .semibold)
-        label.textColor = UIColor(white: 1, alpha: 0.85)
+        label.textColor = Theme.pick(UIColor(white: 1, alpha: 0.85), Theme.Day.ink.withAlphaComponent(0.85))
         let stack = UIStackView(arrangedSubviews: [eyebrow, label])
         stack.axis = .vertical
         stack.alignment = .center

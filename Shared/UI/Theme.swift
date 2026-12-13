@@ -118,7 +118,7 @@ public enum GameArt {
             // Flat look: no gloss, just a faint hairline so dark icons don't melt into dark backgrounds.
             let inset = max(0.5, side * 0.006)
             ctx.addPath(UIBezierPath(roundedRect: rect.insetBy(dx: inset, dy: inset), cornerRadius: side * 0.23 - inset).cgPath)
-            ctx.setStrokeColor(UIColor(white: 1, alpha: 0.12).cgColor)
+            ctx.setStrokeColor((Theme.isDay ? UIColor(white: 0, alpha: 0.06) : UIColor(white: 1, alpha: 0.12)).cgColor)
             ctx.setLineWidth(inset * 2)
             ctx.strokePath()
         }
@@ -202,8 +202,21 @@ public enum GameArt {
         texture("room-bg-dusk", size: size, scale: 1) { ctx, rect in roomBackdrop(ctx, rect) }
     }
 
-    /// Draws the shared dusk room backdrop (used by `RoomBackgroundView` and `roomBackground`).
-    public static func roomBackdrop(_ ctx: CGContext, _ rect: CGRect, stars: Int = 38) {
+    /// Draws the shared room backdrop (used by `RoomBackgroundView` and `roomBackground`).
+    /// Dusk: sky, faint low glow, stars. Daylight: pastel sky, soft warm haze low, a few flat clouds (`clouds`).
+    public static func roomBackdrop(_ ctx: CGContext, _ rect: CGRect, stars: Int = 38, clouds: Bool = true) {
+        if Theme.isDay {
+            FlatArt.sky(ctx, rect, top: Theme.Day.skyTop, mid: Theme.Day.skyMid, low: Theme.Day.skyLow)
+            ctx.saveGState()
+            ctx.clip(to: rect)
+            FlatArt.glow(ctx, center: CGPoint(x: rect.midX, y: rect.maxY + rect.height * 0.1),
+                         radius: max(rect.width, rect.height) * 0.7, color: Theme.Day.horizon, strength: 0.32)
+            if clouds {
+                for c in cloudLayout(rect) { cloud(ctx, c) }
+            }
+            ctx.restoreGState()
+            return
+        }
         FlatArt.sky(ctx, rect, top: Theme.Dusk.skyTop, mid: UIColor(hex: 0x1F1C41), low: UIColor(hex: 0x3A2D5C))
         ctx.saveGState()
         ctx.clip(to: rect)
@@ -211,5 +224,29 @@ public enum GameArt {
                      color: Theme.Dusk.horizon, strength: 0.22)
         ctx.restoreGState()
         FlatArt.stars(ctx, rect, count: stars, seed: 7, maxY: rect.minY + rect.height * 0.5)
+    }
+
+    /// Where the backdrop's few soft clouds sit (shared by the static art and `RoomBackgroundView`'s drifting ones).
+    static func cloudLayout(_ rect: CGRect) -> [CGRect] {
+        let w = rect.width, h = min(rect.height, 900)
+        return [CGRect(x: rect.minX - w * 0.06, y: rect.minY + h * 0.09, width: w * 0.42, height: w * 0.13),
+                CGRect(x: rect.minX + w * 0.62, y: rect.minY + h * 0.2, width: w * 0.32, height: w * 0.1),
+                CGRect(x: rect.minX + w * 0.28, y: rect.minY + h * 0.5, width: w * 0.24, height: w * 0.075)]
+    }
+
+    /// One soft flat cloud filling `rect`: a rounded base + three overlapping puffs, white ~85%. No outline, no shading.
+    public static func cloud(_ ctx: CGContext, _ rect: CGRect, alpha: CGFloat = 0.85) {
+        let w = rect.width, h = rect.height
+        let path = CGMutablePath()
+        let base = CGRect(x: rect.minX, y: rect.maxY - h * 0.5, width: w, height: h * 0.5)
+        path.addPath(UIBezierPath(roundedRect: base, cornerRadius: h * 0.25).cgPath)
+        path.addEllipse(in: CGRect(x: rect.minX + w * 0.14, y: rect.minY + h * 0.28, width: h * 0.62, height: h * 0.62))
+        path.addEllipse(in: CGRect(x: rect.minX + w * 0.32, y: rect.minY, width: h * 0.95, height: h * 0.95))
+        path.addEllipse(in: CGRect(x: rect.minX + w * 0.56, y: rect.minY + h * 0.18, width: h * 0.72, height: h * 0.72))
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.setFillColor(UIColor(white: 1, alpha: alpha).cgColor)
+        ctx.fillPath(using: .winding)
+        ctx.restoreGState()
     }
 }

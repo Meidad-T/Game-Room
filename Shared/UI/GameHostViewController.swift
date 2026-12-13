@@ -36,7 +36,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = Theme.Dusk.skyTop
+        view.backgroundColor = Theme.P.skyTop
         skView.ignoresSiblingOrder = true
         skView.preferredFramesPerSecond = 120
         skView.translatesAutoresizingMaskIntoConstraints = false
@@ -82,6 +82,9 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
         modified = modified || UserDefaults.standard.bool(forKey: "uiWarn")   // Lab review flag
         #endif
         hud.showWarning(modified ? "Friend's device looks modified" : nil)
+        // `hidesHUD`: no score bar; the warning badge and replay banner move up to the top.
+        hud.barHidden = stage.hidesHUD
+        hud.isUserInteractionEnabled = !stage.hidesHUD
 
         stage.localSeat = session.localSeat
         stage.playerNames = names
@@ -92,7 +95,6 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         bannerTop.constant = hud.coveredHeight + 2
-        hud.isHidden = stage.hidesHUD
         stage.insets = UIEdgeInsets(top: view.safeAreaInsets.top + (stage.hidesHUD ? 0 : hud.coveredHeight), left: 0,
                                     bottom: view.safeAreaInsets.bottom + 8, right: 0)
         // Tell the stage where the score bar is (scene coordinates, y up) and which middle part is free.

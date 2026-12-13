@@ -1,21 +1,28 @@
 import UIKit
 
-// "Dusk & calm" chrome shared by every game: frosted glass, hairlines, SF Pro, springy motion.
-// See docs/DESIGN.md §4–5.
+// Chrome shared by every game, in both looks: "Dusk & calm" (dark glass, DESIGN.md §4–5) and "Daylight"
+// (light glass, ink text, §8). Frosted glass, hairlines, SF Pro, springy motion.
 
-/// Frosted-glass surface (ultra-thin dark material + hairline + continuous corners). Put content in `content`.
+extension Theme {
+    /// The tuned Dusk value in Dusk, the Daylight value in Daylight (keeps Dusk exactly as designed).
+    static func pick<T>(_ dusk: T, _ day: T) -> T { isDay ? day : dusk }
+}
+
+/// Frosted-glass surface (theme material + hairline + continuous corners). Put content in `content`.
+/// Dusk = ultra-thin dark material + ink tint; Daylight = thin light material + white tint.
 public final class GlassView: UIView {
-    private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let blur = UIVisualEffectView(effect: UIBlurEffect(style: Theme.P.blur))
     private let tint = UIView()
+    private var isLight = Theme.isDay
     /// Add subviews here.
     public var content: UIView { blur.contentView }
 
     public var cornerRadius: CGFloat = 22 { didSet { applyCorners() } }
     /// Capsule = radius follows half the height.
     public var isCapsule = false { didSet { setNeedsLayout() } }
-    public var hairline: UIColor = UIColor(white: 1, alpha: 0.12) { didSet { layer.borderColor = hairline.cgColor } }
-    /// Extra dark tint over the blur so text stays readable over bright art.
-    public var tintAlpha: CGFloat = 0.28 { didSet { tint.backgroundColor = Theme.Dusk.ink.withAlphaComponent(tintAlpha) } }
+    public var hairline: UIColor = Theme.P.cardEdge { didSet { layer.borderColor = hairline.cgColor } }
+    /// Extra tint over the blur so text stays readable over busy art (ink in Dusk, white in Daylight).
+    public var tintAlpha: CGFloat = 0.28 { didSet { applyTint() } }
 
     public override init(frame: CGRect) {
         super.init(frame: frame)
@@ -26,14 +33,27 @@ public final class GlassView: UIView {
         tint.frame = bounds
         tint.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         tint.isUserInteractionEnabled = false
-        tint.backgroundColor = Theme.Dusk.ink.withAlphaComponent(tintAlpha)
         blur.contentView.addSubview(tint)
+        applyTint()
         layer.borderWidth = 0.75
         layer.borderColor = hairline.cgColor
         applyCorners()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Re-read the current theme (material, tint, default hairline).
+    public func restyle() {
+        isLight = Theme.isDay
+        blur.effect = UIBlurEffect(style: Theme.P.blur)
+        hairline = Theme.P.cardEdge
+        applyTint()
+    }
+
+    private func applyTint() {
+        tint.backgroundColor = isLight ? UIColor(white: 1, alpha: min(0.85, tintAlpha + 0.25))
+                                       : Theme.Dusk.ink.withAlphaComponent(tintAlpha)
+    }
 
     public override func layoutSubviews() {
         super.layoutSubviews()
@@ -45,6 +65,101 @@ public final class GlassView: UIView {
         layer.cornerCurve = .continuous
         blur.layer.cornerRadius = cornerRadius
         blur.layer.cornerCurve = .continuous
+    }
+}
+
+/// Sun / moon switch (top right of the game picker). Glass capsule, sliding thumb with a spring.
+/// Tapping sets `Theme.mode` (persisted) inside a quick window cross-fade; every picker screen observes
+/// `Theme.didChange` and re-renders.
+public final class ThemeToggle: UIControl {
+    public static let size = CGSize(width: 68, height: 34)
+    private let glass = GlassView()
+    private let thumb = UIView()
+    private let sun = UIImageView()
+    private let moon = UIImageView()
+    private var shownDay = Theme.isDay
+    private var observer: NSObjectProtocol?
+
+    public override init(frame: CGRect) {
+        super.init(frame: CGRect(origin: frame.origin, size: Self.size))
+        glass.isCapsule = true
+        glass.tintAlpha = 0.18
+        glass.isUserInteractionEnabled = false
+        glass.frame = bounds
+        glass.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(glass)
+        thumb.isUserInteractionEnabled = false
+        thumb.layer.shadowColor = UIColor.black.cgColor
+        thumb.layer.shadowOffset = CGSize(width: 0, height: 1)
+        thumb.layer.shadowRadius = 3
+        addSubview(thumb)
+        for (iv, symbol) in [(sun, "sun.max.fill"), (moon, "moon.fill")] {
+            iv.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
+            iv.contentMode = .center
+            iv.isUserInteractionEnabled = false
+            addSubview(iv)
+        }
+        addTarget(self, action: #selector(tapped), for: .touchUpInside)
+        observer = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.shownDay = Theme.isDay
+            self.glass.restyle()
+            self.applyColors()
+            self.setNeedsLayout()
+        }
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityLabel = "Look"
+        glass.restyle()
+        applyColors()
+    }
+
+    public convenience init() { self.init(frame: .zero) }
+    required init?(coder: NSCoder) { fatalError() }
+    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+
+    public override var intrinsicContentSize: CGSize { Self.size }
+
+    private var slots: (CGRect, CGRect) {
+        let inset: CGFloat = 3, d = bounds.height - inset * 2
+        return (CGRect(x: inset, y: inset, width: d, height: d), CGRect(x: bounds.width - inset - d, y: inset, width: d, height: d))
+    }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        let (l, r) = slots
+        sun.frame = l
+        moon.frame = r
+        thumb.bounds = CGRect(origin: .zero, size: l.size)
+        thumb.center = shownDay ? CGPoint(x: l.midX, y: l.midY) : CGPoint(x: r.midX, y: r.midY)
+        thumb.layer.cornerRadius = l.height / 2
+    }
+
+    private func applyColors() {
+        let day = shownDay
+        thumb.backgroundColor = day ? .white : UIColor(white: 1, alpha: 0.2)
+        thumb.layer.shadowOpacity = day ? 0.12 : 0
+        sun.tintColor = day ? Theme.Day.gold.shade(-0.08) : UIColor(white: 1, alpha: 0.45)
+        moon.tintColor = day ? Theme.Day.ink.withAlphaComponent(0.35) : .white
+        glass.hairline = day ? UIColor(white: 0, alpha: 0.08) : UIColor(white: 1, alpha: 0.14)
+        accessibilityValue = day ? "Daylight" : "Dusk"
+    }
+
+    @objc private func tapped() {
+        let day = !shownDay
+        shownDay = day
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let (l, r) = slots
+        UIMotion.spring(0.5, damping: 0.7, velocity: 0.4, {
+            self.thumb.center = day ? CGPoint(x: l.midX, y: l.midY) : CGPoint(x: r.midX, y: r.midY)
+        })
+        UIView.animate(withDuration: 0.2) { self.applyColors() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+            let mode: ThemeMode = day ? .daylight : .dusk
+            guard let window = self?.window else { Theme.mode = mode; return }
+            UIView.transition(with: window, duration: 0.35, options: [.transitionCrossDissolve, .allowUserInteraction],
+                              animations: { Theme.mode = mode; window.layoutIfNeeded() })
+        }
     }
 }
 
@@ -92,80 +207,115 @@ enum UIMotion {
     }
 }
 
-/// Top bar: one glass chip per seat (avatar ring, name, score), a tracked-caps status line and an
-/// optional warning badge. Shared by every game.
+/// Compact score bar shared by every game: an avatar circle per player at the left / right edges (seat-tinted
+/// glass, seat-colored ring, initial) with the score in bold monospaced digits under it, a tracked-caps status
+/// line centered in the free middle, and an optional warning badge under the bar.
 final class ScoreHUDView: UIView {
-    private var chips: [PlayerChip] = []
+    private var circles: [PlayerCircle] = []
     private let status = UILabel()
     private let badge = WarningBadge()
-    private let row = UIStackView()
+    private var badgeTop: NSLayoutConstraint!
 
-    static let chipHeight: CGFloat = 52
+    static let circleSize: CGFloat = 50
+    /// Width of a player's column (circle + score/detail underneath, wider than the circle so "Solids" fits).
+    static let column: CGFloat = 76
+    static let edge: CGFloat = 8
+    static let top: CGFloat = 2
+    /// Circle + score + detail line.
+    static let barHeight: CGFloat = top + circleSize + 32
+
+    /// Hides the circles + status (`GameStage.hidesHUD`); the warning badge then moves up to the top.
+    var barHidden = false {
+        didSet {
+            guard barHidden != oldValue else { return }
+            circles.forEach { $0.isHidden = barHidden }
+            status.isHidden = barHidden
+            relayoutBadge()
+        }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        row.axis = .horizontal
-        row.distribution = .fillEqually
-        row.spacing = 10
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
-
         status.textAlignment = .center
-        status.translatesAutoresizingMaskIntoConstraints = false
+        status.numberOfLines = 2
+        status.adjustsFontSizeToFitWidth = true
+        status.minimumScaleFactor = 0.75
         addSubview(status)
 
         badge.isHidden = true
         badge.translatesAutoresizingMaskIntoConstraints = false
         addSubview(badge)
-
+        badgeTop = badge.topAnchor.constraint(equalTo: topAnchor, constant: Self.barHeight + 4)
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            row.heightAnchor.constraint(equalToConstant: Self.chipHeight),
-            status.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 9),
-            status.centerXAnchor.constraint(equalTo: centerXAnchor),
-            status.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 16),
-            status.heightAnchor.constraint(equalToConstant: 15),
-            badge.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 8),
+            badgeTop,
             badge.centerXAnchor.constraint(equalTo: centerXAnchor),
             badge.heightAnchor.constraint(equalToConstant: 26),
-            bottomAnchor.constraint(equalTo: status.bottomAnchor, constant: 6),
         ])
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     /// Height the HUD covers (for the stage's playArea).
-    /// Free middle of the bar (HUD coordinates) between the two avatar circles, for a game's own hero element
-    /// (`GameStage.hudCenterSlot`). The compact circle layout provides it; empty means "no free middle".
-    var centerSlot: CGRect { .zero }
+    var coveredHeight: CGFloat { (barHidden ? 0 : Self.barHeight) + (badge.isHidden ? 0 : (barHidden ? 38 : 34)) }
 
-    var coveredHeight: CGFloat { 6 + Self.chipHeight + 9 + 15 + 10 + (badge.isHidden ? 0 : 34) }
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: coveredHeight) }
+
+    /// Free middle of the bar (HUD coordinates) between the avatar columns, for a game's own hero element
+    /// (`GameStage.hudCenterSlot`). Empty when the bar is hidden.
+    var centerSlot: CGRect {
+        guard !barHidden, bounds.width > 0 else { return .zero }
+        let cols = CGFloat(max(1, (circles.count + 1) / 2))
+        let side = Self.edge + cols * Self.column + (cols - 1) * 4 + 6
+        let r = CGRect(x: side, y: Self.top, width: bounds.width - side * 2, height: Self.barHeight - Self.top * 2)
+        return r.width > 24 ? r : .zero
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let w = bounds.width
+        for (seat, c) in circles.enumerated() {
+            let col = CGFloat(seat / 2) * (Self.column + 4)
+            let x = seat % 2 == 0 ? Self.edge + col : w - Self.edge - Self.column - col
+            c.frame = CGRect(x: x, y: Self.top, width: Self.column, height: Self.barHeight - Self.top)
+        }
+        let slot = centerSlot
+        status.frame = CGRect(x: slot.minX, y: Self.top + Self.circleSize / 2 - 16, width: max(0, slot.width), height: 32)
+    }
 
     func configure(names: [String], localSeat: Seat?) {
-        chips.forEach { $0.removeFromSuperview() }
-        chips = names.enumerated().map { seat, name in
-            let chip = PlayerChip(color: Theme.seatColor(seat), name: name, alignRight: seat % 2 == 1)
-            row.addArrangedSubview(chip)
-            return chip
+        circles.forEach { $0.removeFromSuperview() }
+        circles = names.enumerated().map { seat, name in
+            let c = PlayerCircle(color: Theme.seatColor(seat), name: name)
+            c.isHidden = barHidden
+            addSubview(c)
+            return c
         }
+        setNeedsLayout()
     }
 
     func update(_ board: Scoreboard, active: Seat?) {
-        for (seat, chip) in chips.enumerated() {
+        for (seat, c) in circles.enumerated() {
             let line = seat < board.lines.count ? board.lines[seat] : Scoreboard.Line(score: "")
-            chip.set(score: line.score, detail: line.detail, active: seat == active)
+            c.set(score: line.score, detail: line.detail, active: seat == active)
         }
         let text = board.status ?? ""
         if status.attributedText?.string != text.uppercased() {
-            status.attributedText = Theme.label(text, size: 11, color: UIColor(white: 1, alpha: 0.62))
+            status.attributedText = Theme.label(text, size: 11, color: Theme.pick(UIColor(white: 1, alpha: 0.62), Theme.P.textDim))
+            status.textAlignment = .center
         }
     }
 
     func showWarning(_ text: String?) {
         badge.text = text
         badge.isHidden = text == nil
+        relayoutBadge()
+    }
+
+    private func relayoutBadge() {
+        badgeTop.constant = barHidden ? 6 : Self.barHeight + 4
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
+        superview?.setNeedsLayout()
     }
 }
 
@@ -183,13 +333,13 @@ private final class WarningBadge: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         glass.isCapsule = true
-        glass.hairline = Theme.Dusk.rose.withAlphaComponent(0.45)
+        glass.hairline = Theme.P.rose.withAlphaComponent(0.45)
         glass.tintAlpha = 0.35
         icon.image = UIImage(systemName: "exclamationmark.triangle.fill",
                              withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
-        icon.tintColor = Theme.Dusk.rose
+        icon.tintColor = Theme.P.rose
         label.font = Theme.pro(12, .semibold)
-        label.textColor = UIColor(white: 1, alpha: 0.9)
+        label.textColor = Theme.pick(UIColor(white: 1, alpha: 0.9), Theme.Day.ink.withAlphaComponent(0.85))
         let stack = UIStackView(arrangedSubviews: [icon, label])
         stack.spacing = 6
         stack.alignment = .center
@@ -208,81 +358,69 @@ private final class WarningBadge: UIView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-/// One player: glass chip, seat-colored avatar ring with an initial, name (70%), bold monospaced score.
-/// The active player gets a thin glowing seat-colored ring — no big scaling.
-private final class PlayerChip: UIView {
-    private let glow = CALayer()
-    private let glass = GlassView()
-    private let avatar = UIView()
+/// One player: a ~50 pt avatar circle (seat-tinted glass, seat-colored ring, bold initial) with the score in bold
+/// monospaced digits under it (auto-shrinks: "301", "Solids", "6 cups") and a small detail line.
+/// The active player's ring glows gently — no big scaling.
+private final class PlayerCircle: UIView {
+    private let disc = GlassView()
+    private let fill = UIView()
+    private let ring = CAShapeLayer()
     private let initial = UILabel()
-    private let name = UILabel()
     private let score = UILabel()
     private let detail = UILabel()
     private let color: UIColor
+    private let name: String
     private var isActive: Bool?
 
-    init(color: UIColor, name text: String, alignRight: Bool) {
+    init(color: UIColor, name: String) {
         self.color = color
+        self.name = name
         super.init(frame: .zero)
-        glow.shadowColor = color.cgColor
-        glow.shadowOpacity = 0
-        glow.shadowRadius = 9
-        glow.shadowOffset = .zero
-        layer.addSublayer(glow)
-        glass.cornerRadius = 20
-        glass.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(glass)
+        let day = Theme.isDay
+        disc.hairline = .clear
+        disc.tintAlpha = 0.22
+        disc.isUserInteractionEnabled = false
+        addSubview(disc)
+        fill.isUserInteractionEnabled = false
+        fill.frame = disc.bounds
+        fill.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        disc.content.addSubview(fill)
+        ring.fillColor = nil
+        ring.strokeColor = color.withAlphaComponent(0.6).cgColor
+        ring.lineWidth = 1.5
+        ring.shadowColor = color.cgColor
+        ring.shadowOffset = .zero
+        ring.shadowRadius = 7
+        ring.shadowOpacity = 0
+        layer.addSublayer(ring)
 
-        avatar.backgroundColor = color.withAlphaComponent(0.16)
-        avatar.layer.cornerRadius = 17
-        avatar.layer.borderWidth = 1.5
-        avatar.layer.borderColor = color.withAlphaComponent(0.85).cgColor
-        initial.text = Self.initial(of: text)
-        initial.font = Theme.pro(15, .semibold)
-        initial.textColor = color.shade(0.35)
+        initial.text = Self.initial(of: name)
+        initial.font = Theme.pro(20, .bold)
+        initial.textColor = day ? color.shade(-0.12) : color.shade(0.35)
         initial.textAlignment = .center
+        initial.adjustsFontSizeToFitWidth = true
+        initial.minimumScaleFactor = 0.7
+        addSubview(initial)
 
-        name.text = text
-        name.font = Theme.pro(12, .semibold)
-        name.textColor = UIColor(white: 1, alpha: 0.7)
-        score.font = Theme.digits(21, .bold)
-        score.textColor = .white
+        score.font = Theme.digits(19, .bold)
+        score.textColor = Theme.P.text
+        score.textAlignment = .center
         score.adjustsFontSizeToFitWidth = true
-        score.minimumScaleFactor = 0.5
-        detail.font = Theme.digits(11, .medium)
-        detail.textColor = UIColor(white: 1, alpha: 0.5)
-
-        let texts = UIStackView(arrangedSubviews: [name, score])
-        texts.axis = .vertical
-        texts.spacing = -1
-        texts.alignment = alignRight ? .trailing : .leading
-        let main = UIStackView(arrangedSubviews: alignRight ? [detail, texts, avatar] : [avatar, texts, detail])
-        main.axis = .horizontal
-        main.alignment = .center
-        main.spacing = 9
-        main.translatesAutoresizingMaskIntoConstraints = false
-        glass.content.addSubview(main)
-        avatar.addSubview(initial)
-        initial.translatesAutoresizingMaskIntoConstraints = false
-        // Long details ("T20 T20 20") shrink before the player name gets truncated.
-        detail.setContentHuggingPriority(.required, for: .horizontal)
-        detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        score.minimumScaleFactor = 0.45
+        detail.font = Theme.digits(10, .medium)
+        detail.textColor = Theme.pick(UIColor(white: 1, alpha: 0.5), Theme.P.textFaint)
+        detail.textAlignment = .center
         detail.adjustsFontSizeToFitWidth = true
         detail.minimumScaleFactor = 0.6
-        detail.textAlignment = alignRight ? .left : .right
-        name.setContentCompressionResistancePriority(.required, for: .horizontal)
-        name.adjustsFontSizeToFitWidth = true
-        name.minimumScaleFactor = 0.75
-        NSLayoutConstraint.activate([
-            glass.topAnchor.constraint(equalTo: topAnchor), glass.bottomAnchor.constraint(equalTo: bottomAnchor),
-            glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            avatar.widthAnchor.constraint(equalToConstant: 34), avatar.heightAnchor.constraint(equalToConstant: 34),
-            initial.centerXAnchor.constraint(equalTo: avatar.centerXAnchor),
-            initial.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
-            main.leadingAnchor.constraint(equalTo: glass.content.leadingAnchor, constant: alignRight ? 12 : 9),
-            main.trailingAnchor.constraint(equalTo: glass.content.trailingAnchor, constant: alignRight ? -9 : -12),
-            main.centerYAnchor.constraint(equalTo: glass.content.centerYAnchor),
-        ])
+        for l in [score, detail] {
+            if !day {
+                l.layer.shadowColor = UIColor.black.cgColor
+                l.layer.shadowOpacity = 0.3
+                l.layer.shadowRadius = 2
+                l.layer.shadowOffset = CGSize(width: 0, height: 1)
+            }
+            addSubview(l)
+        }
         isAccessibilityElement = true
     }
 
@@ -297,10 +435,18 @@ private final class PlayerChip: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        glow.frame = bounds
-        // Glow only around the outline (not under the glass), so the frosted fill stays neutral.
-        let ring = UIBezierPath(roundedRect: bounds, cornerRadius: 20).cgPath
-        glow.shadowPath = ring.copy(strokingWithWidth: 1.5, lineCap: .round, lineJoin: .round, miterLimit: 1)
+        let d = ScoreHUDView.circleSize
+        let c = CGRect(x: (bounds.width - d) / 2, y: 0, width: d, height: d)
+        disc.frame = c
+        disc.cornerRadius = d / 2
+        initial.frame = c.insetBy(dx: 6, dy: 6)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ring.frame = bounds
+        ring.path = UIBezierPath(ovalIn: c.insetBy(dx: 0.75, dy: 0.75)).cgPath
+        CATransaction.commit()
+        score.frame = CGRect(x: 0, y: c.maxY + 1, width: bounds.width, height: 21)
+        detail.frame = CGRect(x: 2, y: score.frame.maxY - 1, width: bounds.width - 4, height: 12)
     }
 
     func set(score text: String, detail d: String?, active: Bool) {
@@ -309,27 +455,41 @@ private final class PlayerChip: UIView {
             score.text = text
             if changed {
                 // Gentle pop on a score change.
-                score.transform = CGAffineTransform(scaleX: 1.12, y: 1.12)
+                score.transform = CGAffineTransform(scaleX: 1.14, y: 1.14)
                 UIMotion.spring(0.5, damping: 0.6, { self.score.transform = .identity })
             }
         }
         detail.text = d
         detail.isHidden = (d ?? "").isEmpty
-        accessibilityLabel = "\(name.text ?? ""), \(text)\(active ? ", playing" : "")"
+        accessibilityLabel = "\(name), \(text)\(d.map { ", \($0)" } ?? "")\(active ? ", playing" : "")"
         guard active != isActive else { return }
         isActive = active
+        let day = Theme.isDay
         UIView.animate(withDuration: 0.3) {
-            self.glass.hairline = active ? self.color.withAlphaComponent(0.9) : UIColor(white: 1, alpha: 0.12)
-            self.avatar.layer.borderWidth = active ? 2 : 1.5
-            self.avatar.backgroundColor = self.color.withAlphaComponent(active ? 0.24 : 0.14)
-            self.name.textColor = UIColor(white: 1, alpha: active ? 0.78 : 0.62)
+            self.fill.backgroundColor = self.color.withAlphaComponent(active ? (day ? 0.24 : 0.28) : (day ? 0.12 : 0.14))
+            self.initial.alpha = active ? 1 : 0.78
         }
-        let anim = CABasicAnimation(keyPath: "shadowOpacity")
-        anim.fromValue = glow.presentation()?.shadowOpacity ?? glow.shadowOpacity
-        anim.toValue = active ? 0.85 : 0
-        anim.duration = 0.35
-        glow.shadowOpacity = active ? 0.85 : 0
-        glow.add(anim, forKey: "glow")
+        ring.strokeColor = color.withAlphaComponent(active ? 1 : (day ? 0.5 : 0.55)).cgColor
+        ring.lineWidth = active ? 2.25 : 1.5
+        let glow = CABasicAnimation(keyPath: "shadowOpacity")
+        glow.fromValue = ring.presentation()?.shadowOpacity ?? ring.shadowOpacity
+        glow.toValue = active ? (day ? 0.6 : 0.9) : 0
+        glow.duration = 0.35
+        ring.shadowOpacity = active ? (day ? 0.6 : 0.9) : 0
+        ring.add(glow, forKey: "glow")
+        if active {
+            // Slow, gentle breathing of the glow.
+            let pulse = CABasicAnimation(keyPath: "shadowRadius")
+            pulse.fromValue = 5
+            pulse.toValue = 10
+            pulse.duration = 1.4
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            ring.add(pulse, forKey: "pulse")
+        } else {
+            ring.removeAnimation(forKey: "pulse")
+        }
     }
 }
 
@@ -350,7 +510,7 @@ final class ActionPanel: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.28
+        layer.shadowOpacity = Theme.pick(0.28, 0.1)
         layer.shadowRadius = 24
         layer.shadowOffset = CGSize(width: 0, height: 10)
 
@@ -366,13 +526,13 @@ final class ActionPanel: UIView {
 
         eyebrow.textAlignment = .center
         title.font = Theme.pro(22, .bold)
-        title.textColor = .white
+        title.textColor = Theme.P.text
         title.textAlignment = .center
         title.numberOfLines = 2
         title.adjustsFontSizeToFitWidth = true
         title.minimumScaleFactor = 0.7
         subtitle.font = Theme.pro(15, .regular)
-        subtitle.textColor = UIColor(white: 1, alpha: 0.7)
+        subtitle.textColor = Theme.pick(UIColor(white: 1, alpha: 0.7), Theme.P.textDim)
         subtitle.textAlignment = .center
         subtitle.numberOfLines = 2
         buttons.axis = .horizontal
@@ -421,22 +581,24 @@ final class ActionPanel: UIView {
         } else {
             subtitle.attributedText = nil
             subtitle.font = Theme.pro(15, .regular)
-            subtitle.textColor = UIColor(white: 1, alpha: 0.7)
+            subtitle.textColor = Theme.pick(UIColor(white: 1, alpha: 0.7), Theme.P.textDim)
             subtitle.text = s
             subtitle.isHidden = (s ?? "").isEmpty
         }
         let spoken = scores.map { $0.map { "\($0.name) \($0.score)" }.joined(separator: ", ") } ?? s
         let accentColor: UIColor? = {
             switch style {
-            case .win: return Theme.Dusk.gold
-            case .warning: return Theme.Dusk.rose
+            case .win: return Theme.P.gold
+            case .warning: return Theme.P.rose
             case .normal, .lose: return nil
             }
         }()
-        let eyebrowColor = accentColor ?? UIColor(white: 1, alpha: style == .lose ? 0.45 : 0.55)
+        let eyebrowColor = Theme.isDay
+            ? (accentColor?.shade(-0.18) ?? Theme.Day.ink.withAlphaComponent(style == .lose ? 0.4 : 0.5))
+            : (accentColor ?? UIColor(white: 1, alpha: style == .lose ? 0.45 : 0.55))
         eyebrow.attributedText = e.map { Theme.label($0, size: 11, color: eyebrowColor) }
         eyebrow.isHidden = e == nil
-        glass.hairline = accentColor?.withAlphaComponent(0.38) ?? UIColor(white: 1, alpha: 0.13)
+        glass.hairline = accentColor?.withAlphaComponent(Theme.pick(0.38, 0.45)) ?? Theme.pick(UIColor(white: 1, alpha: 0.13), Theme.P.cardEdge)
         if let c = accentColor {
             accent.colors = [c.withAlphaComponent(0.26).cgColor, c.withAlphaComponent(0.08).cgColor, c.withAlphaComponent(0).cgColor]
             accent.locations = [0, 0.45, 1]
@@ -463,10 +625,10 @@ final class ActionPanel: UIView {
                 .font: Theme.pro(9, .regular), .foregroundColor: it.color, .baselineOffset: 2.5,
             ]))
             out.append(NSAttributedString(string: it.name + "  ", attributes: [
-                .font: Theme.pro(15, .regular), .foregroundColor: UIColor(white: 1, alpha: 0.7),
+                .font: Theme.pro(15, .regular), .foregroundColor: Theme.pick(UIColor(white: 1, alpha: 0.7), Theme.P.textDim),
             ]))
             out.append(NSAttributedString(string: it.score, attributes: [
-                .font: Theme.digits(15, .semibold), .foregroundColor: UIColor.white,
+                .font: Theme.digits(15, .semibold), .foregroundColor: Theme.P.text,
             ]))
         }
         let p = NSMutableParagraphStyle()
@@ -479,7 +641,7 @@ final class ActionPanel: UIView {
     /// A small gold burst above the title (wins).
     func celebrate() {
         let p = CGPoint(x: bounds.midX, y: 34)
-        UIMotion.burst(in: self, at: p, colors: [Theme.Dusk.gold, Theme.Dusk.glow, Theme.Dusk.coral, Theme.Dusk.mint],
+        UIMotion.burst(in: self, at: p, colors: [Theme.P.gold, Theme.pick(Theme.Dusk.glow, Theme.Day.sky), Theme.P.coral, Theme.P.mint],
                        count: 26, radius: 110)
     }
 
@@ -497,7 +659,8 @@ final class ActionPanel: UIView {
     }
 }
 
-/// Game Room's button. Primary (`filled`) = solid white pill with ink text; secondary = glass pill.
+/// Game Room's button. Primary (`filled`) = solid pill (white + ink text in Dusk, ink + white text in Daylight);
+/// secondary = glass pill (dark glass in Dusk, light glass in Daylight).
 /// Pass `color` for a tinted filled pill (text picks ink or white for contrast).
 public final class PillButton: UIButton {
     private let filled: Bool
@@ -513,21 +676,21 @@ public final class PillButton: UIButton {
         titleLabel?.lineBreakMode = .byTruncatingTail
         layer.cornerCurve = .continuous
         if filled {
-            let fill = color ?? .white
+            let fill = color ?? Theme.P.primary
             backgroundColor = fill
             setTitleColor(Self.isLight(fill) ? Theme.Dusk.ink : .white, for: .normal)
         } else {
             let g = GlassView()
             g.isCapsule = true
             g.tintAlpha = 0.1
-            g.hairline = UIColor(white: 1, alpha: 0.16)
+            g.hairline = Theme.pick(UIColor(white: 1, alpha: 0.16), UIColor(white: 0, alpha: 0.08))
             g.isUserInteractionEnabled = false
             g.frame = bounds
             g.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            g.content.backgroundColor = UIColor(white: 1, alpha: 0.08)
+            g.content.backgroundColor = Theme.pick(UIColor(white: 1, alpha: 0.08), UIColor(white: 1, alpha: 0.3))
             insertSubview(g, at: 0)
             glass = g
-            setTitleColor(.white, for: .normal)
+            setTitleColor(Theme.P.text, for: .normal)
         }
         contentEdgeInsets = UIEdgeInsets(top: 0, left: 18, bottom: 0, right: 18)
     }
@@ -572,18 +735,18 @@ final class ReplayBanner: UIView {
         glass.tintAlpha = 0.35
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
-        dot.backgroundColor = Theme.Dusk.glow
+        dot.backgroundColor = Theme.pick(Theme.Dusk.glow, Theme.Day.gold)
         dot.layer.cornerRadius = 3.5
         label.font = Theme.pro(14, .semibold)
-        label.textColor = .white
-        divider.backgroundColor = UIColor(white: 1, alpha: 0.16)
+        label.textColor = Theme.P.text
+        divider.backgroundColor = Theme.pick(UIColor(white: 1, alpha: 0.16), UIColor(white: 0, alpha: 0.1))
         var cfg = UIButton.Configuration.plain()
         cfg.attributedTitle = AttributedString("Skip", attributes: AttributeContainer([.font: Theme.pro(14, .semibold)]))
         cfg.image = UIImage(systemName: "forward.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .bold))
         cfg.imagePlacement = .trailing
         cfg.imagePadding = 5
         cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 2)
-        cfg.baseForegroundColor = UIColor(white: 1, alpha: 0.75)
+        cfg.baseForegroundColor = Theme.pick(UIColor(white: 1, alpha: 0.75), Theme.P.textDim)
         skip.configuration = cfg
         let stack = UIStackView(arrangedSubviews: [dot, label, divider, skip])
         stack.spacing = 10
