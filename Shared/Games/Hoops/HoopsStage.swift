@@ -35,7 +35,7 @@ final class HoopsStage: GameStage<HoopsRules> {
     private let tray = SKSpriteNode()
     private var pips: [SKSpriteNode] = []
     private let hint = SKNode()
-    private let hintLabel = SKLabelNode()
+    private let hintLabel = SKSpriteNode()
     private var chevrons: [SKSpriteNode] = []
     private let banner = SKNode()
     private let trail = SKShapeNode()
@@ -139,7 +139,7 @@ final class HoopsStage: GameStage<HoopsRules> {
     // MARK: Setup
 
     override func setUp() {
-        backgroundColor = UIColor(hex: 0x0B0A22)
+        backgroundColor = Theme.Dusk.skyTop
         addChild(world)
         world.addChild(background)
         background.zPosition = Z.background
@@ -154,7 +154,7 @@ final class HoopsStage: GameStage<HoopsRules> {
         world.addChild(boardFlash)
         for (net, z) in [(backNet, Z.backNet), (frontNet, Z.frontNet)] {
             net.zPosition = z
-            net.strokeColor = UIColor(white: 1, alpha: z == Z.backNet ? 0.6 : 0.95)
+            net.strokeColor = UIColor(white: 1, alpha: z == Z.backNet ? 0.42 : 0.9)
             net.lineCap = .round
             net.lineJoin = .round
             net.isAntialiased = true
@@ -162,7 +162,7 @@ final class HoopsStage: GameStage<HoopsRules> {
         }
         ballFrames = HoopsArt.ballFrames()
         restGlow.texture = HoopsArt.glow()
-        restGlow.color = UIColor(hex: 0xFFB45A)
+        restGlow.color = Theme.Dusk.glow
         restGlow.colorBlendFactor = 1
         restGlow.blendMode = .add
         restGlow.zPosition = Z.ballFront - 1
@@ -173,8 +173,8 @@ final class HoopsStage: GameStage<HoopsRules> {
         world.addChild(restBall)
         fxLayer.zPosition = Z.fx
         world.addChild(fxLayer)
-        trail.strokeColor = UIColor(white: 1, alpha: 0.5)
-        trail.lineWidth = 6
+        trail.strokeColor = UIColor(white: 1, alpha: 0.28)
+        trail.lineWidth = 4
         trail.lineCap = .round
         trail.lineJoin = .round
         trail.zPosition = Z.ballFront - 2
@@ -185,7 +185,7 @@ final class HoopsStage: GameStage<HoopsRules> {
         ui.addChild(tray)
         for i in 0..<5 {
             let p = SKSpriteNode(texture: HoopsArt.pip(.empty))
-            p.size = CGSize(width: 34, height: 34)
+            p.size = CGSize(width: HoopsArt.pipSide, height: HoopsArt.pipSide)
             p.zPosition = 1
             p.name = "pip\(i)"
             pips.append(p)
@@ -195,17 +195,15 @@ final class HoopsStage: GameStage<HoopsRules> {
         ui.addChild(hint)
         for i in 0..<3 {
             let c = SKSpriteNode(texture: HoopsArt.chevron())
-            c.size = CGSize(width: 30, height: 16)
+            c.size = CGSize(width: 24, height: 13)
             c.alpha = 0
             chevrons.append(c)
             hint.addChild(c)
             c.name = "chev\(i)"
         }
-        hintLabel.fontName = Theme.skFontName(.heavy)
-        hintLabel.fontSize = 15
-        hintLabel.fontColor = UIColor(white: 1, alpha: 0.92)
-        hintLabel.text = "FLICK UP TO SHOOT"
-        hintLabel.verticalAlignmentMode = .center
+        let hintTex = HoopsArt.text("FLICK UP TO SHOOT", font: Theme.pro(12, .semibold), color: UIColor(white: 1, alpha: 0.72), kern: 1.7)
+        hintLabel.texture = hintTex
+        hintLabel.size = hintTex.size()
         hint.addChild(hintLabel)
         hint.alpha = 0
         banner.zPosition = 5
@@ -228,7 +226,7 @@ final class HoopsStage: GameStage<HoopsRules> {
     }
 
     /// Pip tray geometry (bottom of the play area).
-    private static let trayHeight: CGFloat = 44, pipSpacing: CGFloat = 34
+    private static let trayHeight: CGFloat = 38, pipSpacing: CGFloat = 28
     private var trayY: CGFloat { area.minY + 24 }
 
     override func layoutStage() {
@@ -236,13 +234,12 @@ final class HoopsStage: GameStage<HoopsRules> {
         // The resting ball must clear the pip tray (matters on short screens: iPhone SE, iMessage expanded).
         cam = HoopsCamera.fit(area, ballClearance: trayY - area.minY + Self.trayHeight / 2 + 6)
         layoutKey = "\(Int(size.width))x\(Int(size.height))-\(Int(area.minX))-\(Int(area.minY))-\(Int(area.width))x\(Int(area.height))"
-        let beamY = area.maxY - 9
-        background.texture = HoopsArt.background(size: size, cam: cam, beamY: beamY, key: layoutKey)
+        background.texture = HoopsArt.background(size: size, cam: cam, key: layoutKey)
         background.size = size
         background.position = .zero
 
-        let sb = HoopsArt.supportBox(cam, beamY: beamY).integral
-        stanchion.texture = HoopsArt.support(cam, beamY: beamY, key: layoutKey)
+        let sb = HoopsArt.supportBox(cam).integral
+        stanchion.texture = HoopsArt.support(cam, key: layoutKey)
         stanchion.size = sb.size
         stanchionBase = CGPoint(x: sb.midX, y: sb.midY)
         let bb = HoopsArt.boardRect(cam).insetBy(dx: -10, dy: -10).integral
@@ -257,23 +254,23 @@ final class HoopsStage: GameStage<HoopsRules> {
         backRim.size = rb.size
         frontRim.size = rb.size
         rimBase = CGPoint(x: rb.midX, y: rb.midY)
-        let railBox = HoopsArt.railBox(width: size.width, beamY: beamY).integral
-        rail.texture = HoopsArt.rail(width: size.width, beamY: beamY, key: layoutKey)
+        let railBox = HoopsArt.railBox(cam).integral
+        rail.texture = HoopsArt.rail(cam, key: layoutKey)
         rail.size = railBox.size
         rail.position = CGPoint(x: railBox.midX, y: railBox.midY)
-        let netW = max(1, cam.scale(P.rimZ) * 0.011)
+        let netW = max(0.8, cam.scale(P.rimZ) * 0.0075)
         backNet.lineWidth = netW
-        frontNet.lineWidth = netW * 1.15
+        frontNet.lineWidth = netW * 1.2
         restingNetX = nil
 
         // Rack: pip tray at the bottom of the play area.
         tray.position = CGPoint(x: area.midX, y: trayY)
         layoutPips(count: max(1, pips.filter { !$0.isHidden }.count))
         let rest = restPoint
-        for (i, c) in chevrons.enumerated() { c.position = CGPoint(x: 0, y: 20 + CGFloat(i) * 15) }
+        for (i, c) in chevrons.enumerated() { c.position = CGPoint(x: 0, y: 18 + CGFloat(i) * 12) }
         hint.position = CGPoint(x: rest.x, y: rest.y + restSize * 0.5)
         // Above the chevrons (below the ball there is only the pip tray).
-        hintLabel.position = CGPoint(x: 0, y: 20 + 2 * 15 + 24)
+        hintLabel.position = CGPoint(x: 0, y: 18 + 2 * 12 + 22)
         banner.position = CGPoint(x: area.midX, y: area.minY + area.height * 0.40)
         placeHoop(hoopX)
         placeRestBall()
@@ -281,9 +278,9 @@ final class HoopsStage: GameStage<HoopsRules> {
 
     private func layoutPips(count: Int) {
         let n = max(1, count)
-        let size = CGSize(width: CGFloat(n) * Self.pipSpacing + 26, height: Self.trayHeight)
+        let size = CGSize(width: CGFloat(n) * Self.pipSpacing + 18, height: Self.trayHeight)
         if tray.size != size || tray.texture == nil {
-            tray.texture = HoopsArt.pill(size, color: UIColor(hex: 0x0B0A22, alpha: 0.55), edge: UIColor(white: 1, alpha: 0.18))
+            tray.texture = HoopsArt.glass(size, radius: size.height / 2)
             tray.size = size
         }
         for (i, p) in pips.enumerated() {
@@ -332,9 +329,9 @@ final class HoopsStage: GameStage<HoopsRules> {
         shadow.isHidden = floor.y < -20
         shadow.position = floor
         let h = max(0, p.y - P.ballRadius)
-        let w = side * 1.2 * CGFloat(1 + h * 0.3)
-        shadow.size = CGSize(width: w, height: w * 0.3)
-        shadow.alpha = CGFloat(max(0.12, 0.8 - h * 0.17))
+        let w = side * 1.15 * CGFloat(1 + h * 0.3)
+        shadow.size = CGSize(width: w, height: w * 0.28)
+        shadow.alpha = CGFloat(max(0.1, 0.7 - h * 0.17))
     }
 
     private func placeRestBall() {
@@ -470,7 +467,7 @@ final class HoopsStage: GameStage<HoopsRules> {
             restBall.run(.customAction(withDuration: 0.4) { [weak self] _, t in
                 guard let self else { return }
                 let u = Double(min(1, t / 0.4))
-                let c1 = 1.5, c3 = c1 + 1   // ease-out-back
+                let c1 = 1.2, c3 = c1 + 1   // ease-out-back
                 let e = 1 + c3 * pow(u - 1, 3) + c1 * pow(u - 1, 2)
                 self.dragOffset = CGPoint(x: 0, y: drop * CGFloat(1 - e))
             })
@@ -499,8 +496,8 @@ final class HoopsStage: GameStage<HoopsRules> {
             p.texture = HoopsArt.pip(kind)
             if i == pop {
                 p.removeAllActions()
-                p.setScale(1.6)
-                p.run(.scale(to: 1, duration: 0.25))
+                p.setScale(0.6)
+                p.run(Motion.springScale(to: 1, duration: 0.5, damping: 0.55))
             }
         }
         layoutPips(count: total)
@@ -725,7 +722,7 @@ final class HoopsStage: GameStage<HoopsRules> {
         if rimShake > 0.05 { rimShake *= CGFloat(exp(-dt * 9)); rimShakeTime += dt } else { rimShake = 0 }
         placeHoop(hoopX)
         if !restBall.isHidden {
-            restGlow.alpha = ballReady && isInputEnabled ? 0.3 + 0.12 * CGFloat(sin(clock * 4)) : 0
+            restGlow.alpha = ballReady && isInputEnabled ? 0.16 + 0.06 * CGFloat(sin(clock * 3)) : 0
             placeRestBall()
         }
         #if DEBUG
@@ -741,20 +738,20 @@ final class HoopsStage: GameStage<HoopsRules> {
         switch e.kind {
         case .rim:
             if !quiet { haptic(e.strength > 2.5 ? .heavy : .medium) }
-            rimShake = CGFloat(min(4, 0.8 + e.strength * 0.8))
+            rimShake = CGFloat(min(3, 0.6 + e.strength * 0.6))
             rimShakeTime = 0
             rippleAmp = min(0.5, e.strength * 0.12)
             rippleTime = 0
-            sparks(at: cam.project(e.position), color: UIColor(hex: 0xFFB072), count: 7)
+            sparks(at: cam.project(e.position), color: Theme.Dusk.glow, count: 6)
             if !f.shot.made, f.shot.events.firstIndex(where: { $0.kind == .rim }) == f.nextEvent {
-                popup("CLANK!", fill: UIColor(hex: 0xFFB072), outline: UIColor(hex: 0x7A2A06), size: 24,
-                      at: CGPoint(x: rimCenter.x, y: rimCenter.y + 46), rise: 30)
+                popup("Clank", color: UIColor(white: 1, alpha: 0.72), size: 17, weight: .semibold,
+                      at: CGPoint(x: rimCenter.x, y: rimCenter.y + 44), rise: 18)
             }
-            if e.strength > 3 { shakeWorld(3) }
+            if e.strength > 3 { shakeWorld(1.2) }
         case .board:
             if !quiet { haptic(.light) }
             boardFlash.removeAllActions()
-            boardFlash.alpha = CGFloat(min(0.45, 0.12 + e.strength * 0.05))
+            boardFlash.alpha = CGFloat(min(0.22, 0.06 + e.strength * 0.03))
             boardFlash.run(.fadeOut(withDuration: 0.3))
         case .floor:
             if !quiet && e.strength > 2 && !f.isReplay { haptic(.soft) }
@@ -764,17 +761,20 @@ final class HoopsStage: GameStage<HoopsRules> {
             rippleTime = 0
             let swish = e.strength > 0.5
             ringFlash(at: rimCenter, gold: swish)
-            confetti(at: rimCenter, count: swish ? 26 : 16)
-            shakeWorld(swish ? 2 : 1.2)
+            Motion.burst(at: CGPoint(x: rimCenter.x, y: rimCenter.y - 6), in: fxLayer,
+                         colors: swish ? [Theme.Dusk.gold, Theme.Dusk.glow, .white] : [Theme.Dusk.mint, .white],
+                         count: swish ? 26 : 16, radius: swish ? 64 : 50, dotSize: 2.6, zPosition: 3)
+            if swish { shakeWorld(1) }
             let top = cam.flat(Vec3(0, P.boardTop, P.boardZ)).y
             if swish {
-                popup("SWISH!", fill: HoopsArt.swishGold, outline: UIColor(hex: 0x8A4B00), size: 44, at: CGPoint(x: rimCenter.x, y: top + 8), rise: 28)
+                popup("Swish", color: Theme.Dusk.gold, size: 30, weight: .bold, at: CGPoint(x: rimCenter.x, y: top + 14), rise: 16, kern: 0.6)
                 if !quiet { run(.wait(forDuration: 0.09)) { [weak self] in self?.haptic(.rigid) } }
             } else {
-                let label = f.shot.boardHit && f.shot.rimHits == 0 ? "BANK!" : "NICE!"
-                popup(label, fill: UIColor(hex: 0x7FE7FF), outline: UIColor(hex: 0x0B4A8A), size: 36, at: CGPoint(x: rimCenter.x, y: top + 8), rise: 26)
+                let label = f.shot.boardHit && f.shot.rimHits == 0 ? "Bank shot" : "Nice"
+                popup(label, color: .white, size: 26, weight: .bold, at: CGPoint(x: rimCenter.x, y: top + 14), rise: 14, kern: 0.4)
             }
-            popup("+1", fill: .white, outline: UIColor(hex: 0x14A65A), size: 32, at: CGPoint(x: rimCenter.x, y: rimCenter.y + 34), rise: 44, delay: 0.1)
+            popup("+1", color: Theme.Dusk.mint, size: 22, weight: .bold, at: CGPoint(x: rimCenter.x, y: rimCenter.y + 36),
+                  rise: 24, delay: 0.1, digits: true)
         }
     }
 
@@ -786,39 +786,41 @@ final class HoopsStage: GameStage<HoopsRules> {
         let res = pp.results.last ?? R.miss
         if res == R.miss {
             if f.shot.rimHits == 0 && !f.shot.boardHit {
-                popup("AIRBALL", fill: UIColor(white: 0.9, alpha: 1), outline: UIColor(hex: 0x3A3A55), size: 28,
-                      at: CGPoint(x: area.midX, y: cam.pt(0, P.rimHeight + 0.3, P.rimZ).y), rise: 20)
+                popup("Air ball", color: UIColor(white: 1, alpha: 0.72), size: 18, weight: .semibold,
+                      at: CGPoint(x: area.midX, y: cam.pt(0, P.rimHeight + 0.3, P.rimZ).y), rise: 14)
             }
         } else {
             var streak = 0
             for r in pp.results.reversed() { if r == R.miss { break }; streak += 1 }
             if streak >= 3 {
-                popup(streak >= 5 ? "PERFECT!" : "ON FIRE!", fill: UIColor(hex: 0xFFB43A), outline: UIColor(hex: 0x9A1E00), size: 30,
-                      at: CGPoint(x: area.midX, y: area.minY + area.height * 0.34), rise: 24, delay: 0.25)
+                popup(streak >= 5 ? "Perfect" : "On fire", color: Theme.Dusk.gold, size: 20, weight: .semibold,
+                      at: CGPoint(x: area.midX, y: area.minY + area.height * 0.34), rise: 14, delay: 0.25, kern: 0.8)
             }
         }
     }
 
-    private func popup(_ text: String, fill: UIColor, outline: UIColor, size: CGFloat, at p: CGPoint, rise: CGFloat, delay: Double = 0) {
-        let tex = HoopsArt.popText(text, size: size, fill: fill, outline: outline)
+    /// Small elegant SF Pro popup: springs in, drifts up, fades.
+    private func popup(_ text: String, color: UIColor, size: CGFloat, weight: UIFont.Weight, at p: CGPoint, rise: CGFloat,
+                       delay: Double = 0, kern: CGFloat = 0, digits: Bool = false) {
+        let font = digits ? Theme.digits(size, weight) : Theme.pro(size, weight)
+        let tex = HoopsArt.text(text, font: font, color: color, kern: kern)
         let s = SKSpriteNode(texture: tex)
         s.size = tex.size()
         let half = s.size.width / 2 + 4
         s.position = CGPoint(x: max(area.minX + half, min(area.maxX - half, p.x)), y: p.y)
         s.zPosition = 5
-        s.setScale(0.2)
         s.alpha = 0
         fxLayer.addChild(s)
-        let pop = SKAction.sequence([.group([.fadeIn(withDuration: 0.08), .scale(to: 1.18, duration: 0.14)]), .scale(to: 1, duration: 0.1)])
-        let float = SKAction.moveBy(x: 0, y: rise, duration: 0.9)
+        let float = SKAction.moveBy(x: 0, y: rise, duration: 1.0)
         float.timingMode = .easeOut
         #if DEBUG
         if debugFreeze != nil {   // screenshots: popups stay up while a shot is frozen
-            s.run(.sequence([.wait(forDuration: delay), .group([pop, float])]))
+            s.run(.sequence([.wait(forDuration: delay), .group([Motion.popIn(duration: 0.45), float])]))
             return
         }
         #endif
-        s.run(.sequence([.wait(forDuration: delay), .group([pop, float, .sequence([.wait(forDuration: 0.65), .fadeOut(withDuration: 0.3)])]),
+        s.run(.sequence([.wait(forDuration: delay),
+                         .group([Motion.popIn(duration: 0.45), float, .sequence([.wait(forDuration: 0.75), .fadeOut(withDuration: 0.3)])]),
                          .removeFromParent()]))
     }
 
@@ -826,143 +828,134 @@ final class HoopsStage: GameStage<HoopsRules> {
         let tex = HoopsArt.glow()
         for _ in 0..<count {
             let s = SKSpriteNode(texture: tex)
-            s.size = CGSize(width: 7, height: 7)
+            s.size = CGSize(width: 5, height: 5)
             s.color = color
             s.colorBlendFactor = 1
             s.blendMode = .add
+            s.alpha = 0.85
             s.position = p
             s.zPosition = 2
             fxLayer.addChild(s)
-            let a = Double.random(in: 0...(2 * .pi)), d = CGFloat.random(in: 14...34)
-            let mv = SKAction.moveBy(x: CGFloat(cos(a)) * d, y: CGFloat(sin(a)) * d + 6, duration: 0.3)
+            let a = Double.random(in: 0...(2 * .pi)), d = CGFloat.random(in: 10...26)
+            let mv = SKAction.moveBy(x: CGFloat(cos(a)) * d, y: CGFloat(sin(a)) * d + 4, duration: 0.35)
             mv.timingMode = .easeOut
-            s.run(.sequence([.group([mv, .fadeOut(withDuration: 0.3), .scale(to: 0.3, duration: 0.3)]), .removeFromParent()]))
-        }
-    }
-
-    private func confetti(at p: CGPoint, count: Int) {
-        let tex = HoopsArt.confetti()
-        let colors = [HoopsArt.swishGold, UIColor(hex: 0xFF5FB4), UIColor(hex: 0x38B6FF), HoopsArt.makeGreen, UIColor(hex: 0xFF7A1A), .white]
-        for i in 0..<count {
-            let s = SKSpriteNode(texture: tex)
-            s.size = CGSize(width: 5, height: 9)
-            s.color = colors[i % colors.count]
-            s.colorBlendFactor = 1
-            s.position = p
-            s.zRotation = CGFloat.random(in: 0...6)
-            s.zPosition = 3
-            fxLayer.addChild(s)
-            let a = Double.random(in: 0.15...(.pi - 0.15)), v = CGFloat.random(in: 50...120)
-            let up = SKAction.moveBy(x: CGFloat(cos(a)) * v, y: CGFloat(sin(a)) * v * 0.8, duration: 0.35)
-            up.timingMode = .easeOut
-            let fall = SKAction.moveBy(x: CGFloat(cos(a)) * 12, y: -CGFloat.random(in: 60...110), duration: 0.7)
-            fall.timingMode = .easeIn
-            s.run(.sequence([.group([.sequence([up, fall]), .rotate(byAngle: CGFloat.random(in: -9...9), duration: 1.05),
-                                     .sequence([.wait(forDuration: 0.65), .fadeOut(withDuration: 0.4)])]), .removeFromParent()]))
+            s.run(.sequence([.group([mv, .fadeOut(withDuration: 0.35), .scale(to: 0.3, duration: 0.35)]), .removeFromParent()]))
         }
     }
 
     private func ringFlash(at p: CGPoint, gold: Bool) {
         let w = cam.scale(P.rimZ) * CGFloat(P.rimRadius * 2)
+        let color = gold ? Theme.Dusk.gold : Theme.Dusk.mint
         let s = SKSpriteNode(texture: HoopsArt.ring())
         s.size = CGSize(width: w * 1.1, height: w * 1.1 * HoopsCamera.rimAspect)
         s.position = p
-        s.color = gold ? HoopsArt.swishGold : HoopsArt.makeGreen
+        s.color = color
         s.colorBlendFactor = 1
-        s.blendMode = .add
+        s.alpha = 0.8
         s.zPosition = 1
         fxLayer.addChild(s)
-        s.run(.sequence([.group([.scale(to: 2.2, duration: 0.45), .fadeOut(withDuration: 0.45)]), .removeFromParent()]))
+        let grow = SKAction.scale(to: 1.9, duration: 0.5)
+        grow.timingMode = .easeOut
+        s.run(.sequence([.group([grow, .fadeOut(withDuration: 0.5)]), .removeFromParent()]))
         let g = SKSpriteNode(texture: HoopsArt.glow())
-        g.size = CGSize(width: w * 2.4, height: w * 1.4)
+        g.size = CGSize(width: w * 2.2, height: w * 1.2)
         g.position = CGPoint(x: p.x, y: p.y - w * 0.3)
-        g.color = gold ? HoopsArt.swishGold : .white
+        g.color = color
         g.colorBlendFactor = 1
         g.blendMode = .add
-        g.alpha = 0.6
+        g.alpha = 0.3
         g.zPosition = -1
         fxLayer.addChild(g)
         g.run(.sequence([.fadeOut(withDuration: 0.5), .removeFromParent()]))
     }
 
+    /// Streak trail: a soft warm comet tail behind the ball.
     private func emitFlame(at p: CGPoint, size: CGFloat, z: CGFloat) {
         let s = SKSpriteNode(texture: HoopsArt.glow())
-        s.size = CGSize(width: size * 1.1, height: size * 1.1)
-        s.position = CGPoint(x: p.x + CGFloat.random(in: -3...3), y: p.y - size * 0.15)
-        s.color = [UIColor(hex: 0xFF6A00), UIColor(hex: 0xFFB300), UIColor(hex: 0xFF3D00)].randomElement()!
+        s.size = CGSize(width: size * 0.8, height: size * 0.8)
+        s.position = CGPoint(x: p.x + CGFloat.random(in: -1.5...1.5), y: p.y)
+        s.color = [Theme.Dusk.gold, Theme.Dusk.glow, Theme.Dusk.coral].randomElement()!
         s.colorBlendFactor = 1
         s.blendMode = .add
-        s.alpha = 0.75
+        s.alpha = 0.4
         s.zPosition = z
         world.addChild(s)
-        s.run(.sequence([.group([.scale(to: 0.2, duration: 0.28), .fadeOut(withDuration: 0.28), .moveBy(x: 0, y: -size * 0.3, duration: 0.28)]),
-                         .removeFromParent()]))
+        s.run(.sequence([.group([.scale(to: 0.2, duration: 0.35), .fadeOut(withDuration: 0.35)]), .removeFromParent()]))
     }
 
     private func shakeWorld(_ amount: CGFloat) {
         world.removeAction(forKey: "shake")
         world.position = .zero
         var seq: [SKAction] = []
-        for i in 0..<5 {
-            let k = amount * CGFloat(5 - i) / 5
-            seq.append(.moveTo(x: i % 2 == 0 ? k : -k, duration: 0.035))
+        for i in 0..<4 {
+            let k = amount * CGFloat(4 - i) / 4
+            let m = SKAction.moveTo(y: i % 2 == 0 ? -k : k * 0.6, duration: 0.04)
+            m.timingMode = .easeInEaseOut
+            seq.append(m)
         }
-        seq.append(.moveTo(x: 0, duration: 0.03))
+        seq.append(.moveTo(y: 0, duration: 0.05))
         world.run(.sequence(seq), withKey: "shake")
     }
 
-    // MARK: Banners
+    // MARK: Banners (glass card, SF Pro)
 
     private func clearBanner() {
         banner.removeAllActions()
         banner.removeAllChildren()
     }
 
-    private func showBanner(_ title: String, _ subtitle: String?, color: UIColor, hold: Double?) {
+    private func showBanner(_ title: String, _ subtitle: String?, accent: UIColor, hold: Double?, digits: Bool = false) {
         clearBanner()
-        let tex = HoopsArt.popText(title, size: 40, fill: .white, outline: color.shade(-0.45))
-        let t = SKSpriteNode(texture: tex)
-        t.size = tex.size()
-        let ribbonH: CGFloat = subtitle == nil ? 64 : 88
-        let ribbonW = min(area.width - 24, max(250, tex.size().width + 30))
-        let ribbon = SKSpriteNode(texture: HoopsArt.pill(CGSize(width: ribbonW, height: ribbonH),
-                                                         color: color.withAlphaComponent(0.88), edge: UIColor(white: 1, alpha: 0.55)))
-        ribbon.size = CGSize(width: ribbonW, height: ribbonH)
-        ribbon.position = CGPoint(x: 0, y: subtitle == nil ? 0 : -8)
-        ribbon.zPosition = 0
-        banner.addChild(ribbon)
-        t.position = CGPoint(x: 0, y: subtitle == nil ? 0 : 6)
+        let titleTex = HoopsArt.text(title, font: digits ? Theme.digits(34, .heavy) : Theme.pro(26, .bold), color: .white, shadow: false)
+        let t = SKSpriteNode(texture: titleTex)
+        t.size = titleTex.size()
+        var subNode: SKSpriteNode?
+        if let subtitle {
+            let sub = HoopsArt.text(subtitle, font: Theme.pro(13, .semibold), color: UIColor(white: 1, alpha: 0.7), shadow: false)
+            subNode = SKSpriteNode(texture: sub)
+            subNode?.size = sub.size()
+        }
+        let contentW = max(t.size.width, (subNode?.size.width ?? 0) + 16)
+        let cardW = min(area.width - 32, max(220, contentW + 40))
+        let cardH: CGFloat = subNode == nil ? 64 : 84
+        let card = SKSpriteNode(texture: HoopsArt.glass(CGSize(width: cardW, height: cardH), radius: 20,
+                                                        fill: Theme.Dusk.ink.withAlphaComponent(0.6)))
+        card.size = CGSize(width: cardW, height: cardH)
+        card.zPosition = 0
+        banner.addChild(card)
+        t.position = CGPoint(x: 0, y: subNode == nil ? 0 : 10)
         t.zPosition = 1
         banner.addChild(t)
-        if let subtitle {
-            let l = SKLabelNode(text: subtitle)
-            l.fontName = Theme.skFontName(.heavy)
-            l.fontSize = 15
-            l.fontColor = UIColor(white: 1, alpha: 0.95)
-            l.verticalAlignmentMode = .center
-            l.position = CGPoint(x: 0, y: -30)
-            l.zPosition = 2
-            banner.addChild(l)
+        if let sub = subNode {
+            sub.position = CGPoint(x: 8, y: -20)
+            sub.zPosition = 1
+            banner.addChild(sub)
+            let dot = SKShapeNode(circleOfRadius: 3.5)
+            dot.fillColor = accent
+            dot.strokeColor = .clear
+            dot.position = CGPoint(x: sub.position.x - sub.size.width / 2 - 2, y: sub.position.y)
+            dot.zPosition = 1
+            banner.addChild(dot)
         }
-        banner.setScale(0.4)
         banner.alpha = 0
-        let appear = SKAction.group([.fadeIn(withDuration: 0.12), .sequence([.scale(to: 1.08, duration: 0.14), .scale(to: 1, duration: 0.08)])])
-        if let hold {
-            banner.run(.sequence([appear, .wait(forDuration: hold), .group([.fadeOut(withDuration: 0.25), .scale(to: 0.85, duration: 0.25)])]))
-        } else {
-            banner.run(appear)
-        }
+        banner.position.y = bannerY - 10
+        let appear = SKAction.group([Motion.popIn(duration: 0.5), Motion.springMove(to: CGPoint(x: area.midX, y: bannerY), duration: 0.6, damping: 0.8)])
+        let exit = SKAction.group([.fadeOut(withDuration: 0.2), .scale(to: 0.98, duration: 0.2)])
+        banner.run(hold.map { .sequence([appear, .wait(forDuration: $0), exit]) } ?? appear)
     }
+
+    private var bannerY: CGFloat { area.minY + area.height * 0.40 }
 
     private func showRoundBanner(_ s: R.State) {
         let name = playerNames.indices.contains(s.shooter) ? playerNames[s.shooter] : "Player \(s.shooter + 1)"
         let who = s.shooter == localSeat ? "Your shot" : "\(name) shooting"
+        let accent = color(for: s.shooter)
         if R.isOvertime(round: s.round) {
-            showBanner("OVERTIME \(s.round - R.regulationRounds)", "\(who) • 3 balls • moving hoop", color: Theme.danger, hold: 1.0)
+            showBanner("Overtime \(s.round - R.regulationRounds)", "\(who) · 3 balls · moving hoop", accent: accent, hold: 1.0)
         } else if R.isMoving(round: s.round) {
-            showBanner("ROUND 2", "\(who) • the hoop moves!", color: UIColor(hex: 0x7A3CFF), hold: 1.0)
+            showBanner("Round 2", "\(who) · the hoop moves", accent: accent, hold: 1.0)
         } else {
-            showBanner("ROUND 1", "\(who) • 5 balls", color: color(for: s.shooter).shade(-0.15), hold: 0.9)
+            showBanner("Round 1", "\(who) · 5 balls", accent: accent, hold: 0.9)
         }
     }
 
@@ -971,15 +964,15 @@ final class HoopsStage: GameStage<HoopsRules> {
         let swishes = results.filter { $0 == R.swish }.count
         let word: String
         switch Double(made) / Double(max(1, total)) {
-        case 1: word = "PERFECT!"
-        case 0.79...: word = "HOT HAND!"
-        case 0.59...: word = "NICE SHOOTING"
-        case 0.39...: word = "NOT BAD"
-        case 0.01...: word = "TOUGH ROUND"
-        default: word = "ICE COLD"
+        case 1: word = "Perfect"
+        case 0.79...: word = "Hot hand"
+        case 0.59...: word = "Nice shooting"
+        case 0.39...: word = "Not bad"
+        case 0.01...: word = "Tough round"
+        default: word = "Ice cold"
         }
-        let sub = swishes > 0 ? "\(word) • \(swishes) swish\(swishes == 1 ? "" : "es")" : word
-        showBanner("\(made) / \(total)", sub, color: color(for: seat).shade(-0.2), hold: 1.8)
+        let sub = swishes > 0 ? "\(word) · \(swishes) swish\(swishes == 1 ? "" : "es")" : word
+        showBanner("\(made) / \(total)", sub, accent: color(for: seat), hold: 1.8, digits: true)
     }
 
     // MARK: Replay ghost (the friend's flick)
@@ -993,14 +986,14 @@ final class HoopsStage: GameStage<HoopsRules> {
         let v = CGPoint(x: raw.x / rawLen * len, y: raw.y / rawLen * len)
         let start = CGPoint(x: restPoint.x, y: restPoint.y - restSize * 0.2)
         let dot = SKSpriteNode(texture: HoopsArt.glow())
-        dot.size = CGSize(width: 30, height: 30)
-        dot.alpha = 0.85
+        dot.size = CGSize(width: 22, height: 22)
+        dot.alpha = 0.7
         dot.position = start
         dot.zPosition = Z.ballFront + 1
         world.addChild(dot)
         let line = SKShapeNode()
-        line.strokeColor = UIColor(white: 1, alpha: 0.45)
-        line.lineWidth = 5
+        line.strokeColor = UIColor(white: 1, alpha: 0.32)
+        line.lineWidth = 3
         line.lineCap = .round
         line.zPosition = Z.ballFront - 2
         world.addChild(line)
@@ -1150,7 +1143,8 @@ final class HoopsStage: GameStage<HoopsRules> {
         if nudge {
             hintLabel.isHidden = false
             hintLabel.removeAllActions()
-            hintLabel.run(.sequence([.scale(to: 1.25, duration: 0.1), .scale(to: 1, duration: 0.15)]))
+            hintLabel.setScale(1.12)
+            hintLabel.run(Motion.springScale(to: 1, duration: 0.45, damping: 0.5))
         }
         updateHint()
     }
