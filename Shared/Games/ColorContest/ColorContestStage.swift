@@ -284,7 +284,12 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private var bigCenter: CGPoint { CGPoint(x: area.midX, y: headerY - 26 - 12 - bigSide / 2) }
     private var counterY: CGFloat { bigCenter.y - bigSide / 2 - 12 - 34 }
     private var smallSide: CGFloat { max(110, min((area.width - 40 - 14) / 2 - 16, bigSide * 0.8)) }
-    private var revealY: CGFloat { headerY - 34 - (smallSide + 16) / 2 }
+    /// Reveal composition (cards + labels + result, ~cardOuter + 150 tall) centered between header and panel zone.
+    private var revealY: CGFloat {
+        let outer = smallSide * 1.074, top = headerY - 26, bottom = panelTop + 8
+        let slack = max(0, (top - bottom) - (outer + 150))
+        return top - slack * 0.4 - outer / 2
+    }
     private var leftX: CGFloat { area.midX - (smallSide + 16) / 2 - 7 }
     private var rightX: CGFloat { area.midX + (smallSide + 16) / 2 + 7 }
     private var buttonY: CGFloat { area.minY + 46 }
@@ -338,12 +343,14 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         track.strokeColor = UIColor(white: 1, alpha: 0.12)
         track.lineWidth = 3
         track.fillColor = .clear
+        track.zPosition = 1
         group.addChild(track)
         let r = SKShapeNode()
         r.strokeColor = UIColor(white: 1, alpha: 0.92)
         r.lineWidth = 3
         r.lineCap = .round
         r.fillColor = .clear
+        r.zPosition = 1
         group.addChild(r)
         ring = r
         ringRadius = ringR
@@ -352,6 +359,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         let dark = ColorContestArt.luminance(sw.hex) > 0.55
         let secs = ColorContestLabel("\(R.roundSeconds)s", font: Theme.digits(min(30, d * 0.17), .semibold),
                                      color: dark ? Theme.Dusk.ink.withAlphaComponent(0.75) : UIColor(white: 1, alpha: 0.92))
+        secs.zPosition = 2
         group.addChild(secs)
         secondsLabel = secs
 
@@ -395,8 +403,10 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         dotNode.fillColor = dot
         dotNode.strokeColor = .clear
         dotNode.position = CGPoint(x: -w / 2 + 17, y: 0)
+        dotNode.zPosition = 1
         node.addChild(dotNode)
         label.position = CGPoint(x: 8, y: 0)
+        label.zPosition = 1
         node.addChild(label)
         return node
     }
@@ -486,6 +496,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         b.position = CGPoint(x: area.midX, y: buttonY)
         b.zPosition = 20
         let l = ColorContestLabel(title, font: Theme.pro(17, .semibold), color: primary ? Theme.Dusk.ink : .white)
+        l.zPosition = 1
         b.addChild(l)
         content.addChild(b)
         appear(b, delay: 0.05, duration: 0.45, rise: 12)
@@ -694,21 +705,24 @@ final class ColorContestStage: GameStage<ColorContestRules> {
                 let lift = (s.luma - 0.5) * 0.18
                 end.append(target.mix(lift >= 0 ? ColorContestRGB(gray: 1) : ColorContestRGB(gray: 0), abs(lift)))
             } else {
-                end.append(ColorContestRGB(gray: 0.16 + 0.32 * s.luma).mix(ColorContestRGB(hex: 0x5B4677), 0.18))
+                end.append(ColorContestRGB(gray: 0.22 + 0.36 * s.luma).mix(ColorContestRGB(hex: 0x5B4677), 0.16))
             }
         }
         let grid = ColorContestDotGrid(side: side, start: start, end: end, matched: sealed || noPhoto ? Array(repeating: false, count: R.cellCount) : bits)
         let card = Card(grid: grid, side: side)
-        let pad: CGFloat = 12
-        let bg = SKSpriteNode(texture: ColorContestArt.card(size: CGSize(width: side + pad * 2, height: side + pad * 2), radius: 24))
+        // Padding/radius proportional to the side so a scaled-down big card matches a small one exactly.
+        let pad = (side * 0.037).rounded(), radius = (side * 0.075).rounded()
+        let bg = SKSpriteNode(texture: ColorContestArt.card(size: CGSize(width: side + pad * 2, height: side + pad * 2), radius: radius))
         bg.size = CGSize(width: side + pad * 2, height: side + pad * 2)
         card.node.addChild(bg)
         if let img = analysis?.square {
-            let p = SKSpriteNode(texture: ColorContestArt.photo(img, side: side, radius: 14))
+            let p = SKSpriteNode(texture: ColorContestArt.photo(img, side: side, radius: radius - pad * 0.6))
             p.size = CGSize(width: side, height: side)
+            p.zPosition = 1
             card.node.addChild(p)
             card.photo = p
         }
+        grid.zPosition = 2
         card.node.addChild(grid)
         return card
     }
@@ -716,18 +730,15 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private func addHeader(_ sw: ColorContestSwatch, round: Int) {
         let node = SKNode()
         node.position = CGPoint(x: area.midX, y: headerY)
-        let caps = ColorContestLabel.caps(R.roundTitle(round), size: 11, alpha: 0.55)
-        caps.position = CGPoint(x: 0, y: 13)
-        node.addChild(caps)
         let name = ColorContestLabel(sw.name, font: Theme.pro(17, .semibold))
         let hex = ColorContestLabel(sw.hexString, font: Theme.mono(13, .medium), color: UIColor(white: 1, alpha: 0.5))
         let d: CGFloat = 14, gap: CGFloat = 8
         let total = d + gap + name.frame.width + 10 + hex.frame.width
         let disc = SKSpriteNode(texture: ColorContestArt.disc(sw.hex, side: 28))
         disc.size = CGSize(width: d, height: d)
-        disc.position = CGPoint(x: -total / 2 + d / 2, y: -9)
-        name.position = CGPoint(x: -total / 2 + d + gap + name.frame.width / 2, y: -9)
-        hex.position = CGPoint(x: total / 2 - hex.frame.width / 2, y: -9)
+        disc.position = CGPoint(x: -total / 2 + d / 2, y: 0)
+        name.position = CGPoint(x: -total / 2 + d + gap + name.frame.width / 2, y: 0)
+        hex.position = CGPoint(x: total / 2 - hex.frame.width / 2, y: 0)
         node.addChild(disc)
         node.addChild(name)
         node.addChild(hex)
@@ -951,9 +962,11 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         card.grid.shimmer(-1)
         let glowNode = SKSpriteNode(texture: ColorContestArt.glow(sw.hex, side: 256, strength: 0.6))
         glowNode.size = CGSize(width: bigSide * 0.7, height: bigSide * 0.7)
+        glowNode.zPosition = 3
         card.node.addChild(glowNode)
         let glyph = SKSpriteNode(texture: ColorContestArt.photoGlyph(side: 64))
         glyph.size = CGSize(width: 64, height: 51)
+        glyph.zPosition = 4
         card.node.addChild(glyph)
         popIn(card.node, delay: 0.05, duration: 0.6, from: 0.94)
         tween(0.3, 2.2) { p in card.grid.shimmer(-0.2 + p * 1.6) }
@@ -1037,6 +1050,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         let card = SKSpriteNode(texture: ColorContestArt.card(size: CGSize(width: w, height: h), radius: 22))
         card.size = CGSize(width: w, height: h)
         card.position = CGPoint(x: area.midX, y: cardTop - h / 2)
+        card.zPosition = -1
         content.addChild(card)
         let colMe = area.midX + w / 2 - 128, colFr = area.midX + w / 2 - 50
         let hMe = ColorContestLabel.caps("You", size: 10, alpha: 0.5)

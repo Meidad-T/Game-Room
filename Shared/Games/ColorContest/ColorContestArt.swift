@@ -213,8 +213,8 @@ final class ColorContestDotGrid: SKNode {
             } else {
                 let e = 1 - (1 - p) * (1 - p)
                 s.color = start[i].mix(end[i], e).ui
-                s.setScale(baseScale * (1 - 0.34 * e))
-                s.alpha = 1 - 0.35 * e
+                s.setScale(baseScale * (1 - 0.3 * e))
+                s.alpha = 1 - 0.3 * e
             }
             if p >= 1 { settled[i] = true }
         }
