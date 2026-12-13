@@ -186,6 +186,9 @@ enum HoopsArt {
             // 3. Park trees, then the dark ground beyond the fence.
             trees(ctx, rect, baseline: hy + u * 0.34, height: u * 0.62, color: treeColor, seed: 0x7EE5, density: 1.3)
             FlatArt.hills(ctx, rect, baseline: hy + u * 0.52, amplitude: u * 0.06, color: Theme.Dusk.nearHill, seed: 0x6E, bumps: 2)
+            GameArt.linearGradient(ctx, in: CGRect(x: 0, y: hy + u * 0.4, width: W, height: fenceBase - hy - u * 0.4),
+                                   colors: [Theme.Dusk.mist.withAlphaComponent(0.16), Theme.Dusk.mist.withAlphaComponent(0)],
+                                   start: CGPoint(x: 0, y: hy + u * 0.4), end: CGPoint(x: 0, y: fenceBase))
 
             // 4. Court lights: slim poles behind the fence, warm lamp heads with a soft glow.
             let ls = cam.scale(lampZ)
@@ -330,13 +333,14 @@ enum HoopsArt {
             ctx.fillPath(using: .winding)
             x += w * CGFloat(0.5 + 0.55 * rng.next()) / max(0.3, density)
         }
-        ctx.fill(CGRect(x: rect.minX, y: baseline - 1, width: rect.width, height: rect.maxY - baseline + 1))
+        // Dense undergrowth: no sky gaps between the trunks.
+        ctx.fill(CGRect(x: rect.minX, y: baseline - height * 0.3, width: rect.width, height: rect.maxY - baseline + height * 0.3))
     }
 
     // MARK: Hoop parts (drawn at hoopX = 0; the stage shifts them)
 
     /// The board stands on one slim pole behind the baseline (it slides along a floor track on moving rounds).
-    static let poleZ = P.boardZ + 0.75
+    static let poleZ = baselineZ + 0.45
     static let poleTop = P.boardBottom + 0.3
 
     static func supportBox(_ cam: HoopsCamera) -> CGRect {
@@ -419,7 +423,7 @@ enum HoopsArt {
             let frame = max(3, s * 0.045)
             let inner = rect.insetBy(dx: frame / 2, dy: frame / 2)
             ctx.addPath(UIBezierPath(roundedRect: inner, cornerRadius: corner).cgPath)
-            ctx.setFillColor(UIColor(hex: 0xE6E2F2, alpha: 0.2).cgColor)
+            ctx.setFillColor(UIColor(hex: 0xE6E2F2, alpha: 0.28).cgColor)
             ctx.fillPath()
             ctx.addPath(UIBezierPath(roundedRect: inner, cornerRadius: corner).cgPath)
             ctx.setStrokeColor(boardWhite.cgColor)

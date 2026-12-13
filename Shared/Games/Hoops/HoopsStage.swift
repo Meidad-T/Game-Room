@@ -744,8 +744,9 @@ final class HoopsStage: GameStage<HoopsRules> {
             rippleTime = 0
             sparks(at: cam.project(e.position), color: Theme.Dusk.glow, count: 6)
             if !f.shot.made, f.shot.events.firstIndex(where: { $0.kind == .rim }) == f.nextEvent {
-                popup("Clank", color: UIColor(white: 1, alpha: 0.72), size: 17, weight: .semibold,
-                      at: CGPoint(x: rimCenter.x, y: rimCenter.y + 44), rise: 18)
+                let rimHalfW = cam.scale(P.rimZ) * CGFloat(P.rimRadius)
+                popup("Clank", color: UIColor(white: 1, alpha: 0.75), size: 17, weight: .semibold,
+                      at: CGPoint(x: rimCenter.x - rimHalfW - 36, y: rimCenter.y - 30), rise: 14)
             }
             if e.strength > 3 { shakeWorld(1.2) }
         case .board:
@@ -773,8 +774,10 @@ final class HoopsStage: GameStage<HoopsRules> {
                 let label = f.shot.boardHit && f.shot.rimHits == 0 ? "Bank shot" : "Nice"
                 popup(label, color: .white, size: 26, weight: .bold, at: CGPoint(x: rimCenter.x, y: top + 14), rise: 14, kern: 0.4)
             }
-            popup("+1", color: Theme.Dusk.mint, size: 22, weight: .bold, at: CGPoint(x: rimCenter.x, y: rimCenter.y + 36),
-                  rise: 24, delay: 0.1, digits: true)
+            // "+1" beside the net, over the dark tree line (readable, clear of the board's target square).
+            let rimHalfW = cam.scale(P.rimZ) * CGFloat(P.rimRadius)
+            popup("+1", color: Theme.Dusk.mint, size: 22, weight: .bold, at: CGPoint(x: rimCenter.x + rimHalfW + 30, y: rimCenter.y - 34),
+                  rise: 16, delay: 0.1, digits: true)
         }
     }
 
@@ -786,8 +789,8 @@ final class HoopsStage: GameStage<HoopsRules> {
         let res = pp.results.last ?? R.miss
         if res == R.miss {
             if f.shot.rimHits == 0 && !f.shot.boardHit {
-                popup("Air ball", color: UIColor(white: 1, alpha: 0.72), size: 18, weight: .semibold,
-                      at: CGPoint(x: area.midX, y: cam.pt(0, P.rimHeight + 0.3, P.rimZ).y), rise: 14)
+                popup("Air ball", color: UIColor(white: 1, alpha: 0.75), size: 18, weight: .semibold,
+                      at: CGPoint(x: area.midX, y: cam.pt(0, P.rimHeight - P.netDepth - 0.3, P.rimZ).y), rise: 14)
             }
         } else {
             var streak = 0
