@@ -27,6 +27,20 @@ id `cup-pong`, rulesVersion 1, category .sports. Files: `CupPongRules` (state/mo
   "Rack cleared" burst on win. Pips in a glass tray. Haptics on release/rim/wall/make/win.
 - Rack switch: the table shows the rack being thrown at (thrower's view). Turn change -> cups fade, new rack springs in.
 
+## Done (polish pass)
+- Pines in `treeLine` are 3 stacked tiers on a short trunk (calmer than one triangle). Dropped the transverse
+  mid-table line (it hugged the bottom edge on tall phones). Removed unused `softGlow`.
+- Idle ambience: 8 fireflies (`CupPongArt.firefly`, cached 24 pt texture) drift + pulse over the lawn on both sides
+  of the table, never over the rack. Built once per layout (no per-frame textures anywhere).
+- "Flick up to throw" shows only until the local player's first throw on this stage.
+- Made cup: the ball fades out first (0.12 + 0.2 s), then at 0.3 s the cup's mouth + body move into an
+  `SKEffectNode` and sink/fade as ONE flat shape (before, the half-faded body showed the rim behind it).
+- One pill per make: "N cups left", plus " · Re-rack" at 3 / 2 / 1 left (the separate "Re-rack" pill is gone;
+  the slide + light haptic still happen at the end of the throw).
+- Status "Last turn • Ball b of 3" now for BOTH seats' final turn (was seat 1 only). Test extended.
+- Verified: idle / flight / make / re-rack / turn change / bot replays at 402x874, `-cupArea 375x520` and
+  `375x430` (shorter iMessage view; rack + hint still fit). Final sheet: `re/shots/cups_final.jpg`.
+
 ## DEBUG flags (Lab)
 - `-cupDemo flick` throws every ready ball through FlickTracker + shoot. `-cupDemoSlot 5` aims at a slot (default
   cycles the standing cups), or raw `-cupDemoSx 0.02 -cupDemoSy 0.30 -cupDemoMs 120` (scene heights).
