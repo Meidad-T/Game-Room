@@ -20,7 +20,7 @@ final class HoopsGame: NSObject, GamePlugin {
         ctx.restoreGState()
 
         // Backboard: white frame, faint panel, thin target square.
-        let board = CGRect(x: rect.minX + w * 0.16, y: rect.minY + h * 0.13, width: w * 0.68, height: h * 0.4)
+        let board = CGRect(x: rect.minX + w * 0.15, y: rect.minY + h * 0.15, width: w * 0.7, height: h * 0.4)
         let frame = w * 0.035
         let inner = board.insetBy(dx: frame / 2, dy: frame / 2)
         ctx.addPath(UIBezierPath(roundedRect: inner, cornerRadius: w * 0.03).cgPath)
@@ -62,8 +62,8 @@ final class HoopsGame: NSObject, GamePlugin {
         ctx.addPath(back.cgPath)
         ctx.strokePath()
 
-        let ballR = w * 0.2
-        drawBall(ctx, center: CGPoint(x: rect.midX + w * 0.01, y: rimY - ballR * 0.62), radius: ballR)
+        let ballR = w * 0.165
+        drawBall(ctx, center: CGPoint(x: rect.midX + w * 0.015, y: rimY - ballR * 0.55), radius: ballR)
 
         let front = UIBezierPath()
         front.addArc(withCenter: .zero, radius: 1, startAngle: 0, endAngle: .pi, clockwise: true)

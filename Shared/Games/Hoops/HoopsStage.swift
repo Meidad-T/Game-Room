@@ -270,7 +270,9 @@ final class HoopsStage: GameStage<HoopsRules> {
         for (i, c) in chevrons.enumerated() { c.position = CGPoint(x: 0, y: 18 + CGFloat(i) * 12) }
         hint.position = CGPoint(x: rest.x, y: rest.y + restSize * 0.5)
         // Above the chevrons (below the ball there is only the pip tray).
-        hintLabel.position = CGPoint(x: 0, y: 18 + 2 * 12 + 22)
+        // Keep the label clear of the floor track (moving rounds) that runs behind the ball.
+        let trackY = cam.flat(Vec3(0, 0, HoopsArt.poleZ)).y
+        hintLabel.position = CGPoint(x: 0, y: max(18 + 2 * 12 + 22, trackY + 16 - hint.position.y))
         banner.position = CGPoint(x: area.midX, y: area.minY + area.height * 0.40)
         placeHoop(hoopX)
         placeRestBall()
