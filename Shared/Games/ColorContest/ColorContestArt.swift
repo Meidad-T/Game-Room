@@ -128,6 +128,12 @@ final class ColorContestLabel: SKLabelNode {
         attributedText = NSAttributedString(string: string, attributes: [.font: uiFont, .foregroundColor: uiColor, .kern: kern])
     }
 
+    /// Shrinks the label (never grows it) so it is at most `maxWidth` wide (long names on small phones).
+    func fit(_ maxWidth: CGFloat) {
+        let w = frame.width / max(0.01, xScale)
+        setScale(w > maxWidth && w > 0 ? maxWidth / w : 1)
+    }
+
     /// Small uppercase tracked label (DESIGN §3).
     static func caps(_ text: String, size: CGFloat = 12, alpha: CGFloat = 0.7) -> ColorContestLabel {
         ColorContestLabel(text.uppercased(), font: Theme.pro(size, .semibold), color: UIColor(white: 1, alpha: alpha), kern: size * 0.14)

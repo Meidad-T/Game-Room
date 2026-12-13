@@ -174,6 +174,40 @@ final class ColorContestTests: XCTestCase {
         XCTAssertLessThan(report.longestURL, 4500)
     }
 
+    func testCounterEndsOnTheExactScore() {
+        var rng = SeededRandom(raw: 11)
+        for cells in [0, 1, 381, 1024] {
+            var bits = (0..<R.cellCount).map { $0 < cells }
+            rng.shuffle(&bits)
+            let gray = Array(repeating: ColorContestRGB(gray: 0.5), count: R.cellCount)
+            let grid = ColorContestDotGrid(side: 200, start: gray, end: gray, matched: bits)
+            XCTAssertEqual(grid.litCount(at: 0, transition: 0.16), 0)
+            XCTAssertEqual(grid.litCount(at: 1.0 + 0.16, transition: 0.16), cells)
+            // Monotonic.
+            var last = 0
+            for k in 0...40 {
+                let n = grid.litCount(at: Double(k) / 34, transition: 0.16)
+                XCTAssertGreaterThanOrEqual(n, last)
+                last = n
+            }
+        }
+    }
+
+    func testPhotoThumbnailIsDownsampled() throws {
+        let big = UIGraphicsImageRenderer(size: CGSize(width: 4032, height: 3024), format: {
+            let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f
+        }()).image { r in
+            r.cgContext.setFillColor(UIColor(hex: 0x7DB9E8).cgColor)
+            r.cgContext.fill(CGRect(x: 0, y: 0, width: 4032, height: 3024))
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cc-thumb-test.jpg")
+        try XCTUnwrap(big.jpegData(compressionQuality: 0.8)).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let thumb = try XCTUnwrap(ColorContestPickerCoordinator.thumbnail(url, maxPixel: 1024))
+        XCTAssertLessThanOrEqual(max(thumb.size.width, thumb.size.height) * thumb.scale, 1024)
+        XCTAssertGreaterThan(score(thumb, "Sky Blue"), 95)
+    }
+
     // MARK: Analyzer
 
     private func solid(_ hex: UInt32, size: CGSize = CGSize(width: 300, height: 400)) -> UIImage {

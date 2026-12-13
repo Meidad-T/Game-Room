@@ -439,6 +439,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
 
         // Name + hex ride along with the hero when the picker sheet is up.
         let name = ColorContestLabel(sw.name, font: Theme.pro(30, .bold))
+        name.fit(area.width - 48)
         name.position = CGPoint(x: 0, y: -ringR - 26 - 17)
         group.addChild(name)
         let hex = ColorContestLabel(sw.hexString, font: Theme.mono(15, .medium), color: UIColor(white: 1, alpha: 0.5), kern: 0.5)
@@ -852,6 +853,10 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         content.speed = 1
         let round = R.order[before.step].round
         let both = after.rounds[round].picks.allSatisfy { $0 != nil }
+        if seat == viewer, localSeat != nil {
+            // However the move was made (picker, time-out, Lab bot), this round's clock is done.
+            Self.storeStart("\(before.seed).\(round).\(seat)", nil)
+        }
         if seat == viewer {
             let a = (!isReplay && cachedMove == move) ? cached : nil
             playAnalysis(move, round: round, state: after, analysis: a) { [weak self] card, counter, caption in
@@ -984,8 +989,10 @@ final class ColorContestStage: GameStage<ColorContestRules> {
 
         let labelY = revealY - (small + 24) / 2 - 18
         let myName = ColorContestLabel.caps("You", size: 11, alpha: 0.6)
+        myName.fit(small)
         myName.position = CGPoint(x: leftX, y: labelY)
         let theirName = ColorContestLabel.caps(friendName, size: 11, alpha: 0.6)
+        theirName.fit(small)
         theirName.position = CGPoint(x: rightX, y: labelY)
         let myPct = ColorContestLabel(Self.pctText(R.percent(mine.cells)), font: Theme.digits(26, .bold))
         myPct.position = CGPoint(x: leftX, y: labelY - 26)
@@ -1014,6 +1021,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         let winner: Seat? = mine.cells == theirs.cells ? nil : (mine.cells > theirs.cells ? me : friend)
         if let w = winner { title = w == me ? "You take the round" : "\(friendName) takes the round" } else { title = "Tie — no point" }
         let result = ColorContestLabel(title, font: Theme.pro(24, .bold))
+        result.fit(area.width - 40)
         result.position = CGPoint(x: area.midX, y: resultY)
         let sub = ColorContestLabel.caps(winner == nil ? "Same score" : "+1 point", size: 11, alpha: 0.55)
         sub.position = CGPoint(x: area.midX, y: resultY - 26)
@@ -1072,6 +1080,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         tween(0.3, 2.2) { p in card.grid.shimmer(-0.2 + p * 1.6) }
 
         let title = ColorContestLabel("\(friendName) picked their photo", font: Theme.pro(22, .bold))
+        title.fit(area.width - 40)
         title.position = CGPoint(x: area.midX, y: counterY + 4)
         let sub = ColorContestLabel("Your turn — same color, no peeking", font: Theme.pro(15, .regular), color: UIColor(white: 1, alpha: 0.7))
         sub.position = CGPoint(x: area.midX, y: counterY - 26)
@@ -1126,27 +1135,45 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         screen = .final
         let me = viewer, friend = 1 - viewer
         let rounds = R.completedRounds(state)
+        // Compact metrics when the area is short (iPhone SE / Messages): the result panel covers panelZone.
         let top = area.maxY - 18
+        let rowsN = CGFloat(max(1, rounds.count))
+        let roomy = (top - 116) - (panelTop + 8) >= rowsN * 60 + 44
+        let scoreDrop: CGFloat = roomy ? 50 : 44, labelDrop: CGFloat = roomy ? 90 : 80, cardDrop: CGFloat = roomy ? 116 : 102
         let caps = ColorContestLabel.caps("Final score", size: 12)
         caps.position = CGPoint(x: area.midX, y: top - 6)
         content.addChild(caps)
-        let score = ColorContestLabel("\(state.points[me])  –  \(state.points[friend])", font: Theme.digits(54, .heavy))
-        score.position = CGPoint(x: area.midX, y: top - 50)
+        // Two numbers with their names right under them (dash centered between).
+        let gap: CGFloat = 70
+        let score = SKNode()
+        score.position = CGPoint(x: area.midX, y: top - scoreDrop)
         content.addChild(score)
+        let mine = ColorContestLabel("\(state.points[me])", font: Theme.digits(roomy ? 54 : 48, .heavy))
+        mine.position = CGPoint(x: -gap, y: 0)
+        let theirs = ColorContestLabel("\(state.points[friend])", font: Theme.digits(roomy ? 54 : 48, .heavy))
+        theirs.position = CGPoint(x: gap, y: 0)
+        let dash = ColorContestLabel("–", font: Theme.pro(roomy ? 40 : 36, .semibold), color: UIColor(white: 1, alpha: 0.35))
+        dash.position = CGPoint(x: 0, y: 2)
+        for n in [mine, theirs, dash] { score.addChild(n) }
+        if case .win(let w)? = state.result {
+            (w == me ? theirs : mine).uiColor = UIColor(white: 1, alpha: 0.55)
+        }
         let youL = ColorContestLabel.caps("You", size: 11, alpha: 0.55)
-        youL.position = CGPoint(x: area.midX - 52, y: top - 88)
+        youL.position = CGPoint(x: area.midX - gap, y: top - labelDrop)
         let frL = ColorContestLabel.caps(friendName, size: 11, alpha: 0.55)
-        frL.position = CGPoint(x: area.midX + 52, y: top - 88)
+        frL.fit(gap * 2 - 24)
+        frL.position = CGPoint(x: area.midX + gap, y: top - labelDrop)
         content.addChild(youL)
         content.addChild(frL)
         let winHex = state.rounds[rounds.last ?? 0].color
         setAmbient(state.result == .win(me) ? 0xFFD27A : R.palette[max(0, min(R.palette.count - 1, winHex))].hex,
-                   at: CGPoint(x: area.midX, y: top - 50), side: area.width * 1.3, alpha: 0.45)
+                   at: CGPoint(x: area.midX, y: top - scoreDrop), side: area.width * 1.3, alpha: 0.45)
 
         let w = min(area.width - 40, 380)
-        let rowH: CGFloat = 60
-        let h = CGFloat(max(1, rounds.count)) * rowH + 44
-        let cardTop = top - 116
+        let cardTop = top - cardDrop
+        let rowH: CGFloat = roomy ? 60 : max(46, min(60, ((cardTop - (panelTop + 6)) - 40) / rowsN))
+        let headH: CGFloat = roomy ? 44 : 38
+        let h = rowsN * rowH + headH
         let card = SKSpriteNode(texture: ColorContestArt.card(size: CGSize(width: w, height: h), radius: 22))
         card.size = CGSize(width: w, height: h)
         card.position = CGPoint(x: area.midX, y: cardTop - h / 2)
@@ -1154,13 +1181,14 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         content.addChild(card)
         let colMe = area.midX + w / 2 - 128, colFr = area.midX + w / 2 - 50
         let hMe = ColorContestLabel.caps("You", size: 10, alpha: 0.5)
-        hMe.position = CGPoint(x: colMe, y: cardTop - 20)
-        let hFr = ColorContestLabel.caps(friendName.count > 9 ? "Friend" : friendName, size: 10, alpha: 0.5)
-        hFr.position = CGPoint(x: colFr, y: cardTop - 20)
+        hMe.position = CGPoint(x: colMe, y: cardTop - headH * 0.45)
+        let hFr = ColorContestLabel.caps(friendName, size: 10, alpha: 0.5)
+        hFr.fit(80)
+        hFr.position = CGPoint(x: colFr, y: cardTop - headH * 0.45)
         content.addChild(hMe)
         content.addChild(hFr)
         for (i, r) in rounds.enumerated() {
-            let y = cardTop - 44 - rowH * (CGFloat(i) + 0.5) + 8
+            let y = cardTop - headH - rowH * (CGFloat(i) + 0.5) + 8
             let sw = R.swatch(state, round: r)
             let disc = SKSpriteNode(texture: ColorContestArt.disc(sw.hex, side: 60))
             disc.size = CGSize(width: 30, height: 30)
