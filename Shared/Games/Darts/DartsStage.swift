@@ -143,7 +143,7 @@ final class DartsStage: GameStage<DartsRules> {
         let label = hit.isBull ? "Bull" : hit.label
         if hit.m < 2 || hit.isOuterBull { return text(label, Theme.digits(size, .bold), tint) }
         let s = NSMutableAttributedString(attributedString: text(label, Theme.digits(size, .bold), tint))
-        s.append(text("  ·  \(hit.score)", Theme.digits(size, .semibold), UIColor(white: 1, alpha: 0.88)))
+        s.append(text(" · \(hit.score)", Theme.digits(size, .semibold), UIColor(white: 1, alpha: 0.88)))
         return s
     }
 
@@ -514,7 +514,7 @@ final class DartsStage: GameStage<DartsRules> {
         let rot = lean(at: node.position, dart: d)
         let shadow = SKSpriteNode(texture: shadowTexture, size: dartSize)
         shadow.anchorPoint = CGPoint(x: 0.5, y: 1)
-        shadow.alpha = 0.55
+        shadow.alpha = 0.3
         shadow.zRotation = rot + 0.42
         shadow.yScale = 0.8
         shadow.position = CGPoint(x: dartSize.width * 0.18, y: -dartSize.width * 0.1)
@@ -633,7 +633,7 @@ final class DartsStage: GameStage<DartsRules> {
             }
             // Shadow converges on the landing point as the dart arrives.
             ghost.position = CGPoint(x: landing.x + k * ws * 3.2, y: landing.y - k * ws * 2.4)
-            ghost.alpha = 0.4 * (1 - k) * (1 - k)
+            ghost.alpha = 0.28 * (1 - k) * (1 - k)
             ghost.zRotation = rest + 0.38
             ghost.setScale((1 + (startScale - 1) * k * k) * 0.9)
         }
@@ -719,7 +719,7 @@ final class DartsStage: GameStage<DartsRules> {
         if turnOver && after.result == nil {
             let total = after.darts[seat].reduce(0) { $0 + $1.score }
             if !bust && total == 180 {
-                callout("180", font: Theme.digits(60, .heavy), color: gold, at: CGPoint(x: center.x, y: center.y - outer * 0.08),
+                callout("180", font: Theme.digits(44, .heavy), color: gold, at: CGPoint(x: center.x, y: center.y - outer * 0.08),
                         hold: 1.0, delay: 0.35)
                 celebrate(delay: 0.35)
             } else if !bust && total >= 100 {
@@ -811,10 +811,10 @@ final class DartsStage: GameStage<DartsRules> {
                          .removeFromParent()]))
     }
 
-    /// A big moment ("Checkout", "180", "Ton 140"): bare SF Pro text with a soft shadow.
+    /// A big moment ("Checkout", "180", "Ton 140"): larger SF Pro text on a glass capsule with a tinted hairline.
     private func callout(_ title: String, font: UIFont, color: UIColor, at p: CGPoint, hold: Double, delay: Double = 0) {
-        popup(DartsStage.text(title, font, color), at: p, fontSize: font.pointSize, chip: false, lift: 0, rise: 10,
-              hold: hold, delay: delay)
+        popup(DartsStage.text(title, font, color), at: p, fontSize: font.pointSize * 0.8, edge: color.withAlphaComponent(0.4),
+              lift: 0, rise: 10, hold: hold, delay: delay)
     }
 
     /// A thin ring that widens and fades (no glow, no additive blend).

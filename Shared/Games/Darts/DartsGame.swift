@@ -21,8 +21,8 @@ final class DartsGame: NSObject, GamePlugin {
                      strength: 0.32)
         ctx.restoreGState()
 
-        let c = CGPoint(x: rect.midX - w * 0.03, y: rect.midY + w * 0.05)
-        let R = w * 0.29
+        let c = CGPoint(x: rect.minX + w * 0.44, y: rect.minY + w * 0.56)
+        let R = w * 0.28
         let band = R * 1.24
         // Number band (flat), a soft shadow under it, number ticks.
         ctx.saveGState()
@@ -44,7 +44,7 @@ final class DartsGame: NSObject, GamePlugin {
         ctx.setShadow(offset: CGSize(width: -w * 0.025, height: w * 0.02), blur: w * 0.035,
                       color: Theme.Dusk.ink.withAlphaComponent(0.45).cgColor)
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-        DartsArt.drawDart(ctx, rect: CGRect(x: -w * 0.13, y: 0, width: w * 0.26, height: w * 0.62), color: Theme.Dusk.gold)
+        DartsArt.drawDart(ctx, rect: CGRect(x: -w * 0.15, y: 0, width: w * 0.3, height: w * 0.52), color: Theme.Dusk.gold)
         ctx.endTransparencyLayer()
         ctx.restoreGState()
     }
