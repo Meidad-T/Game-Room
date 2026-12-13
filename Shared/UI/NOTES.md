@@ -27,14 +27,28 @@
 - App icon (`tools/make_icons.swift`): dusk sky + hills, a speech bubble shaped like an arched doorway full of warm
   light, a small ink ball on the threshold. Regenerated App/Lab AppIcon + iMessage icon set.
 
+## Done (second pass: polish + verify)
+- Result / Send card: seat-colored score line (`ActionPanel.ScoreItem`, "● Player 1  9   ● Player 2  7"; plain
+  status fallback when a game has no per-seat scores). Card a bit more compact (18/16/52/14) and sits 6 pt above the
+  safe area (min 14 pt from the edge) -> ~167 pt tall, ~17 pt over `panelZone` on notch phones.
+- Four in a Row: spare height goes first below the board (`panelClearance` 40) so the card never touches the board;
+  cell floor 14 pt (no zero/negative cell on transient tiny layouts); `-fourHover` is DEBUG-only; losers dim to 0.6.
+- Bubble: eyebrow/pill text 10.5 pt (reads at Messages' ~0.85x scale), pill 24 pt, softer rolling hills.
+- Drawer: more air between the subtitle and the first section header. Messages error screen restyled (eyebrow +
+  SF Pro, spring entrance) and now removed when the picker/game shows.
+- Test `testActionPanelFitsSmallWidth` (buttons stay inside the card at SE width, card < 200 pt).
+- Verified: notch phone + `-labFrame 375x667` (SE) + `-labFrame 375x667 -labTopInset 70` (SE, iMessage expanded).
+  Final sheet `re/shots/ui_final.jpg` (Lab home, mid-game hover, result card, pass screen).
+
 ## Lab review flags (DEBUG)
 `-uiBubbles YES` bubble gallery · `-uiPass YES` pass screen · `-uiDrawer YES` iMessage drawer preview ·
 `-labReplay YES` per-player stores (replays like two phones) · `-uiHoldTurn/-uiHoldResult YES` keep the Send /
 result card · `-uiHoldBanner YES` keep the replay banner · `-uiWarn YES` show the warning badge ·
-`-fourHover <col>` Four in a Row hover preview. Unit test `BubbleArtTests` writes `re/shots/bubbles_test.png`.
+`-fourHover <col>` Four in a Row hover preview · `-labFrame WxH` host in a centered WxH rect (small phones) ·
+`-labTopInset N` extra top safe area (Messages expanded header). Unit test `BubbleArtTests` writes `re/shots/bubbles_test.png`.
 
 ## Constants
-HUD: chips 52 pt, radius 20, coveredHeight 92 (+34 with warning). Panel radius 28, buttons 54 pt. Picker tile
+HUD: chips 52 pt, radius 20, coveredHeight 92 (+34 with warning). Panel radius 28, buttons 52 pt, ~167 pt tall. Picker tile
 min 78 pt, spacing 10, card radius 20. Bubble 300×200 @3x, icon 100 pt.
 
 ## Next

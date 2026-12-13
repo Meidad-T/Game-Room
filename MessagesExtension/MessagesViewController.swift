@@ -7,6 +7,7 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
     private let background = RoomBackgroundView()
     private var picker: GamePickerView?
     private var header: UIView?
+    private var errorView: UIView?
     private var host: UIViewController?
     private var pendingLaunch: (AnyGame, MatchLaunch)?
     /// Session per match so a new turn replaces the old bubble (older ones collapse in the transcript).
@@ -58,6 +59,7 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     private func showPicker() {
         removeHost()
+        errorView?.removeFromSuperview(); errorView = nil
         isModalInPresentation = false
         guard picker == nil else { return }
         // Compact drawer: title + tiny subtitle above the game grid (shared with the Lab's `-uiDrawer` preview).
@@ -79,6 +81,7 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
     private func removePicker() {
         picker?.removeFromSuperview(); picker = nil
         header?.removeFromSuperview(); header = nil
+        errorView?.removeFromSuperview(); errorView = nil
     }
 
     private func removeHost() {
@@ -133,15 +136,28 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     private func showError(_ text: String) {
         removePicker(); removeHost()
+        // Same calm look as the drawer: tracked-caps eyebrow + SF Pro message, centered.
+        let eyebrow = UILabel()
+        eyebrow.attributedText = Theme.label("Game Room", size: 11, color: Theme.Dusk.glow.withAlphaComponent(0.85))
         let label = UILabel()
         label.text = text
         label.numberOfLines = 0
         label.textAlignment = .center
         label.font = Theme.pro(17, .semibold)
         label.textColor = UIColor(white: 1, alpha: 0.85)
-        label.frame = view.bounds.insetBy(dx: 30, dy: 30)
-        label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(label)
+        let stack = UIStackView(arrangedSubviews: [eyebrow, label])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        errorView = stack
+        NSLayoutConstraint.activate([
+            stack.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),
+        ])
+        UIMotion.enter(stack)
     }
 
     private func matchID(_ url: URL) -> String? { MatchPacket.peek(url)?.matchID }

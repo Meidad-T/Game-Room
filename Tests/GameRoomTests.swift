@@ -139,6 +139,31 @@ final class BubbleArtTests: XCTestCase {
             XCTAssertNotEqual(UIFont(name: name, size: 12)?.familyName, "Times New Roman")
         }
     }
+
+    /// The result card at iPhone SE width: long names + seat score line + two buttons must stay inside the card.
+    @MainActor func testActionPanelFitsSmallWidth() {
+        let panel = ActionPanel()
+        let items = [ActionPanel.ScoreItem(name: "Player 1", score: "12", color: Theme.seatColor(0)),
+                     ActionPanel.ScoreItem(name: "Player 2", score: "11", color: Theme.seatColor(1))]
+        panel.configure(title: "Player 1 wins", subtitle: nil, style: .lose, eyebrow: "Match over", scores: items,
+                        primary: ("Rematch", {}), secondary: ("Close", {}))
+        let width: CGFloat = 375 - 28
+        let size = panel.systemLayoutSizeFitting(CGSize(width: width, height: 0), withHorizontalFittingPriority: .required,
+                                                 verticalFittingPriority: .fittingSizeLevel)
+        panel.frame = CGRect(origin: .zero, size: CGSize(width: width, height: size.height))
+        panel.layoutIfNeeded()
+        XCTAssertGreaterThan(size.height, 120)
+        XCTAssertLessThan(size.height, 200, "card should stay compact (panelZone is 150)")
+        let buttons = allSubviews(of: panel).compactMap { $0 as? PillButton }
+        XCTAssertEqual(buttons.count, 2)
+        for b in buttons {
+            let f = b.convert(b.bounds, to: panel)
+            XCTAssertTrue(panel.bounds.insetBy(dx: 8, dy: 8).contains(f), "button \(f) outside card \(panel.bounds)")
+        }
+        XCTAssertEqual(ActionPanel.scoreLine(items).string.contains("Player 2  11"), true)
+    }
+
+    private func allSubviews(of v: UIView) -> [UIView] { v.subviews + v.subviews.flatMap { allSubviews(of: $0) } }
 }
 
 extension SeededRandom {

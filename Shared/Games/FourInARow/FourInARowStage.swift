@@ -62,7 +62,8 @@ final class FourInARowStage: GameStage<FourInARowRules> {
         // Board above the panel zone, with room for the hover disc + hint on top.
         let bottom = area.minY + Self.panelZone
         let usable = area.maxY - bottom
-        cell = floor(min((area.width - 32) / CGFloat(R.columns), (usable - 70) / (CGFloat(R.rows) + 1.6)))
+        // Floor of 14 pt: transient tiny layouts (Messages resizing the view) must never yield a zero/negative cell.
+        cell = max(14, floor(min((area.width - 32) / CGFloat(R.columns), (usable - 70) / (CGFloat(R.rows) + 1.6))))
         let gridW = cell * CGFloat(R.columns), gridH = cell * CGFloat(R.rows)
         let pad = cell * 0.24
         let boardSize = CGSize(width: gridW + pad * 2, height: gridH + pad * 2)
@@ -103,9 +104,11 @@ final class FourInARowStage: GameStage<FourInARowRules> {
         hint.position = CGPoint(x: area.midX, y: max(area.minY + 16, boardBottom - cell * 1.05))
         layoutFireflies(meadowTop: meadowTop, boardBottom: boardBottom, boardTop: boardTop)
         if let s = shownState { show(s) }
+        #if DEBUG
         if let c = Int(UserDefaults.standard.string(forKey: "fourHover") ?? "") {
             run(.wait(forDuration: 0.3)) { [weak self] in self?.showHover(column: c, seat: self?.localSeat ?? 0) }
         }
+        #endif
     }
 
     // MARK: State
