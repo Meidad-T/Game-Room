@@ -52,6 +52,8 @@ final class CupPongStage: GameStage<CupPongRules> {
         let ball = SKSpriteNode()
         let shadow = SKSpriteNode()
         var elapsed = 0.0
+        /// Time of the first drawn frame (the release itself is below the screen).
+        var start = 0.0
         var nextEvent = 0
         var decided = false
         var rate = 1.0
@@ -140,10 +142,21 @@ final class CupPongStage: GameStage<CupPongRules> {
         return playArea
     }
 
+    /// The ball in your hand (bottom center). The true release point (near table edge) is below the screen: a throw
+    /// becomes visible from the frame where its projection rises past this point (see `startFrame`).
     private var restPoint: CGPoint {
         let a = area
-        let projected = cam.project(P.release).y
-        return CGPoint(x: a.midX, y: min(max(a.minY + 64 + ballSide / 2, projected), a.minY + a.height * 0.24))
+        return CGPoint(x: a.midX, y: a.minY + max(92, a.height * 0.15))
+    }
+
+    /// First frame of a throw that is drawn: where the ball's projection reaches the rest point's height.
+    private func startFrame(_ frames: [Vec3]) -> Int {
+        let y = restPoint.y
+        for (k, p) in frames.enumerated() {
+            if cam.project(p).y >= y { return k }
+            if k >= 40 { return k }
+        }
+        return 0
     }
 
     override func layoutStage() {
@@ -153,7 +166,15 @@ final class CupPongStage: GameStage<CupPongRules> {
         background.texture = CupPongArt.background(size: size, cam: cam, key: layoutKey)
         background.size = size
         background.position = .zero
-        ballSide = cam.scale(P.release) * CGFloat(2 * P.ballRadius)
+        // Rest ball size = the size of a straight throw where it becomes visible (seamless hand-off).
+        let v = P.launchVelocity(toward: 0, P.rackMidZ)
+        var t = 0.0, ref = P.release
+        while t < 0.4 {
+            ref = Vec3(0, P.release.y + v.y * t - P.gravity * t * t / 2, v.z * t)
+            if cam.project(ref).y >= restPoint.y { break }
+            t += 1.0 / 240
+        }
+        ballSide = cam.scale(ref) * CGFloat(2 * P.ballRadius)
         restBall.texture = CupPongArt.ball(side: ballSide * 2)
         restBall.size = CGSize(width: ballSide, height: ballSide)
         restShadow.size = CGSize(width: ballSide * 1.2, height: ballSide * 0.36)
@@ -340,7 +361,10 @@ final class CupPongStage: GameStage<CupPongRules> {
         f.rate *= debugRate
         #endif
         f.isReplay = isReplay
-        let projected = cam.project(P.release)
+        let k0 = startFrame(shot.frames)
+        f.start = Double(k0) / P.frameRate
+        f.elapsed = f.start
+        let projected = shot.frames.isEmpty ? restPoint : cam.project(shot.frames[k0])
         let rest = restPoint
         f.launchOffset = CGPoint(x: rest.x - projected.x + dragOffset.x, y: rest.y - projected.y + dragOffset.y)
         f.ball.texture = CupPongArt.ball(side: ballSide * 2)
@@ -348,7 +372,7 @@ final class CupPongStage: GameStage<CupPongRules> {
         f.shadow.zPosition = Z.shadow
         world.addChild(f.shadow)
         world.addChild(f.ball)
-        place(f, at: P.release, offset: f.launchOffset)
+        place(f, at: shot.frames.isEmpty ? P.release : shot.frames[k0], offset: f.launchOffset)
         let res = shot.made ? (shot.slot ?? 0) : R.miss
         let results = before.turn + [res]
         let owner = target(of: before)
@@ -454,7 +478,7 @@ final class CupPongStage: GameStage<CupPongRules> {
             let i = Int(ft), a = ft - Double(i)
             let f0 = frames[i], f1 = frames[min(frames.count - 1, i + 1)]
             let p = f0 + (f1 - f0) * a
-            let blend = max(0, 1 - f.elapsed / 0.24)
+            let blend = max(0, 1 - (f.elapsed - f.start) / 0.14)
             let e = blend * blend * (3 - 2 * blend)
             let off = CGPoint(x: f.launchOffset.x * CGFloat(e), y: f.launchOffset.y * CGFloat(e))
             let madeSlot = f.decided && f.shot.made ? f.shot.slot : nil

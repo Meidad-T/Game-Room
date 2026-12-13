@@ -6,7 +6,7 @@ import SpriteKit
 /// First-person pinhole camera from behind the thrower, looking down the table at the target rack.
 struct CupPongCamera {
     typealias P = CupPongPhysics
-    static let eye = Vec3(0, 0.9, -1.7)
+    static let eye = Vec3(0, 1.4, -1.2)
     static let lookAt = Vec3(0, 0, 2.0)
     /// Rack rim line on screen (fraction of the area height) and rack width (fraction of the area width).
     static let rackAt: CGFloat = 0.56
@@ -89,42 +89,51 @@ enum CupPongArt {
             let farR = cam.project(Vec3(P.tableHalfWidth, 0, P.tableLength))
             let lawnTop = farL.y + H * 0.075       // scene y of the lawn's far edge (tree line)
 
-            // Sky + warm glow behind the trees.
+            // Sky + one warm glow low behind the trees.
             FlatArt.sky(ctx, rect)
-            FlatArt.glow(ctx, center: CGPoint(x: W * 0.5, y: uy(lawnTop) - H * 0.02), radius: W * 1.0,
-                         color: Theme.Dusk.horizon, strength: 0.5)
-            FlatArt.stars(ctx, rect, count: 70, seed: 0xC0B, maxY: uy(lawnTop + H * 0.22))
-            // Far hills, then tree line (atmospheric depth: farther = lighter / bluer).
-            FlatArt.hills(ctx, rect, baseline: uy(lawnTop + H * 0.05), amplitude: H * 0.05, color: Theme.Dusk.farHill,
+            let horizonY = lawnTop + H * 0.05
+            FlatArt.glow(ctx, center: CGPoint(x: W * 0.5, y: uy(horizonY)), radius: W * 1.05,
+                         color: Theme.Dusk.horizon, strength: 0.55)
+            FlatArt.stars(ctx, rect, count: 70, seed: 0xC0B, maxY: uy(horizonY + H * 0.2))
+            // Far hills, a misty tree line, then the darker near trees framing the yard (farther = lighter, bluer).
+            FlatArt.hills(ctx, rect, baseline: uy(horizonY), amplitude: H * 0.035, color: Theme.Dusk.farHill,
                           seed: 0xC1, bumps: 3)
-            ctx.saveGState()
-            ctx.setAlpha(0.9)
-            FlatArt.trees(ctx, rect, baseline: uy(lawnTop + H * 0.012), height: H * 0.12, color: Theme.Dusk.midHill,
-                          seed: 0xC2, density: 1.1)
-            ctx.restoreGState()
-            FlatArt.trees(ctx, CGRect(x: -W * 0.1, y: 0, width: W * 0.42, height: H), baseline: uy(lawnTop - H * 0.004),
-                          height: H * 0.2, color: Theme.Dusk.nearHill, seed: 0xC3, density: 0.9)
-            FlatArt.trees(ctx, CGRect(x: W * 0.7, y: 0, width: W * 0.42, height: H), baseline: uy(lawnTop - H * 0.004),
-                          height: H * 0.18, color: Theme.Dusk.nearHill, seed: 0xC4, density: 0.9)
+            treeLine(ctx, rect, baseline: uy(lawnTop + H * 0.004), height: H * 0.085, color: Theme.Dusk.midHill, seed: 0xC2,
+                     spacing: 0.55)
+            ctx.setFillColor(Theme.Dusk.mist.withAlphaComponent(0.12).cgColor)
+            ctx.fill(CGRect(x: 0, y: uy(lawnTop + H * 0.09), width: W, height: H * 0.09))
+            treeLine(ctx, CGRect(x: -W * 0.12, y: 0, width: W * 0.36, height: H), baseline: uy(lawnTop - H * 0.01),
+                     height: H * 0.26, color: Theme.Dusk.nearHill, seed: 0xC3, spacing: 0.5)
+            treeLine(ctx, CGRect(x: W * 0.78, y: 0, width: W * 0.36, height: H), baseline: uy(lawnTop - H * 0.01),
+                     height: H * 0.24, color: Theme.Dusk.nearHill, seed: 0xC4, spacing: 0.5)
+            // Low picket fence along the back of the yard.
+            ctx.setFillColor(Theme.Dusk.nearHill.withAlphaComponent(0.85).cgColor)
+            let fenceH = H * 0.022, picket = max(2, W * 0.006)
+            ctx.fill(CGRect(x: 0, y: uy(lawnTop + fenceH * 0.7), width: W, height: max(1, fenceH * 0.12)))
+            var fx: CGFloat = 0
+            while fx < W {
+                ctx.fill(CGRect(x: fx, y: uy(lawnTop + fenceH), width: picket, height: fenceH))
+                fx += picket * 3.2
+            }
 
-            // Lawn.
+            // Lawn (cool and dark so the lit table reads first).
             let lawn = CGRect(x: 0, y: uy(lawnTop), width: W, height: lawnTop)
-            GameArt.linearGradient(ctx, in: lawn, colors: [UIColor(hex: 0x24403A), UIColor(hex: 0x172A2A), UIColor(hex: 0x111C22)],
-                                   locations: [0, 0.35, 1], start: CGPoint(x: 0, y: lawn.minY), end: CGPoint(x: 0, y: lawn.maxY))
+            GameArt.linearGradient(ctx, in: lawn, colors: [UIColor(hex: 0x1E3436), UIColor(hex: 0x15232B), UIColor(hex: 0x0F1722)],
+                                   locations: [0, 0.4, 1], start: CGPoint(x: 0, y: lawn.minY), end: CGPoint(x: 0, y: lawn.maxY))
             ctx.saveGState()
             ctx.addRect(lawn)
             ctx.clip()
-            FlatArt.glow(ctx, center: CGPoint(x: W * 0.5, y: lawn.minY + H * 0.03), radius: W * 0.7,
-                         color: Theme.Dusk.glow, strength: 0.12)
+            FlatArt.glow(ctx, center: CGPoint(x: W * 0.5, y: lawn.minY + H * 0.02), radius: W * 0.75,
+                         color: Theme.Dusk.glow, strength: 0.1)
             ctx.restoreGState()
 
-            // String lights (one warm light source), drooping across the sky between the trees.
-            let l1a = CGPoint(x: -W * 0.05, y: uy(lawnTop + H * 0.27)), l1b = CGPoint(x: W * 1.05, y: uy(lawnTop + H * 0.24))
-            FlatArt.stringLights(ctx, from: l1a, to: l1b, sag: H * 0.055, bulbs: 11, bulbRadius: max(2.2, W * 0.007))
-            let l2a = CGPoint(x: -W * 0.05, y: uy(lawnTop + H * 0.17)), l2b = CGPoint(x: W * 0.62, y: uy(lawnTop + H * 0.36))
+            // String lights (the one warm light source), strung between the near trees.
+            let l1a = CGPoint(x: W * 0.04, y: uy(lawnTop + H * 0.2)), l1b = CGPoint(x: W * 0.97, y: uy(lawnTop + H * 0.19))
+            FlatArt.stringLights(ctx, from: l1a, to: l1b, sag: H * 0.05, bulbs: 12, bulbRadius: max(2.2, W * 0.0068))
+            let l2a = CGPoint(x: W * 0.05, y: uy(lawnTop + H * 0.27)), l2b = CGPoint(x: W * 0.95, y: uy(lawnTop + H * 0.31))
             ctx.saveGState()
-            ctx.setAlpha(0.7)
-            FlatArt.stringLights(ctx, from: l2a, to: l2b, sag: H * 0.035, bulbs: 7, bulbRadius: max(1.8, W * 0.0055))
+            ctx.setAlpha(0.75)
+            FlatArt.stringLights(ctx, from: l2a, to: l2b, sag: H * 0.07, bulbs: 10, bulbRadius: max(1.8, W * 0.0055))
             ctx.restoreGState()
 
             // Table: legs + soft shadow on the lawn, then the top.
@@ -186,6 +195,40 @@ enum CupPongArt {
             line(Vec3(0, 0, 0), Vec3(0, 0, P.tableLength - 0.03), width: 0.006, alpha: 0.16)
             ctx.restoreGState()
         }
+    }
+
+    /// Tree silhouettes standing on `baseline` (UIKit coords): round backyard trees and a few pines, each shape
+    /// filled on its own (flat, one color).
+    static func treeLine(_ ctx: CGContext, _ rect: CGRect, baseline: CGFloat, height: CGFloat, color: UIColor, seed: UInt64,
+                         spacing: CGFloat) {
+        var rng = SeededRandom(raw: seed, stream: 71)
+        ctx.setFillColor(color.cgColor)
+        var x = rect.minX
+        while x < rect.maxX {
+            let h = height * CGFloat(0.6 + 0.4 * rng.unit())
+            if rng.chance(0.35) {
+                // Pine.
+                let w = h * 0.42
+                ctx.move(to: CGPoint(x: x - w / 2, y: baseline))
+                ctx.addLine(to: CGPoint(x: x + w / 2, y: baseline))
+                ctx.addLine(to: CGPoint(x: x, y: baseline - h))
+                ctx.closePath()
+                ctx.fillPath()
+                x += w * spacing * CGFloat(1 + rng.unit())
+            } else {
+                // Round tree: a few overlapping crowns on a short trunk.
+                let r = h * CGFloat(0.26 + 0.06 * rng.unit())
+                ctx.fill(CGRect(x: x - r * 0.12, y: baseline - h * 0.45, width: r * 0.24, height: h * 0.45))
+                let crowns: [(CGFloat, CGFloat, CGFloat)] = [(0, -h + r, 1), (-r * 0.7, -h * 0.55, 0.78), (r * 0.72, -h * 0.58, 0.8),
+                                                             (0, -h * 0.5, 0.9)]
+                for (dx, dy, k) in crowns {
+                    let rr = r * k
+                    ctx.fillEllipse(in: CGRect(x: x + dx - rr, y: baseline + dy - rr, width: rr * 2, height: rr * 2))
+                }
+                x += r * 2 * spacing * CGFloat(1.1 + 0.8 * rng.unit())
+            }
+        }
+        ctx.fill(CGRect(x: rect.minX, y: baseline - 1, width: rect.width, height: 2))
     }
 
     // MARK: Cups
