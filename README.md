@@ -4,8 +4,9 @@ An iMessage game pack: pick a game from the Messages app drawer, play your turn,
 friend taps the bubble, watches your turn replay, plays theirs, sends it back. No server: every
 turn travels inside the message, signed and verified.
 
-Games so far: **Hoops** (basketball shootout), **Darts** (301), **8 Ball** (pool),
-**Four in a Row** (the reference game for developers).
+Games so far: **Color Contest** (find the photo with the most of a color), **Cup Pong**, **Hoops**
+(basketball shootout), **Darts** (301), **8 Ball** (pool), **Four in a Row** (the reference game for developers).
+Look and feel: `docs/DESIGN.md` ("Dusk & calm").
 
 ## Run it on your iPhone (iMessage)
 
