@@ -193,7 +193,7 @@ final class CupPongStage: GameStage<CupPongRules> {
         // Re-place cups for the new camera.
         for c in cups.values { placeCup(c, animated: false) }
         placeRestBall()
-        if let s = shownState, flights.isEmpty { show(s) }
+        if let s = shownState, activeFlight == nil, pendingLaunch == nil { show(s) }
     }
 
     // MARK: State
@@ -202,7 +202,10 @@ final class CupPongStage: GameStage<CupPongRules> {
     private func target(of state: R.State) -> Seat { 1 - state.thrower }
 
     override func show(_ state: R.State) {
-        guard flights.isEmpty else { return }
+        // Finished throws may still be rolling away (visual tail): clear them. A throw still waiting for its
+        // completion is never interrupted (the host only jumps between animations).
+        guard activeFlight == nil, pendingLaunch == nil else { return }
+        for f in flights { removeFlight(f, fade: true) }
         let owner = target(of: state)
         let slots = state.racks[owner]
         if rackOwner != nil && rackOwner != owner && view != nil {
@@ -552,7 +555,7 @@ final class CupPongStage: GameStage<CupPongRules> {
 
     private func decide(_ f: Flight) {
         guard let results = f.ball.userData?["results"] as? [Int] else { return }
-        updatePips(results, next: nil, pop: results.count - 1)
+        updatePips(results, next: results.count < R.ballsPerTurn ? results.count : nil, pop: results.count - 1)
         if f.shot.made, let s = f.shot.slot, let c = cups[s] {
             cups[s] = nil
             f.madeZ = c.mouth.zPosition + 0.1
@@ -695,7 +698,7 @@ final class CupPongStage: GameStage<CupPongRules> {
     override func inputEnabledChanged() {
         if !isInputEnabled { cancelSwipe() }
         // Our turn starts after watching the friend's: bring in the rack we throw at.
-        if isInputEnabled, flights.isEmpty, let s = shownState, rackOwner != target(of: s) {
+        if isInputEnabled, activeFlight == nil, let s = shownState, rackOwner != target(of: s) {
             show(s)
         }
         updateHint()
