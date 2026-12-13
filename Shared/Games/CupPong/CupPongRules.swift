@@ -122,7 +122,7 @@ enum CupPongRules: GameRules {
         let status: String
         if state.result != nil {
             status = "Final"
-        } else if state.thrower == 1 && state.turns[1] == maxTurns - 1 {
+        } else if state.turns.indices.contains(state.thrower) && state.turns[state.thrower] == maxTurns - 1 {
             status = "Last turn • Ball \(state.ball + 1) of \(ballsPerTurn)"
         } else {
             status = "Ball \(state.ball + 1) of \(ballsPerTurn)"

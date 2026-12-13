@@ -133,9 +133,15 @@ final class CupPongTests: XCTestCase {
     func testLastTurnStatus() {
         var s = newMatch()
         while s.turns[1] < R.maxTurns - 1 { miss(&s) }
-        miss(&s); miss(&s); miss(&s)   // seat 0's last turn
+        XCTAssertEqual(R.phase(of: s), .turn(0))
+        XCTAssertEqual(R.scoreboard(of: s).status, "Last turn • Ball 1 of 3", "seat 0's last turn")
+        miss(&s)
+        XCTAssertEqual(R.scoreboard(of: s).status, "Last turn • Ball 2 of 3")
+        miss(&s); miss(&s)
         XCTAssertEqual(R.phase(of: s), .turn(1))
-        XCTAssertEqual(R.scoreboard(of: s).status, "Last turn • Ball 1 of 3")
+        XCTAssertEqual(R.scoreboard(of: s).status, "Last turn • Ball 1 of 3", "seat 1's last turn")
+        miss(&s); miss(&s); miss(&s)
+        XCTAssertEqual(R.scoreboard(of: s).status, "Final")
     }
 
     // MARK: Validation

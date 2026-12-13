@@ -20,6 +20,8 @@ final class CupPongStage: GameStage<CupPongRules> {
     // MARK: Nodes
 
     private let background = SKSpriteNode()
+    /// Idle ambience: a few fireflies drifting over the lawn beside the table.
+    private let ambience = SKNode()
     private let world = SKNode()
     private let fxLayer = SKNode()
     private let ui = SKNode()
@@ -85,6 +87,8 @@ final class CupPongStage: GameStage<CupPongRules> {
     private var swipeDown: CGPoint?
     private var dragOffset = CGPoint.zero
     private var submittingOwnFlick = false
+    /// The "Flick up to throw" hint shows until the local player's first throw.
+    private var hasThrown = false
 
     #if DEBUG
     private var demoPending = false
@@ -102,6 +106,8 @@ final class CupPongStage: GameStage<CupPongRules> {
         background.anchorPoint = .zero
         background.zPosition = Z.background
         addChild(background)
+        ambience.zPosition = Z.background + 1
+        addChild(ambience)
         addChild(world)
         fxLayer.zPosition = Z.fx
         world.addChild(fxLayer)
@@ -190,10 +196,41 @@ final class CupPongStage: GameStage<CupPongRules> {
             p.position = CGPoint(x: a.midX + CGFloat(i - 1) * 30, y: trayY)
         }
         hint.position = CGPoint(x: a.midX, y: restPoint.y + ballSide / 2 + 26)
+        layoutFireflies()
         // Re-place cups for the new camera.
         for c in cups.values { placeCup(c, animated: false) }
         placeRestBall()
         if let s = shownState, activeFlight == nil, pendingLaunch == nil { show(s) }
+    }
+
+    /// Calm idle motion: fireflies over the lawn on both sides of the table (never over the rack).
+    private func layoutFireflies() {
+        ambience.removeAllChildren()
+        let W = size.width, H = size.height
+        let farY = cam.project(Vec3(0, 0, P.tableLength)).y
+        let lawnTop = farY + H * 0.075
+        let tex = CupPongArt.firefly()
+        for k in 0..<8 {
+            let left = k % 2 == 0
+            let u = CGFloat.random(in: 0...1)
+            let x = left ? W * (0.02 + 0.24 * u) : W * (0.74 + 0.24 * u)
+            let y = farY + 10 + (lawnTop + H * 0.1 - farY - 10) * CGFloat.random(in: 0...1)
+            let fly = SKSpriteNode(texture: tex)
+            let side = CGFloat.random(in: 9...14)
+            fly.size = CGSize(width: side, height: side)
+            fly.position = CGPoint(x: x, y: y)
+            fly.alpha = 0
+            ambience.addChild(fly)
+            let dx = CGFloat.random(in: -16...16), dy = CGFloat.random(in: -9...9)
+            let t = Double.random(in: 3.2...4.6)
+            let out = SKAction.moveBy(x: dx, y: dy, duration: t)
+            out.timingMode = .easeInEaseOut
+            let back = out.reversed()
+            let pulse = SKAction.sequence([.fadeAlpha(to: CGFloat.random(in: 0.55...0.9), duration: t * 0.4),
+                                           .wait(forDuration: t * 0.2), .fadeAlpha(to: 0.08, duration: t * 0.4)])
+            fly.run(.sequence([.wait(forDuration: Double.random(in: 0...2.5)),
+                               .repeatForever(.group([.sequence([out, back]), .sequence([pulse, pulse])]))]))
+        }
     }
 
     // MARK: State
@@ -706,7 +743,7 @@ final class CupPongStage: GameStage<CupPongRules> {
     }
 
     private func updateHint() {
-        let on = canThrow && swipeDown == nil
+        let on = canThrow && swipeDown == nil && !hasThrown
         hint.removeAction(forKey: "fade")
         hint.run(.fadeAlpha(to: on ? 1 : 0, duration: on ? 0.35 : 0.15), withKey: "fade")
     }
@@ -773,6 +810,7 @@ final class CupPongStage: GameStage<CupPongRules> {
         #endif
         guard R.validate(move, by: seat, in: state).isOK else { return snapBack() }
         submittingOwnFlick = true
+        hasThrown = true
         submit(move)
         submittingOwnFlick = false
         if activeFlight == nil && pendingLaunch == nil { snapBack() }

@@ -191,7 +191,6 @@ enum CupPongArt {
             line(Vec3(-e, 0, 0), Vec3(-e, 0, P.tableLength - 0.012), width: 0.014, alpha: 0.5)
             line(Vec3(e, 0, 0), Vec3(e, 0, P.tableLength - 0.012), width: 0.014, alpha: 0.5)
             line(Vec3(-e, 0, P.tableLength - 0.012), Vec3(e, 0, P.tableLength - 0.012), width: 0.014, alpha: 0.5)
-            line(Vec3(-e, 0, P.tableLength / 2), Vec3(e, 0, P.tableLength / 2), width: 0.012, alpha: 0.32)
             line(Vec3(0, 0, 0), Vec3(0, 0, P.tableLength - 0.03), width: 0.006, alpha: 0.16)
             ctx.restoreGState()
         }
@@ -207,13 +206,18 @@ enum CupPongArt {
         while x < rect.maxX {
             let h = height * CGFloat(0.6 + 0.4 * rng.unit())
             if rng.chance(0.35) {
-                // Pine.
+                // Pine: three overlapping tiers on a short trunk (a calmer silhouette than one big triangle).
                 let w = h * 0.42
-                ctx.move(to: CGPoint(x: x - w / 2, y: baseline))
-                ctx.addLine(to: CGPoint(x: x + w / 2, y: baseline))
-                ctx.addLine(to: CGPoint(x: x, y: baseline - h))
-                ctx.closePath()
-                ctx.fillPath()
+                ctx.fill(CGRect(x: x - w * 0.045, y: baseline - h * 0.12, width: w * 0.09, height: h * 0.12))
+                let tiers: [(base: CGFloat, top: CGFloat, half: CGFloat)] = [(0.08, 0.58, 0.5), (0.33, 0.8, 0.39),
+                                                                             (0.56, 1.0, 0.27)]
+                for t in tiers {
+                    ctx.move(to: CGPoint(x: x - w * t.half, y: baseline - h * t.base))
+                    ctx.addLine(to: CGPoint(x: x + w * t.half, y: baseline - h * t.base))
+                    ctx.addLine(to: CGPoint(x: x, y: baseline - h * t.top))
+                    ctx.closePath()
+                    ctx.fillPath()
+                }
                 x += w * spacing * CGFloat(1 + rng.unit())
             } else {
                 // Round tree: a few overlapping crowns on a short trunk.
@@ -366,10 +370,12 @@ enum CupPongArt {
         }
     }
 
-    static func softGlow() -> SKTexture {
-        GameArt.texture("cup-glow", size: CGSize(width: 96, height: 96)) { ctx, rect in
-            FlatArt.glow(ctx, center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2, color: Theme.Dusk.glow,
-                         strength: 0.6)
+    /// A firefly: a tiny warm core in a soft halo (idle ambience over the lawn).
+    static func firefly() -> SKTexture {
+        GameArt.texture("cup-firefly", size: CGSize(width: 24, height: 24)) { ctx, rect in
+            GameArt.radialGradient(ctx, center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2,
+                                   colors: [Theme.Dusk.gold.withAlphaComponent(0.95), Theme.Dusk.gold.withAlphaComponent(0.25),
+                                            Theme.Dusk.gold.withAlphaComponent(0)], locations: [0, 0.22, 1])
         }
     }
 
