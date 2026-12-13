@@ -12,8 +12,8 @@ player/maintainer-facing summary (rules as implemented, controls, constants, ant
 | `EightBallBot.swift` | bot: ghost-ball shot finder, pace model, ball-in-hand placement, safeties/kicks |
 | `EightBallGame.swift` | plugin descriptor + final icon, `EightBallArt.drawBall` (flat ball art: trays, icon), `drawEightHero` |
 | `EightBallStage.swift` | THE stage: layout, controls, aim guide, playback of `frames`, popups/fx, DEBUG demo flags |
-| `EightBallStageArt.swift` | code-drawn textures: room, table (wood/felt/cushions/pockets/diamonds), cue, power bar, wheel, pills, trays |
-| `EightBallBallNode.swift` | one ball = sprite + SKShader (lit sphere; stripe/number/cue dots ROLL with a quaternion) + shadow |
+| `EightBallStageArt.swift` | code-drawn textures (Dusk look): room, table (walnut/felt/cushions/pockets/diamonds), cue, glass power bar, wheel, pills, trays |
+| `EightBallBallNode.swift` | one ball = sprite + SKShader (flat ball, one soft shade; stripe/number/cue dots ROLL with a quaternion) + shadow |
 | `Tests/EightBallTests.swift` | 17 tests incl. a FROZEN golden break (`testGoldenBreak`) |
 
 ## Units & coordinates (rules side)
@@ -185,3 +185,38 @@ Combine with `-auto YES -autoTurns N` to get a mid-game local turn.
 - Maybe a short "cue ball path after contact" preview with spin; keep guides short.
 - Tray: highlight the shooter's tray; animate a potted ball flying into its tray slot.
 - If ANY physics constant or rule changes: bump `rulesVersion` and refresh `testGoldenBreak`.
+
+## Stage 4 — "Dusk & calm" restyle (wave2/pool) — art + control styling only
+No rules / physics / Move / rulesVersion / test changes. DONE:
+- Room: deep dusk gradient (skyMid-ish -> skyTop) + one warm lamp glow (`Theme.Dusk.glow` @ 9 %) + a soft low contact
+  shadow under the table. Texture at 1x (gradients only).
+- Table: flat dark walnut rails (`wood` 0x2A1E1B, lamp-lit `woodLight` 0x3A2A24), one 6 % hairline, small flat warm
+  diamonds (glow @ 55 %). Felt teal (`feltLight` 0x2B8270 / `feltColor` 0x226C5D / `feltDark` 0x174B42) with an
+  ELLIPTICAL lamp vignette (radial gradient scaled 1 x 1.75) + a faint warm center; no speckle/weave. Cushions one
+  flat tone 0x1A5A4D + nose hairline. Pockets = plain dark circles 0x0B0A12. Head string 8 % dashed.
+- Balls: shader lighting replaced by ONE soft shade: `col * (0.76 + 0.24 * smoothstep(-0.25, 0.55, dot(n, L)))`,
+  no specular / rim / bounce. Ivory 0xF4EFE4, SF Pro bold numbers, slate cue-ball dots (show the roll). Muted
+  canonical ball colors in `EightBallArt.colors`. Shadow lighter + tighter. Tray/badge balls (`drawBall`) are flat
+  with a crescent shade.
+- Cue: slim (max(5, 0.026 m * scale)), flat bands (walnut butt, warm ring, maple shaft, ivory ferrule, slate tip),
+  lower half 14 % darker; shadow alpha 0.2.
+- Guide: width max(1, ballD * 0.08); aim line white 50 %, ghost outline 85 % (6 % fill), object line 80 %, cue line
+  `Dusk.sky` 75 %, foul = `Dusk.rose` ring + X. Lengths unchanged (0.16 / 0.09 m).
+- Controls: glass capsules (ink @ 58 % + white 12 % hairline). Power fill glow -> coral -> rose; white pill knob
+  (26 pt) with grabber + chevron; drag number in `Theme.digits`. FINE wheel = glass + hairline ribs + warm center
+  notches. SPIN = flat ivory face on a glass disc, coral dot. Labels = `Theme.label` (tracked uppercase SF Pro 9 pt),
+  "CALL" in gold. Trays = glass, shooter = 1.3 px seat-color ring + soft glow.
+- Power travel capped at `maxPowerTravel` = 250 pt (bar = 276 pt) so full power is never a huge pull-down (iMessage
+  swipe-to-collapse); spare column height is split evenly around the FINE wheel. `touchesCancelled` resets power AND
+  snaps an illegal ball-in-hand drag back to the last legal spot; the aim is never touched.
+- Popups: small glass pills with a status dot (`Art.pill(text, fontSize:, dot:, strong:)`), spring in (fade +
+  0.94->1 + 10 pt rise), drift up + fade out. Texts: "Foul · Scratch", "Ball in hand · <name>", "Solids", "Stripes",
+  "Nice shot" / "Clean pot" / "Smooth" / "Lovely", "Double", "Triple", "8 ball sunk!" (gold, 18 pt).
+- FX: pocket = thin ring + `Motion.burst` (8/14 dots, 2.2 pt); hit flash alpha <= 0.4; break nudge 2 pt (no shake on
+  normal shots); win = warm glow + two palette bursts (no confetti). Idle pulses ease in/out (0.7-0.9 s).
+- Icon: dusk tile + warm glow, teal felt ground plane, flat 8 ball + cue ball resting on it with contact shadows,
+  slim cue. (The core adds a light top gloss to every icon — not ours to change.)
+- New DEBUG flag `-eight-ballDemo popups [-eight-ballPopup 0|1|2]` (recap pills + win moment).
+- Verified: aim / shoot (touch path submits `Move(dx: -792, dy: 9969, p: 771, s: -70)`) / place / eight / popups /
+  `-eight-ballLayout imsg` / autoplay; tests pass. Shots: re/shots/eightball_dusk.jpg (before: eb_before_*.jpg).
+- Next ideas: potted ball flying into its tray slot; sounds.
