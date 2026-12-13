@@ -62,6 +62,8 @@ final class CupPongStage: GameStage<CupPongRules> {
         var completeAt: Double
         var completion: (() -> Void)?
         var fading = false
+        /// Draw order of the ball once it dropped into a cup (between the cup's mouth and body).
+        var madeZ: CGFloat?
         init(shot: CupPongShot, completeAt: Double) { self.shot = shot; self.completeAt = completeAt }
         var decision: Double { shot.decisionTime }
         var duration: Double { shot.duration }
@@ -126,6 +128,10 @@ final class CupPongStage: GameStage<CupPongRules> {
         hint.verticalAlignmentMode = .center
         hint.alpha = 0
         ui.addChild(hint)
+        #if DEBUG
+        // `-cupSlow 0.2`: slow motion for the whole stage (flight + effects), for screenshots.
+        if debugRate != 1 { speed = CGFloat(debugRate) }
+        #endif
     }
 
     /// Play area used by the layout (DEBUG `-cupArea 375x520` simulates a smaller screen inside this one).
@@ -357,9 +363,6 @@ final class CupPongStage: GameStage<CupPongRules> {
         let tail = shot.made ? 0.85 : 0.4
         let f = Flight(shot: shot, completeAt: min(shot.decisionTime + tail, max(shot.decisionTime, shot.duration)))
         f.rate = isReplay ? 1.1 : 1
-        #if DEBUG
-        f.rate *= debugRate
-        #endif
         f.isReplay = isReplay
         let k0 = startFrame(shot.frames)
         f.start = Double(k0) / P.frameRate
@@ -416,20 +419,20 @@ final class CupPongStage: GameStage<CupPongRules> {
     // MARK: Projection helpers
 
     /// Draw order for the ball: above everything when higher than the rims; else depth-sorted with the cups.
-    private func ballZ(_ p: Vec3, madeSlot: Int?) -> CGFloat {
-        if let s = madeSlot, let c = cups[s] { return c.mouth.zPosition + 0.1 }
+    private func ballZ(_ p: Vec3, madeZ: CGFloat?) -> CGFloat {
+        if let z = madeZ { return z }
         if p.y > P.cupHeight + P.ballRadius * 0.5 { return Z.aboveCups }
         return Z.cup(p.z) + 0.25
     }
 
-    private func place(_ f: Flight, at p: Vec3, offset: CGPoint, madeSlot: Int? = nil) {
+    private func place(_ f: Flight, at p: Vec3, offset: CGPoint) {
         let pt = cam.project(p)
         f.ball.position = CGPoint(x: pt.x + offset.x, y: pt.y + offset.y)
         let side = max(5, cam.scale(p) * CGFloat(2 * P.ballRadius))
         f.ball.size = CGSize(width: side, height: side)
-        f.ball.zPosition = ballZ(p, madeSlot: madeSlot)
+        f.ball.zPosition = ballZ(p, madeZ: f.madeZ)
         // Shadow on the table top.
-        if P.onTable(p) && p.y > -0.001 && madeSlot == nil {
+        if P.onTable(p) && p.y > -0.001 && f.madeZ == nil {
             let g = Vec3(p.x, 0, p.z)
             let sp = cam.project(g)
             let s = cam.scale(g) * CGFloat(2 * P.ballRadius)
@@ -481,8 +484,7 @@ final class CupPongStage: GameStage<CupPongRules> {
             let blend = max(0, 1 - (f.elapsed - f.start) / 0.14)
             let e = blend * blend * (3 - 2 * blend)
             let off = CGPoint(x: f.launchOffset.x * CGFloat(e), y: f.launchOffset.y * CGFloat(e))
-            let madeSlot = f.decided && f.shot.made ? f.shot.slot : nil
-            if !f.fading { place(f, at: p, offset: off, madeSlot: madeSlot) }
+            if !f.fading { place(f, at: p, offset: off) }
             // A missed ball dropping off the table fades away (it would draw over the table top).
             if !f.shot.made && p.y < -0.02 && !f.fading {
                 f.ball.alpha = max(0, f.ball.alpha - CGFloat(step * 5))
@@ -553,6 +555,8 @@ final class CupPongStage: GameStage<CupPongRules> {
         updatePips(results, next: nil, pop: results.count - 1)
         if f.shot.made, let s = f.shot.slot, let c = cups[s] {
             cups[s] = nil
+            f.madeZ = c.mouth.zPosition + 0.1
+            f.ball.run(.sequence([.wait(forDuration: 0.2), .fadeOut(withDuration: 0.3)]))
             sinkCup(c)
             let left = cups.count
             if left > 0 {
@@ -566,7 +570,7 @@ final class CupPongStage: GameStage<CupPongRules> {
         let h = CupPongArt.cupGeometry(cam: cam, spot: c.spot).height
         c.root.run(.sequence([
             .wait(forDuration: 0.22),
-            .group([.moveBy(x: 0, y: -h * 0.35, duration: 0.45), .fadeOut(withDuration: 0.45)]),
+            .group([.moveBy(x: 0, y: -h * 0.12, duration: 0.45), .scale(to: 0.9, duration: 0.45), .fadeOut(withDuration: 0.4)]),
             .removeFromParent(),
         ]))
     }
@@ -826,7 +830,7 @@ final class CupPongStage: GameStage<CupPongRules> {
             updateHint()
         case "flick":
             demoPending = true
-            run(.wait(forDuration: 0.8)) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 guard let self else { return }
                 self.demoPending = false
                 guard self.canThrow, let state = self.shownState else { return }
