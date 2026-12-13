@@ -156,7 +156,7 @@ public struct MatchPacket {
 
     /// Base URL used for message links. If someone opens it outside iMessage (e.g. on a Mac without
     /// the app) it lands on this page. Change in one place when the website exists.
-    public static var baseURL = "https://gameroom.app/play"
+    public static var baseURL = AppConfig.messageLinkBase
 
     /// Hard cap for decompressed payloads (protects against zip bombs).
     static let maxJSONBytes = 512 * 1024
