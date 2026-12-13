@@ -295,3 +295,37 @@ public final class RoomBackgroundView: UIView {
         layer.contents = img.cgImage
     }
 }
+
+/// The Messages drawer (compact view): "Game Room" title + tiny subtitle above the picker grid.
+/// Shared so the Lab can preview exactly what the extension shows (`-uiDrawer YES`).
+public final class GameDrawerView: UIView {
+    public let picker: GamePickerView
+
+    public init(games: [AnyGame], subtitle: String = "Pick a game to play together") {
+        picker = GamePickerView(games: games)
+        super.init(frame: .zero)
+        let name = UILabel()
+        name.text = "Game Room"
+        name.font = Theme.pro(17, .bold)
+        name.textColor = .white
+        let sub = UILabel()
+        sub.text = subtitle
+        sub.font = Theme.pro(12, .regular)
+        sub.textColor = UIColor(white: 1, alpha: 0.55)
+        let title = UIStackView(arrangedSubviews: [name, sub])
+        title.axis = .vertical
+        title.spacing = 1
+        for v in [title, picker] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        NSLayoutConstraint.activate([
+            title.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -20),
+            picker.topAnchor.constraint(equalTo: title.bottomAnchor),
+            picker.leadingAnchor.constraint(equalTo: leadingAnchor),
+            picker.trailingAnchor.constraint(equalTo: trailingAnchor),
+            picker.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+}

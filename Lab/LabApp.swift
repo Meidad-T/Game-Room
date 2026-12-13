@@ -15,6 +15,10 @@ import UIKit
 ///   -selfTest YES       run every game's contract test at launch and print the reports
 ///   -uiBubbles YES      show a gallery of every game's message bubble (mid-game + final) for review
 ///   -uiPass YES         show the "pass the phone" screen with a sample bubble
+///   -uiDrawer YES       preview the iMessage drawer (compact view) as a bottom sheet
+///   -labReplay YES      separate match store per player (like two phones): every hand-over replays the turn
+///   -uiHoldTurn / -uiHoldResult / -uiHoldBanner / -uiWarn YES   keep the Send card / result card / replay banner
+///                       / warning badge on screen for review (DEBUG host flags)
 @main
 final class LabAppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool { true }
@@ -50,6 +54,8 @@ struct LabFlags {
     var selfTest: Bool { d.bool(forKey: "selfTest") }
     var uiBubbles: Bool { d.bool(forKey: "uiBubbles") }
     var uiPass: Bool { d.bool(forKey: "uiPass") }
+    var uiDrawer: Bool { d.bool(forKey: "uiDrawer") }
+    var labReplay: Bool { d.bool(forKey: "labReplay") }
 }
 
 final class LabRootViewController: UIViewController, MatchTransport {
@@ -58,7 +64,10 @@ final class LabRootViewController: UIViewController, MatchTransport {
     private var current = 0
     private var host: UIViewController?
     private var handedOver = 0
-    private let store = MatchStore(defaults: .standard, prefix: "lab.")
+    private let sharedStore = MatchStore(defaults: .standard, prefix: "lab.")
+    /// `-labReplay YES`: one store per player, like two phones — each hand-over replays the friend's turn.
+    private let playerStores = [MatchStore(defaults: .standard, prefix: "lab.p1."), MatchStore(defaults: .standard, prefix: "lab.p2.")]
+    private var store: MatchStore { flags.labReplay ? playerStores[current] : sharedStore }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -109,6 +118,10 @@ final class LabRootViewController: UIViewController, MatchTransport {
             present(LabBubbleGallery())
             return
         }
+        if flags.uiDrawer, host == nil {
+            present(LabDrawerPreview())
+            return
+        }
         if flags.uiPass, host == nil, let g = GameCatalog.game(id: flags.game ?? "four-in-a-row") {
             let board = Scoreboard(lines: [.init(score: "3"), .init(score: "2")], status: nil)
             let bubble = BubbleRenderer.content(descriptor: g.descriptor, board: board, phase: .turn(1),
@@ -117,7 +130,8 @@ final class LabRootViewController: UIViewController, MatchTransport {
             return
         }
         if let id = flags.game, host == nil, handedOver == 0 {
-            store.reset()
+            sharedStore.reset()
+            playerStores.forEach { $0.reset() }
             startNewMatch(gameID: id)
         }
     }
@@ -305,5 +319,37 @@ private final class LabBubbleGallery: UIViewController {
                 row.addArrangedSubview(iv)
             }
         }
+    }
+}
+
+/// DEBUG review screen (`-uiDrawer YES`): the Messages compact drawer at its real height, over a fake chat.
+private final class LabDrawerPreview: UIViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        let chat = UILabel()
+        chat.text = "Messages"
+        chat.font = Theme.pro(17, .semibold)
+        chat.textColor = UIColor(white: 1, alpha: 0.4)
+        let sheet = UIView()
+        sheet.layer.cornerRadius = 12
+        sheet.layer.cornerCurve = .continuous
+        sheet.clipsToBounds = true
+        let bg = RoomBackgroundView()
+        let drawer = GameDrawerView(games: GameCatalog.visible)
+        for v in [chat, sheet] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        for v in [bg, drawer] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; sheet.addSubview(v) }
+        NSLayoutConstraint.activate([
+            chat.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            chat.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 120),
+            sheet.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            sheet.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            sheet.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            sheet.heightAnchor.constraint(equalToConstant: 336),
+            bg.topAnchor.constraint(equalTo: sheet.topAnchor), bg.bottomAnchor.constraint(equalTo: sheet.bottomAnchor),
+            bg.leadingAnchor.constraint(equalTo: sheet.leadingAnchor), bg.trailingAnchor.constraint(equalTo: sheet.trailingAnchor),
+            drawer.topAnchor.constraint(equalTo: sheet.topAnchor), drawer.bottomAnchor.constraint(equalTo: sheet.bottomAnchor),
+            drawer.leadingAnchor.constraint(equalTo: sheet.leadingAnchor), drawer.trailingAnchor.constraint(equalTo: sheet.trailingAnchor),
+        ])
     }
 }

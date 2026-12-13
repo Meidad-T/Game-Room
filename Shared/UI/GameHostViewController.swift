@@ -74,7 +74,11 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
             return transport.displayName(seat: seat, playerID: id, isLocal: isLocal)
         }
         hud.configure(names: names, localSeat: session.localSeat)
-        hud.showWarning(session.senderLooksModified ? "Friend's device looks modified" : nil)
+        var modified = session.senderLooksModified
+        #if DEBUG
+        modified = modified || UserDefaults.standard.bool(forKey: "uiWarn")   // Lab review flag
+        #endif
+        hud.showWarning(modified ? "Friend's device looks modified" : nil)
 
         stage.localSeat = session.localSeat
         stage.playerNames = names
@@ -343,6 +347,9 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
     }
 
     private func hideBanner() {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "uiHoldBanner") { return }   // Lab review flag
+        #endif
         UIMotion.exit(banner)
     }
 }

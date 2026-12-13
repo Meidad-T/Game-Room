@@ -60,32 +60,20 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         removeHost()
         isModalInPresentation = false
         guard picker == nil else { return }
-        // Compact header: title + tiny subtitle, aligned with the drawer grid.
-        let name = UILabel()
-        name.text = "Game Room"
-        name.font = Theme.pro(17, .bold)
-        name.textColor = .white
-        let sub = UILabel()
-        sub.text = "Pick a game to play together"
-        sub.font = Theme.pro(12, .regular)
-        sub.textColor = UIColor(white: 1, alpha: 0.55)
-        let title = UIStackView(arrangedSubviews: [name, sub])
-        title.axis = .vertical
-        title.spacing = 1
-        let p = GamePickerView(games: GameCatalog.visible)
+        // Compact drawer: title + tiny subtitle above the game grid (shared with the Lab's `-uiDrawer` preview).
+        let drawer = GameDrawerView(games: GameCatalog.visible)
+        let p = drawer.picker
         p.onPick = { [weak self] game in self?.pick(game) }
-        for v in [title, p] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        drawer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(drawer)
         NSLayoutConstraint.activate([
-            title.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
-            title.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20),
-            p.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 0),
-            p.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            p.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            p.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            drawer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            drawer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            drawer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            drawer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         picker = p
-        header = title
+        header = drawer
     }
 
     private func removePicker() {
