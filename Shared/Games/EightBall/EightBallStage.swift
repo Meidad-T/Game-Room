@@ -211,9 +211,6 @@ final class EightBallStage: GameStage<EightBallRules> {
         controls.addChild(spinBall)
         spinDot.zPosition = 1
         controls.addChild(spinDot)
-        powerLabel.fontName = Theme.digits(12, .semibold).fontName
-        powerLabel.fontSize = 12
-        powerLabel.fontColor = Art.inkText
         wheelNode.zPosition = 0
         controls.addChild(wheelNode)
         wheelCrop.zPosition = 1
@@ -303,9 +300,12 @@ final class EightBallStage: GameStage<EightBallRules> {
         spinDot.size = CGSize(width: 11, height: 11)
         spinTitle.position = CGPoint(x: spinRect.midX, y: spinRect.maxY + 11)
         let wheelH = min(130, columnRect.height * 0.22)
-        wheelRect = CGRect(x: columnRect.midX - trackW / 2, y: spinRect.maxY + 30, width: trackW, height: wheelH)
-        let powerH = min(Self.maxPowerTravel + knobH, columnRect.maxY - 18 - (wheelRect.maxY + 34))
+        let wheelMinY = spinRect.maxY + 30
+        let powerH = min(Self.maxPowerTravel + knobH, columnRect.maxY - 18 - (wheelMinY + wheelH + 34))
         powerRect = CGRect(x: columnRect.midX - trackW / 2, y: columnRect.maxY - 18 - powerH, width: trackW, height: powerH)
+        // Spare height (tall phones, where the power bar is capped) is shared evenly around the wheel.
+        let spare = max(0, powerRect.minY - 34 - wheelMinY - wheelH)
+        wheelRect = CGRect(x: columnRect.midX - trackW / 2, y: wheelMinY + spare / 2, width: trackW, height: wheelH)
         powerTrack.texture = Art.powerTrack(size: powerRect.size)
         powerTrack.size = powerRect.size
         powerTrack.position = CGPoint(x: powerRect.midX, y: powerRect.midY)
@@ -519,7 +519,11 @@ final class EightBallStage: GameStage<EightBallRules> {
         powerKnob.position = CGPoint(x: powerRect.midX, y: powerRect.maxY - knobH / 2 - pull * travel)
         if case .power = drag {
             powerLabel.isHidden = false
-            powerLabel.text = "\(Int((pull * 100).rounded()))"
+            let pct = "\(Int((pull * 100).rounded()))"
+            if powerLabel.attributedText?.string != pct {
+                powerLabel.attributedText = NSAttributedString(string: pct, attributes: [
+                    .font: Theme.digits(12, .semibold), .foregroundColor: Art.inkText])
+            }
             powerLabel.position = powerKnob.position
             if powerKnob.texture !== knobDragTex { powerKnob.texture = knobDragTex }
         } else {
@@ -1047,13 +1051,13 @@ final class EightBallStage: GameStage<EightBallRules> {
 
     /// Win moment: a soft glow over the table and two small palette bursts (no confetti storm).
     private func celebrate() {
-        let glow = SKSpriteNode(texture: Art.glow(diameter: 200, color: D.gold, key: "win"))
-        glow.size = CGSize(width: tableSize.width * 1.1, height: tableSize.width * 1.1)
-        glow.position = tableCenter
+        let glow = SKSpriteNode(texture: Art.glow(diameter: 200, color: D.glow, key: "win"))
+        glow.size = CGSize(width: tableSize.width * 1.2, height: tableSize.width * 1.2)
+        glow.position = CGPoint(x: tableCenter.x, y: tableCenter.y + tableSize.height * 0.06)
         glow.alpha = 0
-        glow.blendMode = .add
+        glow.zPosition = -2
         popupLayer.addChild(glow)
-        glow.run(.sequence([.fadeAlpha(to: 0.5, duration: 0.35), .wait(forDuration: 0.6), .fadeOut(withDuration: 1.0), .removeFromParent()]))
+        glow.run(.sequence([.fadeAlpha(to: 0.45, duration: 0.4), .wait(forDuration: 0.6), .fadeOut(withDuration: 1.2), .removeFromParent()]))
         let colors = [D.gold, D.mint, D.glow, D.sky, D.coral]
         Motion.burst(at: CGPoint(x: tableCenter.x, y: tableCenter.y + tableSize.height * 0.06), in: popupLayer, colors: colors,
                      count: 36, radius: tableSize.width * 0.42, dotSize: 3.2, zPosition: -1)
@@ -1290,6 +1294,8 @@ final class EightBallStage: GameStage<EightBallRules> {
     /// `-eight-ballDemo place`  ball in hand: drag the cue ball over the head string (illegal tint), freeze
     /// `-eight-ballDemo replay` plays a bot break through the replay animation path (windup + guide), visual only
     /// `-eight-ballDemo eight`  local "on the 8" view (visual only): pocket markers, then a scripted pocket tap
+    /// `-eight-ballDemo popups` the recap pills (foul + ball in hand, then a pot, then the win moment), visual only;
+    ///                          `-eight-ballPopup N` freezes on step N (0 foul, 1 pot, 2 win) for a screenshot
     private func runDemoIfRequested() {
         guard let mode = UserDefaults.standard.string(forKey: "eight-ballDemo"), let s = shownState else { return }
         let col = CGPoint(x: powerRect.midX, y: powerRect.maxY - 10)
@@ -1353,6 +1359,32 @@ final class EightBallStage: GameStage<EightBallRules> {
                 self.setInputEnabled(false)
                 self.animate(m, by: s.turn, from: s, to: after, isReplay: true) {}
             })]
+        case "popups":
+            let freeze = UserDefaults.standard.object(forKey: "eight-ballPopup") as? Int
+                ?? Int(UserDefaults.standard.string(forKey: "eight-ballPopup") ?? "")
+            let steps: [() -> Void] = [
+                { [weak self] in
+                    guard let self else { return }
+                    self.popup("Foul · Scratch", color: D.rose, size: 15, at: CGPoint(x: self.tableCenter.x, y: self.tableCenter.y + self.tableSize.height * 0.06), delay: 0)
+                    self.popup("Ball in hand · \(self.playerNames.last ?? "Friend")", color: self.color(for: 1), size: 12,
+                               at: CGPoint(x: self.tableCenter.x, y: self.tableCenter.y + self.tableSize.height * 0.06 - 39), delay: 0.1)
+                },
+                { [weak self] in
+                    guard let self else { return }
+                    self.popup("Nice shot", color: D.mint, size: 15, at: CGPoint(x: self.tableCenter.x, y: self.tableCenter.y + self.tableSize.height * 0.06), delay: 0)
+                },
+                { [weak self] in
+                    guard let self else { return }
+                    self.popup("8 ball sunk!", color: D.gold, size: 18, at: CGPoint(x: self.tableCenter.x, y: self.tableCenter.y + self.tableSize.height * 0.06), delay: 0)
+                    self.celebrate()
+                },
+            ]
+            if let f = freeze, steps.indices.contains(f) {
+                popupLayer.speed = 1
+                demoScript = [(0.8, steps[f]), (0.45, { [weak self] in self?.popupLayer.speed = 0 })]
+            } else {
+                demoScript = steps.map { (1.2, $0) }
+            }
         case "eight":
             var v = s
             v.isBreak = false

@@ -26,8 +26,8 @@ enum EightBallStageArt {
     static let feltDark = UIColor(hex: 0x174B42)
     static let cushion = UIColor(hex: 0x1A5A4D)
     /// Rails: flat dark walnut.
-    static let wood = UIColor(hex: 0x2F2320)
-    static let woodLight = UIColor(hex: 0x3D2E29)
+    static let wood = UIColor(hex: 0x2A1E1B)
+    static let woodLight = UIColor(hex: 0x3A2A24)
     static let pocket = UIColor(hex: 0x0B0A12)
     static let ivory = UIColor(hex: 0xF4EFE4)
     static let inkText = UIColor(hex: 0x1B1A24)

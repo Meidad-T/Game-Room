@@ -17,23 +17,30 @@ final class EightBallGame: NSObject, GamePlugin {
         let D = Theme.Dusk.self
         ctx.saveGState()
         ctx.clip(to: rect)
-        // Dusk tile + the lamp's warm pool.
+        // Dusk tile + the lamp's warm pool behind the 8.
         FlatArt.sky(ctx, rect, top: D.skyTop, mid: D.skyMid, low: UIColor(hex: 0x3A3063))
-        FlatArt.glow(ctx, center: P(0.56, 0.42), radius: w * 0.62, color: D.glow, strength: 0.32)
-        // A sliver of teal felt at the bottom (the table edge), with a flat walnut rail line.
+        FlatArt.glow(ctx, center: P(0.56, 0.36), radius: w * 0.6, color: D.glow, strength: 0.38)
+        // Teal felt as the ground plane, brighter where the lamp lands.
         let felt = UIBezierPath()
-        felt.move(to: P(0, 0.80))
-        felt.addQuadCurve(to: P(1, 0.74), controlPoint: P(0.5, 0.72))
+        felt.move(to: P(0, 0.67))
+        felt.addQuadCurve(to: P(1, 0.62), controlPoint: P(0.5, 0.59))
         felt.addLine(to: P(1, 1)); felt.addLine(to: P(0, 1)); felt.close()
+        ctx.saveGState()
         ctx.addPath(felt.cgPath)
-        ctx.setFillColor(EightBallStageArt.feltColor.cgColor)
-        ctx.fillPath()
+        ctx.clip()
+        ctx.setFillColor(EightBallStageArt.feltDark.cgColor)
+        ctx.fill(rect)
+        GameArt.radialGradient(ctx, center: P(0.56, 0.7), radius: w * 0.55,
+                               colors: [EightBallStageArt.feltLight, EightBallStageArt.feltColor, EightBallStageArt.feltDark],
+                               locations: [0, 0.5, 1])
+        ctx.restoreGState()
 
-        let c8 = P(0.56, 0.47), r8 = w * 0.25
-        let cueBall = P(0.25, 0.73), rC = w * 0.085
-        // Soft contact shadows.
-        ctx.setFillColor(UIColor(white: 0, alpha: 0.25).cgColor)
-        ctx.fillEllipse(in: CGRect(x: c8.x - r8 * 0.9, y: c8.y + r8 * 0.78, width: r8 * 1.8, height: r8 * 0.32))
+        let c8 = P(0.57, 0.46), r8 = w * 0.25
+        let cueBall = P(0.25, 0.79), rC = w * 0.085
+        // Soft contact shadows on the felt.
+        ctx.setFillColor(UIColor(white: 0, alpha: 0.3).cgColor)
+        ctx.fillEllipse(in: CGRect(x: c8.x - r8 * 0.85, y: c8.y + r8 * 0.86, width: r8 * 1.8, height: r8 * 0.3))
+        ctx.fillEllipse(in: CGRect(x: cueBall.x - rC * 0.8, y: cueBall.y + rC * 0.78, width: rC * 1.8, height: rC * 0.4))
         // Slim cue from the bottom-left corner toward the cue ball.
         ctx.saveGState()
         let ang = atan2(c8.y - cueBall.y, c8.x - cueBall.x)
