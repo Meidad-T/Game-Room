@@ -778,8 +778,8 @@ final class HoopsStage: GameStage<HoopsRules> {
             }
             // "+1" beside the net, over the dark tree line (readable, clear of the board's target square).
             let rimHalfW = cam.scale(P.rimZ) * CGFloat(P.rimRadius)
-            popup("+1", color: Theme.Dusk.mint, size: 22, weight: .bold, at: CGPoint(x: rimCenter.x + rimHalfW + 30, y: rimCenter.y - 34),
-                  rise: 16, delay: 0.1, digits: true)
+            popup("+1", color: Theme.Dusk.mint, size: 22, weight: .bold, at: CGPoint(x: rimCenter.x + rimHalfW + 30, y: rimCenter.y - 52),
+                  rise: 12, delay: 0.1, digits: true)
         }
     }
 
