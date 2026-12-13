@@ -13,6 +13,14 @@ import UIKit
 ///   -seed <hex>         fixed match seed (deterministic racks/winds)
 ///   -delay S            seconds between bot actions (default 0.6)
 ///   -selfTest YES       run every game's contract test at launch and print the reports
+///   -uiBubbles YES      show a gallery of every game's message bubble (mid-game + final) for review
+///   -uiPass YES         show the "pass the phone" screen with a sample bubble
+///   -uiDrawer YES       preview the iMessage drawer (compact view) as a bottom sheet
+///   -labReplay YES      separate match store per player (like two phones): every hand-over replays the turn
+///   -uiHoldTurn / -uiHoldResult / -uiHoldBanner / -uiWarn YES   keep the Send card / result card / replay banner
+///                       / warning badge on screen for review (DEBUG host flags)
+///   -labFrame WxH       host screens in a centered WxH rect (e.g. 375x667 = iPhone SE) — DEBUG
+///   -labTopInset N      extra top safe-area inset (the Messages header in the expanded view) — DEBUG
 @main
 final class LabAppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool { true }
@@ -46,6 +54,10 @@ struct LabFlags {
     var seed: MatchSeed? { d.string(forKey: "seed").flatMap { UInt64($0, radix: 16) }.map(MatchSeed.init) }
     var delay: Double { d.object(forKey: "delay") == nil ? 0.6 : d.double(forKey: "delay") }
     var selfTest: Bool { d.bool(forKey: "selfTest") }
+    var uiBubbles: Bool { d.bool(forKey: "uiBubbles") }
+    var uiPass: Bool { d.bool(forKey: "uiPass") }
+    var uiDrawer: Bool { d.bool(forKey: "uiDrawer") }
+    var labReplay: Bool { d.bool(forKey: "labReplay") }
 }
 
 final class LabRootViewController: UIViewController, MatchTransport {
@@ -54,7 +66,10 @@ final class LabRootViewController: UIViewController, MatchTransport {
     private var current = 0
     private var host: UIViewController?
     private var handedOver = 0
-    private let store = MatchStore(defaults: .standard, prefix: "lab.")
+    private let sharedStore = MatchStore(defaults: .standard, prefix: "lab.")
+    /// `-labReplay YES`: one store per player, like two phones — each hand-over replays the friend's turn.
+    private let playerStores = [MatchStore(defaults: .standard, prefix: "lab.p1."), MatchStore(defaults: .standard, prefix: "lab.p2.")]
+    private var store: MatchStore { flags.labReplay ? playerStores[current] : sharedStore }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -62,23 +77,29 @@ final class LabRootViewController: UIViewController, MatchTransport {
         bg.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(bg)
 
+        let eyebrow = UILabel()
+        eyebrow.attributedText = Theme.label("Developer Lab", size: 11, color: Theme.Dusk.glow.withAlphaComponent(0.85))
         let title = UILabel()
-        title.text = "Game Room Lab"
-        title.font = Theme.font(30, .black)
+        title.text = "Game Room"
+        title.font = Theme.pro(34, .bold)
         title.textColor = .white
         let sub = UILabel()
         sub.text = "Pass & play on one phone — same engine as iMessage."
-        sub.font = Theme.font(14, .semibold)
-        sub.textColor = Theme.textDim
+        sub.font = Theme.pro(15, .regular)
+        sub.textColor = UIColor(white: 1, alpha: 0.6)
+        sub.numberOfLines = 2
         let picker = GamePickerView(games: GameCatalog.all)
         picker.onPick = { [weak self] g in self?.startNewMatch(gameID: g.id) }
-        for v in [title, sub, picker] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        for v in [eyebrow, title, sub, picker] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         NSLayoutConstraint.activate([
-            title.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
+            eyebrow.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 18),
+            eyebrow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            title.topAnchor.constraint(equalTo: eyebrow.bottomAnchor, constant: 2),
             title.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            sub.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
+            sub.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 4),
             sub.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-            picker.topAnchor.constraint(equalTo: sub.bottomAnchor, constant: 14),
+            sub.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20),
+            picker.topAnchor.constraint(equalTo: sub.bottomAnchor, constant: 12),
             picker.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             picker.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             picker.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -95,8 +116,24 @@ final class LabRootViewController: UIViewController, MatchTransport {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if flags.uiBubbles, host == nil {
+            present(LabBubbleGallery())
+            return
+        }
+        if flags.uiDrawer, host == nil {
+            present(LabDrawerPreview())
+            return
+        }
+        if flags.uiPass, host == nil, let g = GameCatalog.game(id: flags.game ?? "four-in-a-row") {
+            let board = Scoreboard(lines: [.init(score: "3"), .init(score: "2")], status: nil)
+            let bubble = BubbleRenderer.content(descriptor: g.descriptor, board: board, phase: .turn(1),
+                                                iconDrawer: { g.drawIcon(in: $0, rect: $1) })
+            present(PassScreen(text: "Pass to Player 2", image: bubble.image) {})
+            return
+        }
         if let id = flags.game, host == nil, handedOver == 0 {
-            store.reset()
+            sharedStore.reset()
+            playerStores.forEach { $0.reset() }
             startNewMatch(gameID: id)
         }
     }
@@ -117,10 +154,33 @@ final class LabRootViewController: UIViewController, MatchTransport {
         addChild(vc)
         vc.view.frame = view.bounds
         vc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        #if DEBUG
+        applyDebugFrame(vc)
+        #endif
         view.addSubview(vc.view)
         vc.didMove(toParent: self)
         host = vc
     }
+
+    #if DEBUG
+    /// `-labFrame 375x667` hosts the screen in a centered rect of that size (hairline outline) to check small
+    /// phones; `-labTopInset 70` adds a top safe-area inset, like the Messages header in the expanded view.
+    private func applyDebugFrame(_ vc: UIViewController) {
+        let d = UserDefaults.standard
+        let top = CGFloat(d.double(forKey: "labTopInset"))
+        if top > 0 { vc.additionalSafeAreaInsets.top = top }
+        guard let spec = d.string(forKey: "labFrame") else { return }
+        let parts = spec.lowercased().split(separator: "x").compactMap { Double($0) }
+        guard parts.count == 2, parts[0] > 100, parts[1] > 100 else { return }
+        let size = CGSize(width: min(parts[0], view.bounds.width), height: min(parts[1], view.bounds.height))
+        vc.view.frame = CGRect(x: (view.bounds.width - size.width) / 2, y: (view.bounds.height - size.height) / 2,
+                               width: size.width, height: size.height)
+        vc.view.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        vc.view.clipsToBounds = true
+        vc.view.layer.borderWidth = 1
+        vc.view.layer.borderColor = UIColor(white: 1, alpha: 0.35).cgColor
+    }
+    #endif
 
     // MARK: MatchTransport
 
@@ -163,6 +223,7 @@ private final class PassScreen: UIViewController {
     private let image: UIImage?
     private let onGo: () -> Void
     private var went = false
+    private let stack = UIStackView()
 
     init(text: String, image: UIImage?, onGo: @escaping () -> Void) {
         self.text = text; self.image = image; self.onGo = onGo
@@ -176,28 +237,57 @@ private final class PassScreen: UIViewController {
         let bg = RoomBackgroundView(frame: view.bounds)
         bg.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(bg)
+
+        let card = UIView()
+        card.layer.shadowColor = UIColor.black.cgColor
+        card.layer.shadowOpacity = 0.35
+        card.layer.shadowRadius = 22
+        card.layer.shadowOffset = CGSize(width: 0, height: 12)
         let bubble = UIImageView(image: image)
-        bubble.layer.cornerRadius = 18
+        bubble.layer.cornerRadius = 22
+        bubble.layer.cornerCurve = .continuous
         bubble.layer.masksToBounds = true
+        bubble.layer.borderWidth = 0.75
+        bubble.layer.borderColor = UIColor(white: 1, alpha: 0.14).cgColor
         bubble.contentMode = .scaleAspectFill
+        bubble.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(bubble)
+
+        let eyebrow = UILabel()
+        eyebrow.attributedText = Theme.label("Turn sent", size: 11, color: UIColor(white: 1, alpha: 0.55))
         let label = UILabel()
         label.text = text
-        label.font = Theme.font(28, .black)
+        label.font = Theme.pro(28, .bold)
         label.textColor = .white
-        let button = PillButton(title: "I'm ready")
+        let sub = UILabel()
+        sub.text = "Hand the phone over — no peeking."
+        sub.font = Theme.pro(15, .regular)
+        sub.textColor = UIColor(white: 1, alpha: 0.6)
+        let button = PillButton(title: "I'm Ready")
         button.addTarget(self, action: #selector(go), for: .touchUpInside)
-        let stack = UIStackView(arrangedSubviews: [bubble, label, button])
+
+        for v in [card, eyebrow, label, sub, button] as [UIView] { stack.addArrangedSubview(v) }
         stack.axis = .vertical
         stack.alignment = .center
-        stack.spacing = 22
+        stack.spacing = 8
+        stack.setCustomSpacing(36, after: card)
+        stack.setCustomSpacing(36, after: sub)
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            bubble.widthAnchor.constraint(equalToConstant: 270), bubble.heightAnchor.constraint(equalToConstant: 180),
-            button.widthAnchor.constraint(equalToConstant: 220), button.heightAnchor.constraint(equalToConstant: 56),
+            stack.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -10),
+            card.widthAnchor.constraint(equalToConstant: 300), card.heightAnchor.constraint(equalToConstant: 200),
+            bubble.topAnchor.constraint(equalTo: card.topAnchor), bubble.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            bubble.leadingAnchor.constraint(equalTo: card.leadingAnchor), bubble.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            button.widthAnchor.constraint(equalToConstant: 240), button.heightAnchor.constraint(equalToConstant: 54),
         ])
+        card.layer.shadowPath = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: 300, height: 200), cornerRadius: 22).cgPath
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        for (i, v) in stack.arrangedSubviews.enumerated() { UIMotion.enter(v, rise: 12, delay: 0.04 * Double(i)) }
     }
 
     @objc private func go() { proceed() }
@@ -206,5 +296,85 @@ private final class PassScreen: UIViewController {
         guard !went else { return }
         went = true
         onGo()
+    }
+}
+
+/// DEBUG review screen (`-uiBubbles YES`): every game's bubble, mid-game and final, as friends see them.
+private final class LabBubbleGallery: UIViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let bg = RoomBackgroundView(frame: view.bounds)
+        bg.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(bg)
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll)
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 14
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
+            stack.centerXAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerXAnchor),
+        ])
+        for g in GameCatalog.all {
+            let row = UIStackView()
+            row.spacing = 12
+            stack.addArrangedSubview(row)
+            for finished in [false, true] {
+                let board = Scoreboard(lines: [.init(score: finished ? "4" : "2"), .init(score: finished ? "3" : "1")],
+                                       status: finished ? nil : "Round 2")
+                let c = BubbleRenderer.content(descriptor: g.descriptor, board: board,
+                                               phase: finished ? .finished(.win(0)) : .turn(1),
+                                               iconDrawer: { g.drawIcon(in: $0, rect: $1) })
+                let iv = UIImageView(image: c.image)
+                iv.layer.cornerRadius = 18
+                iv.layer.cornerCurve = .continuous
+                iv.layer.masksToBounds = true
+                iv.translatesAutoresizingMaskIntoConstraints = false
+                iv.widthAnchor.constraint(equalToConstant: 174).isActive = true
+                iv.heightAnchor.constraint(equalToConstant: 116).isActive = true
+                row.addArrangedSubview(iv)
+            }
+        }
+    }
+}
+
+/// DEBUG review screen (`-uiDrawer YES`): the Messages compact drawer at its real height, over a fake chat.
+private final class LabDrawerPreview: UIViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        let chat = UILabel()
+        chat.text = "Messages"
+        chat.font = Theme.pro(17, .semibold)
+        chat.textColor = UIColor(white: 1, alpha: 0.4)
+        let sheet = UIView()
+        sheet.layer.cornerRadius = 12
+        sheet.layer.cornerCurve = .continuous
+        sheet.clipsToBounds = true
+        let bg = RoomBackgroundView()
+        let drawer = GameDrawerView(games: GameCatalog.visible)
+        for v in [chat, sheet] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        for v in [bg, drawer] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; sheet.addSubview(v) }
+        NSLayoutConstraint.activate([
+            chat.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            chat.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 120),
+            sheet.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            sheet.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            sheet.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            sheet.heightAnchor.constraint(equalToConstant: 336),
+            bg.topAnchor.constraint(equalTo: sheet.topAnchor), bg.bottomAnchor.constraint(equalTo: sheet.bottomAnchor),
+            bg.leadingAnchor.constraint(equalTo: sheet.leadingAnchor), bg.trailingAnchor.constraint(equalTo: sheet.trailingAnchor),
+            drawer.topAnchor.constraint(equalTo: sheet.topAnchor), drawer.bottomAnchor.constraint(equalTo: sheet.bottomAnchor),
+            drawer.leadingAnchor.constraint(equalTo: sheet.leadingAnchor), drawer.trailingAnchor.constraint(equalTo: sheet.trailingAnchor),
+        ])
     }
 }
