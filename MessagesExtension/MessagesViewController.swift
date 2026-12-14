@@ -30,6 +30,9 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     override func willBecomeActive(with conversation: MSConversation) {
         super.willBecomeActive(with: conversation)
+        // The home-screen app may have changed the look or my avatar since we last ran (shared App Group).
+        Theme.reloadStoredMode()
+        ProfileStore.shared.reloadFromStore()
         // A tapped game bubble ALWAYS opens its match — even when Messages starts us compact and expands a moment
         // later (launch() asks for expanded and presents once the transition lands). Showing the picker here was
         // the "opens the game menu instead of my turn" bug.

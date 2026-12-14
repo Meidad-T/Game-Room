@@ -333,7 +333,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             guard let self, self.panelVisible else { return }
             self.panel.celebrate()
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            Haptics.notify(.success)
         }
     }
 

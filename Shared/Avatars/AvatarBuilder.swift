@@ -321,7 +321,7 @@ public final class AvatarBuilderViewController: UIViewController {
 
     private func selectTab(_ i: Int) {
         guard i >= 0, i < tabs.count, tabs[i] != category else { return }
-        UISelectionFeedbackGenerator().selectionChanged()
+        Haptics.selection()
         category = tabs[i]
         UIView.transition(with: grid, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction], animations: {
             self.grid.reloadData()
@@ -331,7 +331,7 @@ public final class AvatarBuilderViewController: UIViewController {
 
     private func choose(_ variant: Int?) {
         guard parts[category] != variant else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.impact(.light)
         let old = options.firstIndex(where: { $0 == parts[category] })
         parts[category] = variant
         refreshPreview(animated: true)
@@ -343,7 +343,7 @@ public final class AvatarBuilderViewController: UIViewController {
     }
 
     @objc private func shuffleTapped() {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Haptics.impact(.medium)
         parts = AvatarParts.random()
         refreshPreview(animated: true)
         bump(preview, scale: 0.9, damping: 0.55)
@@ -355,7 +355,7 @@ public final class AvatarBuilderViewController: UIViewController {
     @objc private func saveTapped() {
         view.endEditing(true)
         store.save(avatar: parts, name: nameField.text)
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        Haptics.notify(.success)
         let done = onFinish
         dismiss(animated: true) { done?(true) }
     }
@@ -563,9 +563,26 @@ final class AvatarTabBar: UIView {
         setNeedsLayout()
     }
 
+    /// Soft fade at both edges so tabs scrolled out of view read as "more this way" (the first and last tabs sit in
+    /// the 16 pt content inset, clear of the fade, when scrolled to an end).
+    private let edgeFade: CAGradientLayer = {
+        let g = CAGradientLayer()
+        g.startPoint = CGPoint(x: 0, y: 0.5)
+        g.endPoint = CGPoint(x: 1, y: 0.5)
+        g.colors = [UIColor.clear.cgColor, UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+        return g
+    }()
+
     override func layoutSubviews() {
         super.layoutSubviews()
         scroll.frame = bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        edgeFade.frame = bounds
+        let f = bounds.width > 0 ? NSNumber(value: Double(14 / bounds.width)) : 0
+        edgeFade.locations = [0, f, NSNumber(value: 1 - f.doubleValue), 1]
+        layer.mask = edgeFade
+        CATransaction.commit()
         var x: CGFloat = 0
         for b in buttons {
             let w = ceil(b.intrinsicContentSize.width)

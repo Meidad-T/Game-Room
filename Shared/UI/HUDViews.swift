@@ -148,7 +148,7 @@ public final class ThemeToggle: UIControl {
     @objc private func tapped() {
         let day = !shownDay
         shownDay = day
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.impact(.light)
         let (l, r) = slots
         UIMotion.spring(0.5, damping: 0.7, velocity: 0.4, {
             self.thumb.center = day ? CGPoint(x: l.midX, y: l.midY) : CGPoint(x: r.midX, y: r.midY)
@@ -675,7 +675,7 @@ final class ActionPanel: UIView {
     }
 
     @objc private func tapped(_ sender: UIButton) {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Haptics.impact(.medium)
         actions[sender.tag]()
     }
 }

@@ -338,6 +338,62 @@ final class AvatarTests: XCTestCase {
     }
 }
 
+/// Settings shared with the home-screen app (look, haptics) — stage B.
+final class SharedSettingsTests: XCTestCase {
+    func testHapticsSwitchPersistsAndDefaultsOn() {
+        let key = "gr.haptics"
+        let saved = SharedDefaults.store.object(forKey: key)
+        defer { SharedDefaults.store.set(saved, forKey: key) }
+        SharedDefaults.store.removeObject(forKey: key)
+        XCTAssertTrue(Haptics.isEnabled, "haptics are on until the user turns them off")
+        Haptics.isEnabled = false
+        XCTAssertFalse(Haptics.isEnabled)
+        XCTAssertEqual(SharedDefaults.store.object(forKey: key) as? Bool, false)
+        Haptics.impact(.light); Haptics.selection(); Haptics.notify(.success)   // silenced, must not crash
+        Haptics.isEnabled = true
+        XCTAssertTrue(Haptics.isEnabled)
+    }
+
+    /// The look is stored in the shared defaults; a change made by the other process (app <-> Messages) is picked
+    /// up by `reloadStoredMode()` and announced.
+    func testThemeModeLivesInSharedDefaultsAndReloads() throws {
+        try XCTSkipIf(Theme.sceneOverride != nil, "a host is forcing a look")
+        try XCTSkipIf(UserDefaults.standard.string(forKey: "themeMode") != nil, "-themeMode launch override")
+        let key = "gr.themeMode"
+        let original = Theme.mode
+        defer { Theme.mode = original }
+        Theme.mode = original == .dusk ? .daylight : .dusk   // (setting the current mode is a no-op)
+        Theme.mode = .daylight
+        XCTAssertEqual(SharedDefaults.store.string(forKey: key), "daylight")
+        Theme.mode = .dusk
+        XCTAssertEqual(SharedDefaults.store.string(forKey: key), "dusk")
+        Theme.mode = .daylight
+        // The other process switches back to Dusk behind our back.
+        SharedDefaults.store.set("dusk", forKey: key)
+        XCTAssertEqual(Theme.mode, .daylight, "cached until reloaded")
+        let posted = expectation(forNotification: Theme.didChange, object: nil)
+        Theme.reloadStoredMode()
+        wait(for: [posted], timeout: 1)
+        XCTAssertEqual(Theme.mode, .dusk)
+        // Garbage in the store falls back to Dusk.
+        SharedDefaults.store.set("neon", forKey: key)
+        Theme.reloadStoredMode()
+        XCTAssertEqual(Theme.mode, .dusk)
+    }
+
+    func testProfileStoreUsesSharedDefaults() {
+        XCTAssertEqual(ProfileStore.appGroup, SharedDefaults.appGroup)
+        XCTAssertEqual(SharedDefaults.appGroup, "group.com.meidadtroper.gameroom")
+        // Unsigned simulator builds have no group container: everything falls back to the standard defaults.
+        if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SharedDefaults.appGroup) == nil {
+            XCTAssertFalse(SharedDefaults.isShared)
+        }
+        let posted = expectation(forNotification: ProfileStore.didChange, object: nil)
+        ProfileStore.shared.reloadFromStore()
+        wait(for: [posted], timeout: 1)
+    }
+}
+
 @MainActor private final class AvatarTransport: MatchTransport {
     let id: String
     var profile: String

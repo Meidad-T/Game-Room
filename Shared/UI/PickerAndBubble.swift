@@ -221,7 +221,7 @@ public final class GamePickerView: UIView, UICollectionViewDataSource, UICollect
     }
 
     public func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.impact(.light)
         onPick?(sections[indexPath.section].1[indexPath.item])
     }
 

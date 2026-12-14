@@ -107,7 +107,7 @@ public enum AvatarRenderer {
 /// (`group.com.meidadtroper.gameroom`) when the group container exists — then the home-screen app and the
 /// Messages extension share it — otherwise in this process's standard defaults (migrated once the group exists).
 public final class ProfileStore {
-    public static let appGroup = "group.com.meidadtroper.gameroom"
+    public static let appGroup = SharedDefaults.appGroup
     /// Posted on the main thread after the profile changes.
     public static let didChange = Notification.Name("GameRoomProfileDidChange")
 
@@ -120,9 +120,8 @@ public final class ProfileStore {
     public init(defaults: UserDefaults) { self.defaults = defaults }
 
     private convenience init() {
-        let fm = FileManager.default
-        if fm.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroup) != nil,
-           let group = UserDefaults(suiteName: Self.appGroup) {
+        if SharedDefaults.isShared {
+            let group = SharedDefaults.store
             // First run with the shared group: bring over a profile saved before App Groups were enabled.
             let local = UserDefaults.standard
             if group.string(forKey: Self.avatarKey) == nil, let code = local.string(forKey: Self.avatarKey) {
@@ -173,6 +172,10 @@ public final class ProfileStore {
         defaults.set(PlayerProfile.sanitizedName(name), forKey: Self.nameKey)
         notify()
     }
+
+    /// The other process (home-screen app / Messages) may have saved a new profile: tell observers to re-read it.
+    /// Call when the app or extension becomes active.
+    public func reloadFromStore() { notify() }
 
     private func notify() {
         if Thread.isMainThread {
