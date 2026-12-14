@@ -319,6 +319,7 @@ final class DartsStage: GameStage<DartsRules> {
         handShadow.zRotation = 0.12
         flickTop = area.minY + area.height * DartsStage.flickZone
         flicks.autoReleaseDistance = size.height * DartsStage.autoRelease
+        flicks.cancelledSpeedFloor = CGFloat(P.idealSpeed) * size.height
         #if DEBUG
         if DartsStage.debugArea != nil { debugFrame.path = CGPath(rect: area, transform: nil) }
         #endif

@@ -47,6 +47,11 @@ open class GameStage<R: GameRules>: SKScene {
     /// `color(for:)`, your scoreboard).
     open var hidesHUD: Bool { false }
 
+    /// A player's avatar (their Game Room profile picture) as a circular image `diameter` points wide, or nil if they
+    /// have none (then draw their initial). Supplied by the host; games that draw their own header use it.
+    public func avatarImage(for seat: Seat, diameter: CGFloat) -> UIImage? { avatarProvider?(seat, diameter) }
+    var avatarProvider: ((Seat, CGFloat) -> UIImage?)?
+
     var submitHandler: ((R.Move) -> Void)?
     var insets: UIEdgeInsets = .zero { didSet { if insets != oldValue { relayout() } } }
     private var didSetUp = false

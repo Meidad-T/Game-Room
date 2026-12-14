@@ -49,6 +49,13 @@ public final class FlickTracker {
     public var minLength: CGFloat = 24
     /// Flick must point upward: dy / length >= this (0.25 ≈ within ±75° of straight up).
     public var minUpwardness: CGFloat = 0.25
+    /// When Messages steals the touch (`cancel()`), it often does so within the first few points of movement —
+    /// e.g. a player who held the ball to time a moving target, then flicked. Such strokes are accepted with
+    /// these much lower thresholds, and their speed is raised to at least `cancelledSpeedFloor` (pt/s) if set
+    /// (games set it to their "normal flick" speed), because only the first instant of the flick was measured.
+    public var cancelMinLength: CGFloat = 5
+    public var cancelMinSpeed: CGFloat = 40
+    public var cancelledSpeedFloor: CGFloat?
     /// Velocity window before release.
     public var window: TimeInterval = 0.08
     /// If the finger rested this long, the flick starts again from there.
@@ -160,10 +167,13 @@ public final class FlickTracker {
         // Overall stroke direction.
         let dx = last.p.x - start.p.x, dy = last.p.y - start.p.y
         let length = hypot(dx, dy)
-        guard length >= minLength, speed >= minSpeed, dy / max(length, 1) >= minUpwardness, vy > 0 else { return nil }
+        let cancelled = trigger == .cancelled
+        guard length >= (cancelled ? cancelMinLength : minLength), speed >= (cancelled ? cancelMinSpeed : minSpeed),
+              dy / max(length, 1) >= minUpwardness, vy > 0 || cancelled else { return nil }
+        let finalSpeed = cancelled ? max(speed, cancelledSpeedFloor ?? 0) : speed
         // Too old (finger stopped before lifting) — not a flick.
         if trigger == .lift, last.t - a.t > window * 2.5 { return nil }
-        return Flick(direction: CGVector(dx: dx / length, dy: dy / length), speed: speed, start: start.p, end: last.p,
+        return Flick(direction: CGVector(dx: dx / length, dy: dy / length), speed: finalSpeed, start: start.p, end: last.p,
                      length: length, duration: last.t - start.t, trigger: trigger)
     }
 }

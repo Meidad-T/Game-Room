@@ -10,6 +10,8 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
     private var errorView: UIView?
     private var host: UIViewController?
     private var pendingLaunch: (AnyGame, MatchLaunch)?
+    /// Whether the bubble the user tapped (conversation.selectedMessage) was already opened this activation.
+    private var selectedHandled = false
     /// Session per match so a new turn replaces the old bubble (older ones collapse in the transcript).
     private var sessions: [String: MSSession] = [:]
 
@@ -24,7 +26,12 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     override func willBecomeActive(with conversation: MSConversation) {
         super.willBecomeActive(with: conversation)
-        if let message = conversation.selectedMessage, presentationStyle != .compact {
+        // A tapped game bubble ALWAYS opens its match — even when Messages starts us compact and expands a moment
+        // later (launch() asks for expanded and presents once the transition lands). Showing the picker here was
+        // the "opens the game menu instead of my turn" bug.
+        selectedHandled = false
+        if let message = conversation.selectedMessage, message.url != nil {
+            selectedHandled = true
             open(message)
         } else {
             showPicker()
@@ -33,6 +40,7 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     override func didSelect(_ message: MSMessage, conversation: MSConversation) {
         super.didSelect(message, conversation: conversation)
+        selectedHandled = true
         open(message)
     }
 
@@ -46,6 +54,11 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         if presentationStyle == .expanded, let (game, launch) = pendingLaunch {
             pendingLaunch = nil
             present(game, launch)
+        } else if presentationStyle == .expanded, host == nil, !selectedHandled,
+                  let message = activeConversation?.selectedMessage, message.url != nil {
+            // Messages expanded us for a tapped bubble without telling us first: open that match.
+            selectedHandled = true
+            open(message)
         }
     }
 
