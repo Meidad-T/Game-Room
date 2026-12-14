@@ -403,7 +403,8 @@ final class ColorContestTests: XCTestCase {
         XCTAssertEqual(R.percent(1024), 100)
         XCTAssertEqual(R.percent(0), 0)
         XCTAssertEqual(R.percent(381), 37.2)
-        XCTAssertTrue(R.isTimeout(R.timeoutMove().m))
+        XCTAssertTrue(R.isTimeout(R.timeoutMove()))
+        XCTAssertFalse(R.isTimeout(R.Move(m: R.emptyMask, ms: 12_000, n: nil, p: nil)), "a 0% photo is not a time-out")
     }
 
     func testScoreboardNeverShowsPercentages() {

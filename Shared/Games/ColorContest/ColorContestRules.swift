@@ -258,5 +258,8 @@ enum ColorContestRules: GameRules {
         Move(m: emptyMask, ms: max(0, min(maxMillis, ms)), n: rounds, p: nil)
     }
 
-    static func isTimeout(_ m: String) -> Bool { m == emptyMask }
+    /// A time-out = no matching pixels AND the full round time used. A real photo that simply scores 0% (common!)
+    /// is NOT a time-out — that confusion showed "Time's up" right after a normal Submit. Display only.
+    static func isTimeout(_ move: Move) -> Bool { move.m == emptyMask && move.ms >= roundSeconds * 1000 }
+    static func isTimeout(_ pick: Pick) -> Bool { pick.m == emptyMask && pick.ms >= roundSeconds * 1000 }
 }

@@ -561,8 +561,9 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         header.removeAction(forKey: "refill")
         headerHex = sw.hex
         let top = area.maxY, h = headerH
-        let bw = max(150, min(area.width - 178, 228))
-        let bh = max(78, min(bw * 0.5, h - 66, 114))
+        // Owner: badge ~87% of its first size (it felt a bit big).
+        let bw = max(132, min(area.width - 178, 228) * 0.87)
+        let bh = max(68, min(bw * 0.5, h - 66, 99))
         let stackH = 13 + 14 + bh
         let capY = top - (h - stackH) / 2 - 6
         let bc = CGPoint(x: area.midX, y: capY - 6.5 - 14 - bh / 2)
@@ -1421,7 +1422,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         stopTimer()
         gallery.remove(animated: true)
         if seat == viewer {
-            if R.isTimeout(move.m) {
+            if R.isTimeout(move) {
                 setHeader(after, round: round, caption: "Find this color", points: before.points, active: viewer)
                 if screen != .timeUp || isReplay {
                     newScreen(animated: true)
@@ -1824,7 +1825,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
             screen = .waiting
             return
         }
-        if R.isTimeout(mine.m) {
+        if R.isTimeout(mine) {
             _ = buildTimeUp("\(friendName) plays next", animated: false)
             return
         }
