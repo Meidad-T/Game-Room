@@ -1,6 +1,7 @@
 # Color Contest — working notes
 
-Status: **stage 3 (owner redesign: own header + inline gallery, 90 s) done** — see "Stage 3" below. Shots: `re/shots/cc3_*.jpg`.
+Status: **v3 (rulesVersion 3) built** — rounds option, photos in moves, 503-color bank, sticker badge, side-by-side photo
+reveal with +1 confetti. See "v3" at the bottom (it supersedes older notes where they disagree). Shots: `re/shots/cc4_*.jpg`.
 
 ## Files
 - `ColorContestRules.swift` — palette (24 everyday colors), State/Move, turn order, scoring, bot, mask/luma codecs.
@@ -94,3 +95,58 @@ Status: **stage 3 (owner redesign: own header + inline gallery, 90 s) done** —
   NOT re-shot in the new layout: reveal, sealed, waiting, final (layout math checked for 393x852 and 375x667).
 - Known: the system shows a one-time "Private Access to Photos" notice over the embedded gallery on first use; the
   embedded picker shows "Loading…" for a few seconds on a cold simulator; the Dusk gallery is system black.
+
+## v3 (owner feedback, rulesVersion 3)
+Files: `ColorContestPalette.swift` (color bank), `ColorContestPhoto.swift` (thumbnail codec, URL budget, photo cache) are new.
+- **Rules.** Move `{m, ms, n?, p?}` (the 16x16 luma `l` is GONE — dots are rebuilt from the photo instead). `n` = rounds
+  (2/4/6), REQUIRED on the first move, illegal afterwards (`State.planned`, 0 before the first move). Round k (1-based)
+  is opened by seat 0 when odd, seat 1 when even (`R.slot(step)`, `R.firstSeat`); a turn = finish a round + open the
+  next, so each message carries 1-2 photos. All planned rounds are played (no early end); tied after them -> ONE
+  tiebreaker round (seat 0 first); still tied -> draw. Max 14 moves. `State.rounds` always has 7 rounds (colors drawn
+  up front). Status "Round 2 of 4 • Dusty Rose" / "Tiebreaker • …" / "Round 1 • …" before the plan is known.
+- **Photo `p`** (display only): base64 of `[flag] + JPEG` — 64 px center square, APPn stripped and the standard Huffman
+  tables (Annex K, verified byte for byte against `ColorContestPhoto.standardTables`, captured from ImageIO) stripped
+  (flag 1; receiver re-inserts). ~430 B of headers saved -> decent quality at 700-1300 B. validate: absent or <= 2000
+  chars, padded base64, never traps. `wireCompacted` drops `p` (moves of earlier messages travel without photos).
+  Score / fingerprint / phase never read `p` (`testWireCompactedStripsOnlyThePhoto`). State `Pick.p` keeps it when it
+  travelled (display + cache harvest only).
+- **URL budget.** At Submit (background), `ColorContestPhoto.encode` walks a quality ladder (0.72 … 0.1 at 64 px, then
+  48 px) and keeps the best one for which `ColorContestPhoto.urlLength(before:move:seat:) <= 4300`: it rebuilds the
+  record from the state exactly like the session sends it (earlier messages compacted, 36-char ids) and, if the turn
+  continues, reserves a worst-case next move (noise mask + an equally big photo). No fit -> no photo (fallback dots).
+  Measured (`testURLSizeWithPhotos`): 14-move match with photos longest 3874, worst-case noise masks 4220; photos
+  >= 716 B. Contract (bots, no photos) longest 1692.
+- **Cache** (`ColorContestPhotoCache`, main thread): Caches/ColorContestPhotos/<seed>-<round>-<seat> (the `p` payload),
+  plus `<key>-hd` = 240 px JPEG of the local player's own pick (preferred). Stored on Submit, on every animated move
+  with `p`, and harvested from every shown state. Files > 60 days pruned once per process. `-colorClearCache YES` wipes
+  it (DEBUG).
+- **Bank** (`ColorContestPalette.all`, 503 colors, unique names + hex): the 24 classics (exact hex), 38 OKLCH hue
+  families x 10 modifiers (Pale/Light/Soft/—/Vivid/Deep/Dark/Dusty/Muted/Smoky, chroma as a fraction of the sRGB gamut
+  max), ~70 earthy/everyday specials, 27 neutrals. Deterministic: DetMath sin/cos + Newton roots with fixed 90
+  iterations (only + - * /), CIELAB computed the same way. `pick(7, seed:)` draws seeded colors with CIE76 ΔE >= 25
+  to every earlier pick (`testColorsAreSeededAndClearlyDifferent`: 300 seeds). Changing the bank = bump rulesVersion.
+  Preview tool used while tuning: a macOS harness rendering all swatches (not in the repo).
+- **Analyzer**: ΔE 24, tightened for very dark (L* < 30 -> down to 19.5) and near-white (L* > 90 -> 21.5) targets.
+  Solid frames of every bank color score 1024; ΔE >= 40 colors score 0 (`testAnalyzerWorksForEveryColor`).
+- **Badge**: `ColorContestArt.sticker` — rounded quadrilateral, left edge shorter (top edge rises to the right, bottom
+  dips slightly), r = 17% of the short side, tilt +0.03 rad, soft blurred shadow (`softShadow`). Thick 5 pt outline
+  (white 96% Dusk / ink Daylight) traced on `sticker(grow:)` = the timer (depletes clockwise from mid-top; faint track
+  underneath; last 10 s rose + pulsing width). After a submitted move the outline refills smoothly (results read clean).
+- **Header circles** use `avatarImage(for:diameter:)` when non-nil (seat ring on top), else tinted disc + initial. Same
+  for the mini avatars in the reveal name tags.
+- **Rounds chooser**: creator's first move only — "ROUNDS [2|4|6]" segmented capsules at the top of the sheet (white /
+  ink sliding thumb, spring); the gallery + chosen photo sit 56 pt lower on that turn (`turnInset`). Last choice is
+  remembered (`colorContest.rounds`). Dims on Submit. Time-out move carries the choice too.
+- **Reveal** (both played a round): I'm 2nd -> my chosen photo card springs from big to the left slot (no solo
+  analysis); friend's move completing a round -> both cards pop in. Both PHOTOS (mine sharp, theirs the 64 px thumb,
+  smoothly upscaled) with name tags (mini avatar + name) -> both pixelate together -> one diagonal wave across both
+  with both counters synced to their lit dots -> winner gold / loser dimmed + title -> gold "+1" capsule on the winner
+  card's corner -> 18 confetti pieces burst and fly on bowed curves into the winner's header circle; first arrival
+  ticks the header points (pop) and pulses the circle. Tie: "Tie — no point", no badge. Sealed card unchanged (never
+  shows their photo / score). Missing photo -> neutral dots that wave into target / gray.
+- **Final**: up to 7 rows (row height adapts 28-58 pt; compact rows drop the round subtitle), each with both photo
+  thumbnails (from the cache) + percentages.
+- New DEBUG flags: `-colorRounds N` (preselect 2/4/6), `-colorClearCache YES`.
+- Demo recipes: reveal = `-seed e8d -auto YES -delay 4 -autoTurns 1 -colorDemo YES -colorDemoAuto YES
+  -colorDemoFreeze T` (T 1.25 photos, 3.1 mid-wave, 5.5 confetti); chooser = `-colorDemo YES -colorHoldChosen 62
+  -colorRounds 4`; full match = `-auto YES -delay 4 -colorDemo YES -colorDemoAuto YES -colorRounds 4 -uiHoldResult YES`.

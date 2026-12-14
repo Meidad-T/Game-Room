@@ -558,6 +558,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
 
     private func buildHeader(_ sw: ColorContestSwatch) {
         header.removeAllChildren()
+        header.removeAction(forKey: "refill")
         headerHex = sw.hex
         let top = area.maxY, h = headerH
         let bw = max(150, min(area.width - 178, 228))
@@ -579,11 +580,10 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         let w = Self.ringWidth
         let shape = ColorContestArt.sticker(width: bw, height: bh)
         outline = ColorContestArt.sticker(width: bw, height: bh, grow: w / 2 - 0.6)
-        let outer = ColorContestArt.closedPath(ColorContestArt.sticker(width: bw, height: bh, grow: w - 0.6))
-        let shadow = SKShapeNode(path: outer)
-        shadow.fillColor = UIColor(white: 0, alpha: Theme.isDay ? 0.09 : 0.22)
-        shadow.strokeColor = .clear
-        shadow.position = CGPoint(x: 0, y: -3.5)
+        let soft = ColorContestArt.softShadow(shape, key: "\(Int(bw))x\(Int(bh))", blur: Theme.isDay ? 9 : 12, drop: 3,
+                                              alpha: Theme.isDay ? 0.13 : 0.4)
+        let shadow = SKSpriteNode(texture: soft.texture)
+        shadow.size = soft.size
         shadow.zPosition = -1
         group.addChild(shadow)
         let fill = SKShapeNode(path: ColorContestArt.closedPath(shape))
@@ -740,10 +740,26 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     }
 
     private func resetTimerRing() {
+        header.removeAction(forKey: "refill")
         timerUrgent = false
         timerStroke?.strokeColor = ringColor
         timerStroke?.lineWidth = Self.ringWidth
         setTimerFrac(1)
+    }
+
+    /// The round is played: the outline refills smoothly (results read clean, no half-spent timer).
+    private func refillTimerRing() {
+        timerUrgent = false
+        timerStroke?.strokeColor = ringColor
+        timerStroke?.lineWidth = Self.ringWidth
+        let from = max(0, lastTimerFrac)
+        guard from < 0.999 else { return }
+        header.removeAction(forKey: "refill")
+        header.run(.customAction(withDuration: 0.8) { [weak self] _, t in
+            let p = min(1, max(0, t / 0.8))
+            let e = 1 - (1 - p) * (1 - p) * (1 - p)
+            self?.setTimerFrac(from + (1 - from) * e)
+        }, withKey: "refill")
     }
 
     private func bumpPoints(_ points: [Int], winner: Seat?) {
@@ -1418,6 +1434,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
                     if both {
                         self.newScreen(animated: true)
                         self.headerCaption?.string = R.roundTitle(round, after).uppercased()
+                        self.refillTimerRing()
                         self.playReveal(round, after, myCard: nil, newPoints: after.points) { [weak self] in self?.finishMove(after) }
                     } else {
                         self.timeUpSub?.string = "\(self.friendName) plays next"
@@ -1427,6 +1444,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
                 return
             }
             let a = (!isReplay && cachedMove == move) ? cached : nil
+            refillTimerRing()
             if both {
                 // Second in the round: straight to the side-by-side reveal (my photo slides over to the left).
                 setHeader(after, round: round, caption: R.roundTitle(round, after), points: before.points, active: viewer)
@@ -1837,7 +1855,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         let w = min(area.width - 32, 380)
         let cardTop = top - 62
         let headH: CGFloat = 30
-        let rowH: CGFloat = max(28, min(58, ((cardTop - restBottom + 40) - headH) / rowsN))
+        let rowH: CGFloat = max(28, min(58, ((cardTop - restBottom) - headH) / rowsN))
         let h = rowsN * rowH + headH + 4
         let card = SKSpriteNode(texture: ColorContestArt.card(size: CGSize(width: w, height: h), radius: 20))
         card.size = CGSize(width: w, height: h)

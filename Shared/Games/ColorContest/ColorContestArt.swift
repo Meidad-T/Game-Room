@@ -325,6 +325,26 @@ extension ColorContestArt {
         return pts
     }
 
+    /// Soft drop shadow for a closed y-up outline centered on the origin: a texture whose (opaque) shape sits exactly
+    /// under the outline — hidden by the badge — with only the blurred halo (shifted down by `drop`) showing.
+    static func softShadow(_ pts: [CGPoint], key: String, blur: CGFloat, drop: CGFloat, alpha: CGFloat) -> (texture: SKTexture, size: CGSize) {
+        let mx = pts.map { abs($0.x) }.max() ?? 1, my = pts.map { abs($0.y) }.max() ?? 1
+        let size = CGSize(width: ((mx + blur * 2 + 2) * 2).rounded(.up), height: ((my + blur * 2 + drop + 2) * 2).rounded(.up))
+        let tex = GameArt.texture("cc-shadow-\(key)-\(blur)-\(alpha)", size: size) { ctx, rect in
+            let path = CGMutablePath()
+            for (i, p) in pts.enumerated() {
+                let q = CGPoint(x: p.x + rect.width / 2, y: rect.height / 2 - p.y)
+                if i == 0 { path.move(to: q) } else { path.addLine(to: q) }
+            }
+            path.closeSubpath()
+            ctx.setShadow(offset: CGSize(width: 0, height: drop), blur: blur, color: UIColor(white: 0, alpha: alpha).cgColor)
+            ctx.addPath(path)
+            ctx.setFillColor(UIColor.black.cgColor)
+            ctx.fillPath()
+        }
+        return (tex, size)
+    }
+
     /// Offsets a clockwise (y-up) closed outline outward by `d`.
     static func offset(_ pts: [CGPoint], by d: CGFloat) -> [CGPoint] {
         let n = pts.count
