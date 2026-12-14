@@ -19,7 +19,8 @@ extension Theme {
     /// Posted (on the main thread) after `mode` changes.
     public static let didChange = Notification.Name("GameRoomThemeDidChange")
 
-    /// The current look. Persisted per app/extension (UserDefaults).
+    /// The current look. Persisted in `SharedDefaults` (App Group: the home-screen app's Settings and the Messages
+    /// toggle change the same value; a pre-group choice in the standard defaults still counts until then).
     public static var mode: ThemeMode {
         get {
             if let o = sceneOverride { return o }
@@ -31,16 +32,26 @@ extension Theme {
                 return m
             }
             #endif
-            let m = UserDefaults.standard.string(forKey: modeKey).flatMap(ThemeMode.init(rawValue:)) ?? .dusk
+            let stored = SharedDefaults.store.string(forKey: modeKey) ?? UserDefaults.standard.string(forKey: modeKey)
+            let m = stored.flatMap(ThemeMode.init(rawValue:)) ?? .dusk
             cachedMode = m
             return m
         }
         set {
             guard newValue != mode else { return }
             cachedMode = newValue
-            UserDefaults.standard.set(newValue.rawValue, forKey: modeKey)
+            SharedDefaults.store.set(newValue.rawValue, forKey: modeKey)
             NotificationCenter.default.post(name: didChange, object: nil)
         }
+    }
+
+    /// Re-reads the stored look (the other process may have changed it: call when the app / extension becomes
+    /// active). Posts `didChange` if the visible mode changed.
+    public static func reloadStoredMode() {
+        guard cachedMode != nil else { return }
+        let before = mode
+        cachedMode = nil
+        if mode != before { NotificationCenter.default.post(name: didChange, object: nil) }
     }
 
     /// While a game WITHOUT a Daylight look is on screen, the host forces Dusk so its chrome matches the scene.

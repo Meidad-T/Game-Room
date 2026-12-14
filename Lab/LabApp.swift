@@ -22,6 +22,10 @@ import UIKit
 ///   -labFrame WxH       host screens in a centered WxH rect (e.g. 375x667 = iPhone SE) — DEBUG
 ///   -labTopInset N      extra top safe-area inset (the Messages header in the expanded view) — DEBUG
 ///   -themeMode daylight force a look for this launch (dusk | daylight) — DEBUG; the sun/moon toggle persists it
+///   -uiAvatar YES       open the avatar builder sheet at launch (`-uiAvatarTab hair` picks the tab: body | shirt |
+///                       eyes | mouth | hair | facialHair | background)
+///   -avatarCode <code>  set my avatar for this launch (e.g. v1.bg5.b3.s8.e3.m2.h30.f2), `-avatarName Dana` my name — DEBUG
+///   -labAvatar2 YES     Player 2 sends a different (fixed random) avatar, so two-phone replays show two avatars
 @main
 final class LabAppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool { true }
@@ -59,6 +63,9 @@ struct LabFlags {
     var uiPass: Bool { d.bool(forKey: "uiPass") }
     var uiDrawer: Bool { d.bool(forKey: "uiDrawer") }
     var labReplay: Bool { d.bool(forKey: "labReplay") }
+    var uiAvatar: Bool { d.bool(forKey: "uiAvatar") }
+    var uiAvatarTab: AvatarParts.Part? { d.string(forKey: "uiAvatarTab").flatMap(AvatarParts.Part.init(rawValue:)) }
+    var labAvatar2: Bool { d.bool(forKey: "labAvatar2") }
 }
 
 final class LabRootViewController: UIViewController, MatchTransport {
@@ -75,6 +82,7 @@ final class LabRootViewController: UIViewController, MatchTransport {
     private let homeTitle = UILabel()
     private let homeSub = UILabel()
     private var themeObserver: NSObjectProtocol?
+    private var openedAvatarOnce = false
 
     /// Home header colors for the current look (the picker and background re-render themselves).
     private func applyHomeColors() {
@@ -101,18 +109,25 @@ final class LabRootViewController: UIViewController, MatchTransport {
             self?.applyHomeColors()
         }
         let toggle = ThemeToggle()
+        let avatar = AvatarButton(side: 44)
+        avatar.addTarget(self, action: #selector(openAvatarBuilder), for: .touchUpInside)
         let picker = GamePickerView(games: GameCatalog.all)
         picker.onPick = { [weak self] g in self?.startNewMatch(gameID: g.id) }
-        for v in [eyebrow, title, sub, picker, toggle] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        for v in [eyebrow, title, sub, picker, toggle, avatar] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         NSLayoutConstraint.activate([
             toggle.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
             toggle.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            avatar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
+            avatar.centerYAnchor.constraint(equalTo: title.centerYAnchor, constant: -7),
+            avatar.widthAnchor.constraint(equalToConstant: 44),
+            avatar.heightAnchor.constraint(equalToConstant: 44),
             eyebrow.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 18),
-            eyebrow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            eyebrow.leadingAnchor.constraint(equalTo: title.leadingAnchor),
             title.topAnchor.constraint(equalTo: eyebrow.bottomAnchor, constant: 2),
-            title.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            title.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 12),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: toggle.leadingAnchor, constant: -10),
             sub.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 4),
-            sub.leadingAnchor.constraint(equalTo: title.leadingAnchor),
+            sub.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
             sub.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20),
             picker.topAnchor.constraint(equalTo: sub.bottomAnchor, constant: 12),
             picker.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -129,8 +144,18 @@ final class LabRootViewController: UIViewController, MatchTransport {
         }
     }
 
+    @objc private func openAvatarBuilder() {
+        guard presentedViewController == nil else { return }
+        present(AvatarBuilderViewController.sheet(initialTab: flags.uiAvatarTab ?? .body), animated: true)
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if flags.uiAvatar, host == nil, !openedAvatarOnce {
+            openedAvatarOnce = true
+            openAvatarBuilder()
+            return
+        }
         if flags.uiBubbles, host == nil {
             present(LabBubbleGallery())
             return
@@ -204,6 +229,17 @@ final class LabRootViewController: UIViewController, MatchTransport {
     var sendTitle: String { "Pass to Player \(2 - current)" }
 
     func displayName(seat: Seat, playerID: String, isLocal: Bool) -> String { "Player \(seat + 1)" }
+
+    /// Both Lab players share this device's profile; `-labAvatar2 YES` gives Player 2 its own (fixed random) avatar.
+    var localProfileCode: String {
+        if current == 1, flags.labAvatar2 {
+            // Display-only, so a stdlib generator over SeededRandom is fine here (never do this in game rules).
+            struct Fixed: RandomNumberGenerator { var r = SeededRandom(raw: 0x2A7A_7A12); mutating func next() -> UInt64 { r.next() } }
+            var g = Fixed()
+            return PlayerProfile(avatar: AvatarParts.random(using: &g), name: nil).wire
+        }
+        return ProfileStore.shared.wireProfile
+    }
 
     func deliver(_ turn: OutgoingTurn) {
         handedOver += 1
@@ -378,6 +414,7 @@ private final class LabDrawerPreview: UIViewController {
         sheet.clipsToBounds = true
         let bg = RoomBackgroundView()
         let drawer = GameDrawerView(games: GameCatalog.visible)
+        drawer.avatarButton.addTarget(self, action: #selector(openAvatar), for: .touchUpInside)
         for v in [chat, sheet] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         for v in [bg, drawer] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; sheet.addSubview(v) }
         NSLayoutConstraint.activate([
@@ -393,4 +430,6 @@ private final class LabDrawerPreview: UIViewController {
             drawer.leadingAnchor.constraint(equalTo: sheet.leadingAnchor), drawer.trailingAnchor.constraint(equalTo: sheet.trailingAnchor),
         ])
     }
+
+    @objc private func openAvatar() { present(AvatarBuilderViewController.sheet(), animated: true) }
 }

@@ -86,9 +86,12 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
         names = (0..<P.descriptor.seats).map { seat in
             let id = seat < session.record.players.count ? session.record.players[seat] : ""
             let isLocal = seat == session.localSeat
+            // A friend's chosen Game Room name beats the generic label ("Friend"); we stay "You".
+            if !isLocal, let name = PlayerProfile(wire: session.profile(for: seat)).name { return name }
             return transport.displayName(seat: seat, playerID: id, isLocal: isLocal)
         }
-        hud.configure(names: names, localSeat: session.localSeat)
+        hud.configure(names: names, localSeat: session.localSeat,
+                      avatars: (0..<P.descriptor.seats).map { avatarImage(seat: $0, diameter: ScoreHUDView.avatarDiameter) })
         var modified = session.senderLooksModified
         #if DEBUG
         modified = modified || UserDefaults.standard.bool(forKey: "uiWarn")   // Lab review flag
@@ -101,6 +104,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
         stage.localSeat = session.localSeat
         stage.playerNames = names
         stage.hostViewController = self
+        stage.avatarProvider = { [weak self] seat, diameter in self?.avatarImage(seat: seat, diameter: diameter) }
         stage.submitHandler = { [weak self] move in self?.localMove(move) }
     }
 
@@ -121,6 +125,12 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
             skView.presentScene(stage)
             begin()
         }
+    }
+
+    /// A seat's circular avatar (their Game Room profile), nil if they have none.
+    private func avatarImage(seat: Seat, diameter: CGFloat) -> UIImage? {
+        guard seat >= 0, seat < P.descriptor.seats, diameter > 0 else { return nil }
+        return AvatarRenderer.image(code: session.profile(for: seat), diameter: diameter)
     }
 
     // MARK: Flow
@@ -323,7 +333,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             guard let self, self.panelVisible else { return }
             self.panel.celebrate()
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            Haptics.notify(.success)
         }
     }
 

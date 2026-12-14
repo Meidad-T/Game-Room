@@ -102,7 +102,17 @@ open class GameStage<R: GameRules>: SKScene {
 
     /// Light haptic helpers.
     public func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
-        UIImpactFeedbackGenerator(style: style).impactOccurred()
+        Haptics.impact(style)
+    }
+
+    /// Success / warning / error haptic (silenced by the Settings switch, like every Game Room haptic).
+    public func hapticNotify(_ type: UINotificationFeedbackGenerator.FeedbackType) {
+        Haptics.notify(type)
+    }
+
+    /// Selection tick (aiming steps, picking an option).
+    public func hapticSelection() {
+        Haptics.selection()
     }
 
     // MARK: Host plumbing

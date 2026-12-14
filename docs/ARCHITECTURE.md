@@ -25,7 +25,7 @@ Shared/                      compiled into BOTH the Messages extension and the L
     Theme.swift              colors, fonts, CoreGraphics art helpers, texture cache
   Games/<Name>/              ONE FOLDER PER GAME (see ADDING_A_GAME.md)
 MessagesExtension/           MSMessagesAppViewController — the only file that imports Messages
-App/                         iMessage-only container app (no code, just icons)
+App/                         home-screen app (embeds the extension): welcome + how to play, avatar builder, settings
 Lab/                         dev app: pass & play, bot autoplay, launch flags, self tests
 Tests/                       core tests + contract tests over GameCatalog.all
 tools/                       run_lab.sh, shot.sh, test.sh, sheet

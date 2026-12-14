@@ -40,6 +40,21 @@
 - Verified: notch phone + `-labFrame 375x667` (SE) + `-labFrame 375x667 -labTopInset 70` (SE, iMessage expanded).
   Final sheet `re/shots/ui_final.jpg` (Lab home, mid-game hover, result card, pass screen).
 
+## Avatars (wave4/avatars) — details in `Shared/Avatars/NOTES.md`
+- `ScoreHUDView.configure(names:localSeat:avatars:)`: `PlayerCircle` draws the player's avatar 3.5 pt inside the seat
+  ring (`ScoreHUDView.avatarDiameter` = 43 pt), initial as fallback; inactive avatars dim slightly (0.84 / 0.9 day).
+- Host: names prefer a friend's profile name over "Friend"; sets `stage.avatarProvider` (`GameStage.avatarImage`).
+- `GameDrawerView.avatarButton` (top left, 36 pt) — the container presents `AvatarBuilderViewController.sheet()`.
+
+## Shared settings + haptics (wave4/avatars stage B)
+- `SharedSettings.swift`: `SharedDefaults.store` = App Group defaults (`group.com.meidadtroper.gameroom`) when the
+  container exists, else standard. `Theme.mode` is stored there now (falls back to a pre-group value in standard);
+  `Theme.reloadStoredMode()` re-reads it (Messages `willBecomeActive`, app foreground) and posts `didChange`.
+- `Haptics.impact / selection / notify` gate every chrome haptic on `Haptics.isEnabled` (default on; the app's
+  Settings switch). `GameStage.haptic(_:)`, new `hapticNotify(_:)` / `hapticSelection()` route through it.
+  Game lanes still calling `UI*FeedbackGenerator` directly (CupPong, ColorContest, Darts, EightBall — 6 calls)
+  should switch to the stage helpers so the switch silences them too.
+
 ## Lab review flags (DEBUG)
 `-uiBubbles YES` bubble gallery · `-uiPass YES` pass screen · `-uiDrawer YES` iMessage drawer preview ·
 `-labReplay YES` per-player stores (replays like two phones) · `-uiHoldTurn/-uiHoldResult YES` keep the Send /
