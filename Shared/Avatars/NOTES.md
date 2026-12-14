@@ -51,7 +51,17 @@ No backend: my profile lives in UserDefaults and travels inside every match pack
 `-avatarName Dana` set my profile for the launch · `-labAvatar2 YES` Player 2 sends a fixed random avatar (use with
 `-labReplay YES` to see two avatars). Shots: `re/shots/av_*.jpg`, sheet `re/shots/av_sheet_stageA.jpg`.
 
-## Next (stage B)
-- Home-screen app (welcome / builder / settings), App Group entitlements for app + extension.
-- Polish: maybe a gentle cross-fade of HUD avatars when a friend's profile first arrives; consider a small
-  avatar in the bubble (left as is for now).
+## Stage B (done)
+- Home-screen app (see `App/NOTES.md`): welcome + animated how-to, avatar card, games, Settings; the builder is the
+  same `AvatarBuilderViewController.sheet()`.
+- App Group entitlements on the app + extension. `ProfileStore` now uses `SharedDefaults` (Shared/UI) for the group
+  check (same migration from standard defaults); `reloadFromStore()` re-announces the profile — Messages calls it in
+  `willBecomeActive`, the app on foreground, so an avatar saved in the other process shows up.
+- Builder polish: tab bar fades at both edges (more tabs read as scrollable), faint pencil in the name capsule,
+  haptics go through `Haptics` (Settings switch).
+- Tests (`SharedSettingsTests`, 3): haptics switch default/persist, look stored in shared defaults + reload from the
+  other process, profile store group id + reload notification. 122 tests total.
+
+## Next
+- Maybe a small avatar in the message bubble (left as is). Games with their own header (Color Contest) can adopt
+  `stage.avatarImage(for:diameter:)` in their lane.

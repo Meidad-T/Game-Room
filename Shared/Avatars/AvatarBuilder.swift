@@ -183,6 +183,14 @@ public final class AvatarBuilderViewController: UIViewController {
         nameField.delegate = self
         nameField.accessibilityLabel = "Your name"
         nameGlass.content.addSubview(nameField)
+        // A faint pencil says "you can type here" (the field is centered, so the insets stay symmetric).
+        let pencil = UIImageView(image: UIImage(systemName: "pencil", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)))
+        pencil.tintColor = Theme.P.textFaint
+        pencil.isUserInteractionEnabled = false
+        pencil.translatesAutoresizingMaskIntoConstraints = false
+        nameGlass.content.addSubview(pencil)
+        pencil.trailingAnchor.constraint(equalTo: nameGlass.content.trailingAnchor, constant: -14).isActive = true
+        pencil.centerYAnchor.constraint(equalTo: nameGlass.content.centerYAnchor).isActive = true
 
         for v in [shadow, preview, previewRing, shuffleButton, nameGlass, nameField, shuffleGlass] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -197,8 +205,8 @@ public final class AvatarBuilderViewController: UIViewController {
             row.centerXAnchor.constraint(equalTo: shuffleButton.centerXAnchor),
             row.centerYAnchor.constraint(equalTo: shuffleButton.centerYAnchor),
             shuffleButton.widthAnchor.constraint(equalTo: row.widthAnchor, constant: 30),
-            nameField.leadingAnchor.constraint(equalTo: nameGlass.content.leadingAnchor, constant: 16),
-            nameField.trailingAnchor.constraint(equalTo: nameGlass.content.trailingAnchor, constant: -16),
+            nameField.leadingAnchor.constraint(equalTo: nameGlass.content.leadingAnchor, constant: 32),
+            nameField.trailingAnchor.constraint(equalTo: nameGlass.content.trailingAnchor, constant: -32),
             nameField.topAnchor.constraint(equalTo: nameGlass.content.topAnchor),
             nameField.bottomAnchor.constraint(equalTo: nameGlass.content.bottomAnchor),
         ])

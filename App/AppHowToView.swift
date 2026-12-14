@@ -30,6 +30,7 @@ final class AppHowToView: UIView {
     private static let friendCode = "v1.bg7.b4.s3.e2.m5.h12.f0"
     private static let menuTop: CGFloat = 84
     private static let rowHeight: CGFloat = 33
+    private static let drawerTop: CGFloat = 132
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -181,7 +182,7 @@ final class AppHowToView: UIView {
     }
 
     private func buildDrawer() {
-        let W = Self.canvasSize.width, H = Self.canvasSize.height, top: CGFloat = 118
+        let W = Self.canvasSize.width, H = Self.canvasSize.height, top = Self.drawerTop
         drawer.frame = CGRect(x: 0, y: top, width: W, height: H - top)
         drawer.backgroundColor = day ? UIColor(hex: 0xF2F6FA) : UIColor(hex: 0x1B1938)
         drawer.layer.cornerRadius = 22
@@ -246,13 +247,17 @@ final class AppHowToView: UIView {
     /// Bottom of the last message (8 pt above the input bar).
     private var stackBottom: CGFloat { messagesH - 48 }
 
+    /// While the drawer is up the transcript scrolls so the last messages stay visible above it (like Messages).
+    private var chatLift: CGAffineTransform {
+        CGAffineTransform(translationX: 0, y: -(messages.frame.minY + stackBottom - Self.drawerTop + 6))
+    }
+
     private func placeChat(sent: Bool) {
         let W = Self.canvasSize.width
         var y = stackBottom
-        if sent {
-            gameBubble.center = CGPoint(x: W - 14 - gameBubble.bounds.width / 2, y: y - gameBubble.bounds.height / 2)
-            y -= gameBubble.bounds.height + 8
-        }
+        // The game bubble always waits in its landing spot (hidden until sent), so it pops in place.
+        gameBubble.center = CGPoint(x: W - 14 - gameBubble.bounds.width / 2, y: y - gameBubble.bounds.height / 2)
+        if sent { y -= gameBubble.bounds.height + 8 }
         outgoing.center = CGPoint(x: W - 14 - outgoing.bounds.width / 2, y: y - outgoing.bounds.height / 2)
         y -= outgoing.bounds.height + 6
         incoming.center = CGPoint(x: 14 + incoming.bounds.width / 2, y: y - incoming.bounds.height / 2)
@@ -280,6 +285,7 @@ final class AppHowToView: UIView {
         for r in menuRows { r.transform = .identity; r.alpha = 1 }
         drawer.transform = CGAffineTransform(translationX: 0, y: drawer.bounds.height + 20)
         drawerIcons.forEach { $0.transform = .identity }
+        messages.transform = .identity
         touch.alpha = 0
         touch.transform = .identity
         plus.transform = .identity
@@ -322,7 +328,7 @@ final class AppHowToView: UIView {
         at(4.25) {
             self.onStep?(2)
             UIView.animate(withDuration: 0.25) { self.setMenu(visible: false) }
-            UIMotion.spring(0.6, damping: 0.86, { self.drawer.transform = .identity })
+            UIMotion.spring(0.6, damping: 0.86, { self.drawer.transform = .identity; self.messages.transform = self.chatLift })
         }
         at(4.95) { self.moveTouch(to: self.gamePoint) }
         at(5.5) {
@@ -337,7 +343,7 @@ final class AppHowToView: UIView {
             }
         }
         at(6.3) {
-            UIMotion.spring(0.6, damping: 0.8, { self.placeChat(sent: true) })
+            UIMotion.spring(0.6, damping: 0.8, { self.messages.transform = .identity; self.placeChat(sent: true) })
             self.pop(self.gameBubble, from: 0.7)
         }
         at(8.7) { UIView.animate(withDuration: 0.35) { self.canvas.alpha = 0 } }
@@ -360,6 +366,7 @@ final class AppHowToView: UIView {
             touch.alpha = 1
         case 2:
             drawer.transform = .identity
+            messages.transform = chatLift
             touch.center = gamePoint
             touch.alpha = 1
         case 3...:
