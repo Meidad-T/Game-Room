@@ -113,10 +113,14 @@ public struct PacketInfo {
 public enum MatchCodec {
     public static let wireFormat = 1
 
-    static func encode<R: GameRules>(_ record: MatchRecord<R>, finalState: R.State, senderID: String) throws -> URL {
+    static func encode<R: GameRules>(_ record: MatchRecord<R>, finalState: R.State, senderID: String,
+                                     compactBefore: Int = 0) throws -> URL {
+        // Moves from earlier messages travel without heavy outcome-free data (GameRules.wireCompacted).
+        var moves = record.moves
+        for i in 0..<min(compactBefore, moves.count) { moves[i].m = R.wireCompacted(moves[i].m) }
         let wire = WireMatch<R.Move>(
             f: wireFormat, g: record.gameID, r: record.rulesVersion, i: record.matchID, s: record.seed,
-            p: record.players, o: record.options.isEmpty ? nil : record.options, m: record.moves,
+            p: record.players, o: record.options.isEmpty ? nil : record.options, m: moves,
             h: MatchEngine.fingerprintHash(R.self, finalState), b: senderID,
             x: DeviceIntegrity.flags == 0 ? nil : DeviceIntegrity.flags)
         let enc = JSONEncoder()

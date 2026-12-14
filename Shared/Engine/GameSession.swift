@@ -134,7 +134,8 @@ final class GameSession<R: GameRules> {
             if let p = store.pending(match: record.matchID) {
                 if p.baseCount == n, let pu = URL(string: p.url),
                    let mine = try? MatchCodec.decode(try MatchPacket.open(pu), as: R.self, descriptor: descriptor),
-                   mine.record.moves.count >= n, Array(mine.record.moves.prefix(n)) == record.moves {
+                   mine.record.moves.count >= n,
+                   mine.record.moves.prefix(n).map({ R.wireCompacted($0.m) }) == record.moves.map({ R.wireCompacted($0.m) }) {
                     store.noteSeen(match: record.matchID, moveCount: n)
                     return GameSession(descriptor: descriptor, transport: transport, store: store, record: mine.record,
                                        states: mine.states, baseCount: n, replayFrom: mine.states.count - 1, problem: nil)
@@ -191,13 +192,13 @@ final class GameSession<R: GameRules> {
 
     /// Saved after EVERY local move, before it animates.
     private func persistPending() {
-        guard let url = try? MatchCodec.encode(record, finalState: current, senderID: transport.localPlayerID) else { return }
+        guard let url = try? MatchCodec.encode(record, finalState: current, senderID: transport.localPlayerID, compactBefore: baseCount) else { return }
         store.savePending(.init(matchID: record.matchID, gameID: descriptor.id, conversation: transport.conversationKey,
                                 baseCount: baseCount, url: url.absoluteString, savedAt: Date()))
     }
 
     func outgoingTurn(names: [String], iconDrawer: @escaping (CGContext, CGRect) -> Void) -> OutgoingTurn? {
-        guard let url = try? MatchCodec.encode(record, finalState: current, senderID: transport.localPlayerID) else { return nil }
+        guard let url = try? MatchCodec.encode(record, finalState: current, senderID: transport.localPlayerID, compactBefore: baseCount) else { return nil }
         let board = R.scoreboard(of: current)
         let bubble = BubbleRenderer.content(descriptor: descriptor, board: board, phase: phase, iconDrawer: iconDrawer)
         return OutgoingTurn(url: url, gameID: descriptor.id, matchID: record.matchID, moveCount: record.moves.count,

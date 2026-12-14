@@ -99,10 +99,17 @@ public protocol GameRules {
     /// A short string that changes whenever the match outcome-relevant state changes. The sender
     /// puts its hash in the message; the receiver recomputes it to detect tampering/divergence.
     /// Default: phase + scoreboard. Override to include more (e.g. ball positions).
+    /// Heavy, outcome-free data (e.g. a photo thumbnail) may be dropped from moves that every player has already
+    /// received: the core sends `wireCompacted(move)` for moves from EARLIER messages and the full move only for
+    /// the turn being sent. Rules must not depend on the stripped data (receivers cache it when it first arrives).
+    /// Default: unchanged.
+    static func wireCompacted(_ move: Move) -> Move
     static func fingerprint(of state: State) -> String
 }
 
 extension GameRules {
+    public static func wireCompacted(_ move: Move) -> Move { move }
+
     public static func fingerprint(of state: State) -> String {
         let board = scoreboard(of: state)
         var s = "\(phase(of: state))|"
