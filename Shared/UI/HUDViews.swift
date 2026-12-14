@@ -207,8 +207,8 @@ enum UIMotion {
     }
 }
 
-/// Compact score bar shared by every game: an avatar circle per player at the left / right edges (seat-tinted
-/// glass, seat-colored ring, initial) with the score in bold monospaced digits under it, a tracked-caps status
+/// Compact score bar shared by every game: an avatar circle per player at the left / right edges (the player's
+/// avatar inside a seat-colored ring, or seat-tinted glass + initial when they have none) with the score in bold monospaced digits under it, a tracked-caps status
 /// line centered in the free middle, and an optional warning badge under the bar.
 final class ScoreHUDView: UIView {
     private var circles: [PlayerCircle] = []
@@ -282,10 +282,14 @@ final class ScoreHUDView: UIView {
         status.frame = CGRect(x: slot.minX, y: Self.top + Self.circleSize / 2 - 16, width: max(0, slot.width), height: 32)
     }
 
-    func configure(names: [String], localSeat: Seat?) {
+    /// Diameter of the avatar image inside a circle (a small gap separates it from the seat ring).
+    static var avatarDiameter: CGFloat { circleSize - PlayerCircle.avatarInset * 2 }
+
+    /// `avatars[seat]`: the player's circular avatar (`avatarDiameter` wide), nil = show the initial.
+    func configure(names: [String], localSeat: Seat?, avatars: [UIImage?] = []) {
         circles.forEach { $0.removeFromSuperview() }
         circles = names.enumerated().map { seat, name in
-            let c = PlayerCircle(color: Theme.seatColor(seat), name: name)
+            let c = PlayerCircle(color: Theme.seatColor(seat), name: name, avatar: seat < avatars.count ? avatars[seat] : nil)
             c.isHidden = barHidden
             addSubview(c)
             return c
@@ -358,21 +362,27 @@ private final class WarningBadge: UIView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-/// One player: a ~50 pt avatar circle (seat-tinted glass, seat-colored ring, bold initial) with the score in bold
-/// monospaced digits under it (auto-shrinks: "301", "Solids", "6 cups") and a small detail line.
+/// One player: a ~50 pt avatar circle with the score in bold monospaced digits under it (auto-shrinks: "301",
+/// "Solids", "6 cups") and a small detail line. The circle shows the player's avatar inset inside a seat-colored ring
+/// (Game Room profile), or seat-tinted glass + a bold initial when they have none.
 /// The active player's ring glows gently — no big scaling.
-private final class PlayerCircle: UIView {
+final class PlayerCircle: UIView {
+    /// Gap between the ring and the avatar image.
+    static let avatarInset: CGFloat = 3.5
     private let disc = GlassView()
     private let fill = UIView()
     private let ring = CAShapeLayer()
     private let initial = UILabel()
+    private let avatarView = UIImageView()
     private let score = UILabel()
     private let detail = UILabel()
     private let color: UIColor
     private let name: String
     private var isActive: Bool?
 
-    init(color: UIColor, name: String) {
+    private var hasAvatar: Bool { avatarView.image != nil }
+
+    init(color: UIColor, name: String, avatar: UIImage? = nil) {
         self.color = color
         self.name = name
         super.init(frame: .zero)
@@ -401,6 +411,14 @@ private final class PlayerCircle: UIView {
         initial.adjustsFontSizeToFitWidth = true
         initial.minimumScaleFactor = 0.7
         addSubview(initial)
+
+        avatarView.image = avatar
+        avatarView.contentMode = .scaleAspectFill
+        avatarView.clipsToBounds = true
+        avatarView.isUserInteractionEnabled = false
+        avatarView.isHidden = avatar == nil
+        initial.isHidden = avatar != nil
+        addSubview(avatarView)
 
         score.font = Theme.digits(19, .bold)
         score.textColor = Theme.P.text
@@ -440,6 +458,8 @@ private final class PlayerCircle: UIView {
         disc.frame = c
         disc.cornerRadius = d / 2
         initial.frame = c.insetBy(dx: 6, dy: 6)
+        avatarView.frame = c.insetBy(dx: Self.avatarInset, dy: Self.avatarInset)
+        avatarView.layer.cornerRadius = avatarView.bounds.width / 2
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         ring.frame = bounds
@@ -468,6 +488,7 @@ private final class PlayerCircle: UIView {
         UIView.animate(withDuration: 0.3) {
             self.fill.backgroundColor = self.color.withAlphaComponent(active ? (day ? 0.24 : 0.28) : (day ? 0.12 : 0.14))
             self.initial.alpha = active ? 1 : 0.78
+            self.avatarView.alpha = active ? 1 : (day ? 0.9 : 0.84)
         }
         ring.strokeColor = color.withAlphaComponent(active ? 1 : (day ? 0.5 : 0.55)).cgColor
         ring.lineWidth = active ? 2.25 : 1.5

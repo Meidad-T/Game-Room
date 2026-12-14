@@ -365,6 +365,8 @@ public final class GameDrawerView: UIView {
     public let picker: GamePickerView
     /// Sun / moon look switch (top right).
     public let toggle = ThemeToggle()
+    /// My avatar (top left) — the container presents the builder when it's tapped.
+    public let avatarButton = AvatarButton(side: 36)
     private let name = UILabel()
     private let sub = UILabel()
     private var themeObserver: NSObjectProtocol?
@@ -384,14 +386,18 @@ public final class GameDrawerView: UIView {
         let title = UIStackView(arrangedSubviews: [name, sub])
         title.axis = .vertical
         title.spacing = 1
-        for v in [title, picker, toggle] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [avatarButton, title, picker, toggle] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         applyColors()
         themeObserver = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.applyColors()
         }
         NSLayoutConstraint.activate([
             title.topAnchor.constraint(equalTo: topAnchor, constant: 14),
-            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+            avatarButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            avatarButton.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            avatarButton.widthAnchor.constraint(equalToConstant: 36),
+            avatarButton.heightAnchor.constraint(equalToConstant: 36),
+            title.leadingAnchor.constraint(equalTo: avatarButton.trailingAnchor, constant: 10),
             title.trailingAnchor.constraint(lessThanOrEqualTo: toggle.leadingAnchor, constant: -12),
             toggle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             toggle.centerYAnchor.constraint(equalTo: title.centerYAnchor),

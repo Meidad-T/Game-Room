@@ -14,6 +14,10 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
     private var selectedHandled = false
     /// Session per match so a new turn replaces the old bubble (older ones collapse in the transcript).
     private var sessions: [String: MSSession] = [:]
+    /// The avatar builder waits for the expanded view (a sheet doesn't fit the compact drawer).
+    private var avatarPending = false
+    /// We expanded only for the builder: collapse back to the drawer when it closes.
+    private var expandedForAvatar = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -46,12 +50,19 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     override func willTransition(to presentationStyle: MSMessagesAppPresentationStyle) {
         super.willTransition(to: presentationStyle)
+        if presentationStyle == .compact, presentedViewController is AvatarBuilderViewController {
+            expandedForAvatar = false
+            dismiss(animated: false)
+        }
         if presentationStyle == .compact, host != nil { showPicker() }
     }
 
     override func didTransition(to presentationStyle: MSMessagesAppPresentationStyle) {
         super.didTransition(to: presentationStyle)
-        if presentationStyle == .expanded, let (game, launch) = pendingLaunch {
+        if presentationStyle == .expanded, avatarPending {
+            avatarPending = false
+            presentAvatarBuilder()
+        } else if presentationStyle == .expanded, let (game, launch) = pendingLaunch {
             pendingLaunch = nil
             present(game, launch)
         } else if presentationStyle == .expanded, host == nil, !selectedHandled,
@@ -79,6 +90,7 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         let drawer = GameDrawerView(games: GameCatalog.visible)
         let p = drawer.picker
         p.onPick = { [weak self] game in self?.pick(game) }
+        drawer.avatarButton.addTarget(self, action: #selector(openAvatarBuilder), for: .touchUpInside)
         drawer.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(drawer)
         NSLayoutConstraint.activate([
@@ -89,6 +101,27 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         ])
         picker = p
         header = drawer
+    }
+
+    @objc private func openAvatarBuilder() {
+        guard presentedViewController == nil else { return }
+        if presentationStyle == .expanded {
+            presentAvatarBuilder()
+        } else {
+            avatarPending = true
+            expandedForAvatar = true
+            requestPresentationStyle(.expanded)
+        }
+    }
+
+    private func presentAvatarBuilder() {
+        guard presentedViewController == nil else { return }
+        let builder = AvatarBuilderViewController.sheet { [weak self] _ in
+            guard let self, self.expandedForAvatar else { return }
+            self.expandedForAvatar = false
+            if self.host == nil { self.requestPresentationStyle(.compact) }
+        }
+        present(builder, animated: true)
     }
 
     private func removePicker() {

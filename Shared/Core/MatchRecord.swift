@@ -22,8 +22,22 @@ public struct MatchRecord<R: GameRules>: Equatable {
     public var players: [String]
     public var options: [String: String]
     public var moves: [SeatedMove<R.Move>]
+    /// Display-only profile per seat (`PlayerProfile` wire string: avatar code + optional name, "" = unknown).
+    /// Each player stamps their own seat when they send; never used by rules, replay or verification.
+    public var profiles: [String] = []
 
     public var setup: MatchSetup { MatchSetup(seed: seed, seats: players.count, options: options) }
+
+    /// The profile string of `seat` ("" if unknown).
+    public func profile(of seat: Seat) -> String { seat >= 0 && seat < profiles.count ? profiles[seat] : "" }
+
+    /// Sanitized per-seat profiles sized to `seats` (malformed / oversized entries become "").
+    static func sanitizedProfiles(_ raw: [String]?, seats: Int) -> [String] {
+        (0..<max(0, seats)).map { i in
+            guard let raw, i < raw.count else { return "" }
+            return PlayerProfile.sanitizedWire(raw[i])
+        }
+    }
 }
 
 /// Why a received message could not be opened.
@@ -102,6 +116,8 @@ struct WireMatch<Move: Codable & Equatable>: Codable {
     var h: String                 // fingerprint hash of the final state
     var b: String?                // participant id of whoever produced this packet
     var x: Int?                   // sender device integrity flags (see DeviceIntegrity)
+    var a: [String]?              // display-only profile per seat (avatar code + name; "" = unknown). Optional:
+                                  // older packets have none, older apps ignore it.
 }
 
 /// What a decoded packet tells us besides the moves.
@@ -122,7 +138,9 @@ public enum MatchCodec {
             f: wireFormat, g: record.gameID, r: record.rulesVersion, i: record.matchID, s: record.seed,
             p: record.players, o: record.options.isEmpty ? nil : record.options, m: moves,
             h: MatchEngine.fingerprintHash(R.self, finalState), b: senderID,
-            x: DeviceIntegrity.flags == 0 ? nil : DeviceIntegrity.flags)
+            x: DeviceIntegrity.flags == 0 ? nil : DeviceIntegrity.flags,
+            a: record.profiles.contains(where: { !$0.isEmpty })
+                ? MatchRecord<R>.sanitizedProfiles(record.profiles, seats: record.players.count) : nil)
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
         let json = try enc.encode(wire)
@@ -143,7 +161,8 @@ public enum MatchCodec {
         guard wire.p.count == descriptor.seats else { throw MatchError.badPacket("seat count") }
         guard wire.i.count <= 64, wire.p.allSatisfy({ $0.count <= 64 }) else { throw MatchError.badPacket("ids") }
         let record = MatchRecord<R>(gameID: wire.g, rulesVersion: wire.r, matchID: wire.i, seed: wire.s,
-                                    players: wire.p, options: wire.o ?? [:], moves: wire.m)
+                                    players: wire.p, options: wire.o ?? [:], moves: wire.m,
+                                    profiles: MatchRecord<R>.sanitizedProfiles(wire.a, seats: wire.p.count))
         let states = try MatchEngine.replay(record)
         guard MatchEngine.fingerprintHash(R.self, states[states.count - 1]) == wire.h else {
             throw MatchError.fingerprintMismatch

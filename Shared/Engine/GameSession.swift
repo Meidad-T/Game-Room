@@ -17,6 +17,13 @@ public protocol MatchTransport: AnyObject {
     func closeGame()
     /// Start a new match of `gameID` (rematch).
     func startNewMatch(gameID: String)
+    /// The local player's profile (`PlayerProfile` wire string), written into their seat of every turn they send.
+    /// Default: `ProfileStore.shared.wireProfile`.
+    var localProfileCode: String { get }
+}
+
+extension MatchTransport {
+    public var localProfileCode: String { ProfileStore.shared.wireProfile }
 }
 
 /// A finished turn, ready to become an iMessage.
@@ -95,7 +102,8 @@ final class GameSession<R: GameRules> {
             let record = MatchRecord<R>(gameID: descriptor.id, rulesVersion: descriptor.rulesVersion,
                                         matchID: Self.newMatchID(), seed: seed ?? .random(),
                                         players: [transport.localPlayerID] + Array(repeating: "", count: max(0, descriptor.seats - 1)),
-                                        options: options, moves: [])
+                                        options: options, moves: [],
+                                        profiles: [transport.localProfileCode] + Array(repeating: "", count: max(0, descriptor.seats - 1)))
             let s = GameSession(descriptor: descriptor, transport: transport, store: store, record: record,
                                 states: [R.newMatch(record.setup)], baseCount: 0, replayFrom: 0, problem: nil)
             return s
@@ -183,6 +191,7 @@ final class GameSession<R: GameRules> {
         let before = current
         guard R.validate(move, by: seat, in: before) == .ok else { return nil }
         if record.players[seat].isEmpty { record.players[seat] = transport.localPlayerID }
+        stampLocalProfile(seat)
         let after = R.apply(move, by: seat, to: before)
         record.moves.append(SeatedMove(seat: seat, move: move))
         states.append(after)
@@ -197,7 +206,24 @@ final class GameSession<R: GameRules> {
                                 baseCount: baseCount, url: url.absoluteString, savedAt: Date()))
     }
 
+    /// Writes the local player's current profile into their seat (display-only; other seats keep what arrived).
+    private func stampLocalProfile(_ seat: Seat) {
+        guard seat >= 0, seat < record.players.count else { return }
+        if record.profiles.count != record.players.count {
+            record.profiles = MatchRecord<R>.sanitizedProfiles(record.profiles, seats: record.players.count)
+        }
+        record.profiles[seat] = PlayerProfile.sanitizedWire(transport.localProfileCode)
+    }
+
+    /// Profile string to DISPLAY for a seat: the local player's live profile for their own seat (a friend's
+    /// packet can't restyle us), otherwise whatever that seat's owner last sent ("" = unknown).
+    func profile(for seat: Seat) -> String {
+        if seat == localSeat { return PlayerProfile.sanitizedWire(transport.localProfileCode) }
+        return record.profile(of: seat)
+    }
+
     func outgoingTurn(names: [String], iconDrawer: @escaping (CGContext, CGRect) -> Void) -> OutgoingTurn? {
+        if hasUnsentMoves, let seat = localSeat { stampLocalProfile(seat) }
         guard let url = try? MatchCodec.encode(record, finalState: current, senderID: transport.localPlayerID, compactBefore: baseCount) else { return nil }
         let board = R.scoreboard(of: current)
         let bubble = BubbleRenderer.content(descriptor: descriptor, board: board, phase: phase, iconDrawer: iconDrawer)
