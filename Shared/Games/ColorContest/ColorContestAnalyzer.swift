@@ -5,23 +5,28 @@ import UIKit
 struct ColorContestAnalysis {
     /// 1024 cell flags (row 0 = top).
     var mask: [Bool]
-    /// 256 luminance values 0...15 (16x16, row 0 = top).
-    var luma: [UInt8]
     /// Average sRGB color of each 4x4 block (32x32 cells), packed 0xRRGGBB — drives the local dot animation.
     var cellColors: [UInt32]
     var cells: Int
     /// Center-square crop of the picked photo, for the card.
     var square: UIImage?
 
-    func move(ms: Int) -> ColorContestRules.Move {
-        ColorContestRules.Move(m: ColorContestRules.encodeMask(mask), l: ColorContestRules.encodeLuma(luma),
-                               ms: max(0, min(ColorContestRules.maxMillis, ms)))
+    func move(ms: Int, rounds: Int?) -> ColorContestRules.Move {
+        ColorContestRules.Move(m: ColorContestRules.encodeMask(mask), ms: max(0, min(ColorContestRules.maxMillis, ms)), n: rounds, p: nil)
     }
 }
 
 enum ColorContestAnalyzer {
-    /// A pixel matches when its CIE76 distance to the target is at most this.
+    /// A pixel matches when its CIE76 distance to the target is at most this (mid-tones; see `threshold(for:)`).
     static let deltaE: Double = 24
+
+    /// Slightly tighter for very dark colors (every shadow would match) and near-whites (every bright sky / wall).
+    static func threshold(for hex: UInt32) -> Double {
+        let l = lab(hex).l
+        if l < 30 { return deltaE - (30 - max(0, l)) * 0.15 }       // L* 0 -> 19.5
+        if l > 90 { return deltaE - (min(100, l) - 90) * 0.25 }     // L* 100 -> 21.5
+        return deltaE
+    }
     /// Analysis resolution (128 = 32 cells x 4 px).
     static let side = 128
 
@@ -29,7 +34,7 @@ enum ColorContestAnalyzer {
 
     // MARK: Analysis
 
-    static func analyze(_ image: UIImage, target hex: UInt32, threshold: Double = deltaE, keepSquare: Bool = true) -> ColorContestAnalysis {
+    static func analyze(_ image: UIImage, target hex: UInt32, threshold: Double? = nil, keepSquare: Bool = true) -> ColorContestAnalysis {
         let n = side
         var px = [UInt8](repeating: 0, count: n * n * 4)
         let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -48,10 +53,10 @@ enum ColorContestAnalyzer {
         }
 
         let target = lab(hex)
-        let t2 = threshold * threshold
+        let th = threshold ?? Self.threshold(for: hex)
+        let t2 = th * th
         var mask = [Bool](repeating: false, count: 1024)
         var colors = [UInt32](repeating: 0, count: 1024)
-        var lumaSum = [Double](repeating: 0, count: 256)
         for cy in 0..<32 {
             for cx in 0..<32 {
                 var hits = 0
@@ -64,7 +69,6 @@ enum ColorContestAnalyzer {
                         let c = lab(pr, pg, pb)
                         let dl = c.l - target.l, da = c.a - target.a, db = c.b - target.b
                         if dl * dl + da * da + db * db <= t2 { hits += 1 }
-                        lumaSum[(y / 8) * 16 + x / 8] += c.l
                     }
                 }
                 let i = cy * 32 + cx
@@ -72,9 +76,8 @@ enum ColorContestAnalyzer {
                 colors[i] = UInt32(r / 16) << 16 | UInt32(g / 16) << 8 | UInt32(b / 16)
             }
         }
-        let luma = lumaSum.map { UInt8(max(0, min(15, Int(($0 / 64) / 100 * 15 + 0.5)))) }
         let cells = mask.reduce(0) { $0 + ($1 ? 1 : 0) }
-        return ColorContestAnalysis(mask: mask, luma: luma, cellColors: colors, cells: cells,
+        return ColorContestAnalysis(mask: mask, cellColors: colors, cells: cells,
                                     square: keepSquare ? squareImage(image, side: 720) : nil)
     }
 

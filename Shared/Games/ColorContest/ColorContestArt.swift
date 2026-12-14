@@ -80,11 +80,12 @@ enum ColorContestArt {
         }
     }
 
-    /// The picked photo, rounded (for the analysis card).
+    /// The picked photo, rounded (for the analysis card). Small thumbnails are upscaled smoothly.
     static func photo(_ image: UIImage, side: CGFloat, radius: CGFloat) -> SKTexture {
         let img = GameArt.image(size: CGSize(width: side, height: side)) { ctx, rect in
             ctx.addPath(UIBezierPath(roundedRect: rect, cornerRadius: radius).cgPath)
             ctx.clip()
+            ctx.interpolationQuality = .high
             image.draw(in: rect)
         }
         return SKTexture(image: img)
@@ -277,27 +278,51 @@ final class ColorContestDotGrid: SKNode {
 // MARK: - Header badge, sheet, buttons, time-up face
 
 extension ColorContestArt {
-    /// Closed pebble / sticker outline: a soft superellipse with a few gentle bulges (seeded per color), sampled
-    /// clockwise from the top center, fitted into a `w` x `h` box centered on the origin (SpriteKit y-up).
-    static func blob(width w: CGFloat, height h: CGFloat, seed: UInt32, count n: Int = 180) -> [CGPoint] {
-        var s = (seed &* 2_654_435_761) | 1
-        func rnd() -> CGFloat { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return CGFloat(s % 10_000) / 10_000 }
-        let p1 = rnd() * 2 * .pi, p2 = rnd() * 2 * .pi, p3 = rnd() * 2 * .pi
-        let a1: CGFloat = 0.03, a2: CGFloat = 0.045 + 0.02 * rnd(), a3: CGFloat = 0.016
-        let e: CGFloat = 2 / 2.8
-        var pts: [CGPoint] = []
-        pts.reserveCapacity(n)
-        var mx: CGFloat = 0.001, my: CGFloat = 0.001
-        for i in 0..<n {
-            let t = CGFloat.pi / 2 - 2 * .pi * CGFloat(i) / CGFloat(n)
-            let c = cos(t), sn = sin(t)
-            let bx = (c < 0 ? -1 : 1) * pow(abs(c), e), by = (sn < 0 ? -1 : 1) * pow(abs(sn), e)
-            let r = 1 + a1 * sin(2 * t + p1) + a2 * sin(3 * t + p2) + a3 * sin(5 * t + p3)
-            let p = CGPoint(x: bx * r, y: by * r)
-            mx = max(mx, abs(p.x)); my = max(my, abs(p.y))
-            pts.append(p)
+    /// The target badge: a bold rounded "sticker" quadrilateral, almost a rectangle — the left edge is shorter than the
+    /// right (the top edge rises gently to the right, the bottom dips a touch), soft round corners. Sampled clockwise
+    /// from the middle of the top edge, centered on the origin (SpriteKit y-up). `grow` > 0 traces the same shape
+    /// pushed outward (same corner centers, bigger radii) — used for the thick outline that is the round timer.
+    static func sticker(width w: CGFloat, height h: CGFloat, grow: CGFloat = 0, radius: CGFloat? = nil) -> [CGPoint] {
+        let corners = [CGPoint(x: -w / 2, y: h / 2 - h * 0.14),       // top-left (lower: shorter left edge)
+                       CGPoint(x: w / 2, y: h / 2),                    // top-right
+                       CGPoint(x: w / 2 + w * 0.008, y: -h / 2 - h * 0.025),
+                       CGPoint(x: -w / 2 + w * 0.006, y: -h / 2 + h * 0.035)]
+        let r = radius ?? min(w, h) * 0.17
+        func norm(_ v: CGPoint) -> CGPoint { let l = max(0.0001, hypot(v.x, v.y)); return CGPoint(x: v.x / l, y: v.y / l) }
+        // Per corner: arc center + start/end angles (clockwise = decreasing angle).
+        var arcs: [(c: CGPoint, a0: CGFloat, a1: CGFloat)] = []
+        for i in 0..<4 {
+            let v = corners[i], p = corners[(i + 3) % 4], n = corners[(i + 1) % 4]
+            let u1 = norm(CGPoint(x: p.x - v.x, y: p.y - v.y)), u2 = norm(CGPoint(x: n.x - v.x, y: n.y - v.y))
+            let theta = acos(max(-1, min(1, u1.x * u2.x + u1.y * u2.y)))
+            let bis = norm(CGPoint(x: u1.x + u2.x, y: u1.y + u2.y))
+            let dc = r / sin(theta / 2), dt = r / tan(theta / 2)
+            let c = CGPoint(x: v.x + bis.x * dc, y: v.y + bis.y * dc)
+            let t1 = CGPoint(x: v.x + u1.x * dt, y: v.y + u1.y * dt), t2 = CGPoint(x: v.x + u2.x * dt, y: v.y + u2.y * dt)
+            let a0 = atan2(t1.y - c.y, t1.x - c.x)
+            var a1 = atan2(t2.y - c.y, t2.x - c.x)
+            while a1 > a0 { a1 -= 2 * .pi }
+            arcs.append((c, a0, a1))
         }
-        return pts.map { CGPoint(x: $0.x / mx * w / 2, y: $0.y / my * h / 2) }
+        let rr = r + grow
+        func on(_ k: Int, _ a: CGFloat) -> CGPoint { CGPoint(x: arcs[k].c.x + cos(a) * rr, y: arcs[k].c.y + sin(a) * rr) }
+        var pts: [CGPoint] = []
+        func line(_ a: CGPoint, _ b: CGPoint) {
+            let steps = max(1, Int(hypot(b.x - a.x, b.y - a.y) / 4))
+            for s in 0..<steps { let t = CGFloat(s) / CGFloat(steps); pts.append(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)) }
+        }
+        // Start mid-top (between the top-left arc end and the top-right arc start), clockwise.
+        let topA = on(0, arcs[0].a1), topB = on(1, arcs[1].a0)
+        let mid = CGPoint(x: (topA.x + topB.x) / 2, y: (topA.y + topB.y) / 2)
+        var cursor = mid
+        for k in [1, 2, 3, 0] {
+            line(cursor, on(k, arcs[k].a0))
+            let steps = 14
+            for s in 0..<steps { pts.append(on(k, arcs[k].a0 + (arcs[k].a1 - arcs[k].a0) * CGFloat(s) / CGFloat(steps))) }
+            cursor = on(k, arcs[k].a1)
+        }
+        line(cursor, mid)
+        return pts
     }
 
     /// Offsets a clockwise (y-up) closed outline outward by `d`.

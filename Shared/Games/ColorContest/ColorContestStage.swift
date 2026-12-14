@@ -130,9 +130,10 @@ final class ColorContestPickerCoordinator: NSObject, PHPickerViewControllerDeleg
     }
 }
 
-/// Rendering + input for Color Contest. A persistent header (both players + the target color badge, whose outline
-/// is the 90 s timer) over a bottom sheet: inline gallery -> chosen photo (back / Submit) -> analysis (photo -> dot
-/// grid -> diagonal wave + counter), reveal, sealed card, waiting, time-up, final summary.
+/// Rendering + input for Color Contest. A persistent header (both players + the target color sticker, whose thick
+/// outline is the 90 s timer) over a bottom sheet: (rounds chooser on the creator's first move) inline gallery ->
+/// chosen photo (back / Submit) -> analysis (photo -> dot grid -> diagonal wave + counter), side-by-side photo reveal
+/// (+1 confetti into the winner's header circle), sealed card, waiting, time-up, final summary.
 final class ColorContestStage: GameStage<ColorContestRules> {
     typealias R = ColorContestRules
 
@@ -144,6 +145,8 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private let ambient = SKSpriteNode()
     private let sheet = SKSpriteNode()
     private let header = SKNode()
+    /// Confetti flying from the sheet into the header (above everything).
+    private let fx = SKNode()
     private var ambientHex: UInt32 = 0
     private var content = SKNode()
     private var screen: Screen = .blank
@@ -165,11 +168,22 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private var headerCaption: ColorContestLabel?
     private var headerPoints: [ColorContestLabel] = []
     private var headerGlows: [SKNode] = []
+    private var headerAvatars: [SKNode] = []
     private var outline: [CGPoint] = []
     private var outlineLen: [CGFloat] = []
     private var timerStroke: SKShapeNode?
     private var lastTimerFrac: CGFloat = -1
     private var timerUrgent = false
+    private static let ringWidth: CGFloat = 5
+
+    // Rounds chooser (creator's first move only)
+    private var chooser: SKNode?
+    private var chooserThumb: SKSpriteNode?
+    private var chooserLabels: [(label: ColorContestLabel, rounds: Int)] = []
+    private var chooserHits: [(rect: CGRect, rounds: Int)] = []
+    private var chosenRounds = ColorContestStage.savedRounds
+    /// Extra space the chooser takes at the top of the sheet on this turn (the gallery + chosen photo sit lower).
+    private var turnInset: CGFloat = 0
 
     // Turn
     private var timerStart: Double?
@@ -203,6 +217,17 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private var P: Theme.Palette { Theme.P }
     private func txt(_ a: CGFloat) -> UIColor { P.text.withAlphaComponent(a) }
     private var winColor: UIColor { Theme.isDay ? UIColor(hex: 0xD98200) : Theme.Dusk.gold }
+
+    private static let roundsKey = "colorContest.rounds"
+    /// The creator's last choice (2 / 4 / 6), default 2.
+    private static var savedRounds: Int {
+        #if DEBUG
+        let forced = UserDefaults.standard.integer(forKey: "colorRounds")
+        if R.roundOptions.contains(forced) { return forced }
+        #endif
+        let v = UserDefaults.standard.integer(forKey: roundsKey)
+        return R.roundOptions.contains(v) ? v : R.defaultRounds
+    }
 
     // MARK: Debug flags (Lab)
 
@@ -267,6 +292,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         #if DEBUG
         Self.instances += 1
         instance = Self.instances
+        if instance == 1, dbg.bool(forKey: "colorClearCache") { ColorContestPhotoCache.clearAll() }
         #endif
         background.zPosition = -30
         addChild(background)
@@ -279,6 +305,8 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         addChild(sheet)
         header.zPosition = 10
         addChild(header)
+        fx.zPosition = 40
+        addChild(fx)
         addChild(content)
         gallery.onChosen = { [weak self] in self?.photoPicked() }
         gallery.onImage = { [weak self] img in self?.photoLoaded(img) }
@@ -305,6 +333,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     }
 
     override func show(_ state: R.State) {
+        ColorContestPhotoCache.harvest(state)
         let c = pendingCompletion
         pendingCompletion = nil
         render(state, animated: false)
@@ -315,7 +344,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     }
 
     private func render(_ state: R.State, animated: Bool) {
-        if state.result != nil || state.step >= R.order.count {
+        if state.result != nil || !R.isPlayable(state) {
             buildFinal(state, animated: animated)
         } else if R.phase(of: state).activeSeat == viewer {
             buildTurn(state, animated: animated)
@@ -340,8 +369,8 @@ final class ColorContestStage: GameStage<ColorContestRules> {
                 activateTurn(s)
                 showChosen(buttons: true)
             case .reveal:
-                addButton(.primary(R.currentRound(s) >= 2 ? "Tiebreaker" : "Next round"), width: min(280, area.width - 64),
-                          center: CGPoint(x: area.midX, y: buttonY)) { [weak self] in
+                let next = R.isTiebreaker(R.currentRound(s), s) ? "Tiebreaker" : "Next round"
+                addButton(.primary(next), width: min(280, area.width - 64), center: CGPoint(x: area.midX, y: buttonY)) { [weak self] in
                     guard let self, let s = self.shownState else { return }
                     self.buildTurn(s, animated: true)
                     self.activateTurn(s)
@@ -408,6 +437,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         generation += 1
         tweens.removeAll()
         events.removeAll()
+        fx.removeAllChildren()
         let old = content
         if animated {
             old.run(.sequence([.fadeOut(withDuration: 0.22), .removeFromParent()]))
@@ -418,6 +448,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         addChild(content)
         buttons = []
         chosenLayer = nil; chosenPhoto = nil; chosenLoading = nil; sheetHint = nil; timeUpSub = nil
+        chooser = nil; chooserThumb = nil; chooserLabels = []; chooserHits = []
         if animated { appear(content, delay: 0.12) }
     }
 
@@ -464,7 +495,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private var sheetTop: CGFloat { headerBottom - 12 }
     private var buttonY: CGFloat { area.minY + 32 }
     /// The big photo / analysis card (chosen photo, pixelization).
-    private var bigTop: CGFloat { sheetTop - 24 }
+    private var bigTop: CGFloat { sheetTop - 24 - turnInset }
     private var bigBottom: CGFloat { buttonY + Self.buttonH / 2 + 22 }
     private var bigSide: CGFloat { max(140, min(area.width - 56, (bigTop - bigBottom) / 1.074, 360)) }
     private var bigCenter: CGPoint { CGPoint(x: area.midX, y: (bigTop + bigBottom) / 2) }
@@ -476,21 +507,22 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private var restCenter: CGPoint { CGPoint(x: area.midX, y: restTop - restSide * 1.074 / 2) }
     private var restCounterY: CGFloat { restCenter.y - restSide * 1.074 / 2 - 30 }
     private var smallSide: CGFloat {
-        max(96, min((area.width - 40 - 14) / 2 - 16, restSide * 0.8, (restTop - restBottom - 136) / 1.074))
+        max(96, min((area.width - 40 - 14) / 2 - 16, restSide * 0.8, (restTop - restBottom - 140) / 1.074))
     }
-    /// Reveal composition (cards + labels + result, ~outer + 136 tall) in the resting area.
+    /// Reveal composition (cards + name tags + counters + result, ~outer + 140 tall) in the resting area.
     private var revealY: CGFloat {
         let outer = smallSide * 1.074
-        let slack = max(0, (restTop - restBottom) - (outer + 136))
+        let slack = max(0, (restTop - restBottom) - (outer + 140))
         return restTop - slack * 0.35 - outer / 2
     }
     private var leftX: CGFloat { area.midX - (smallSide + 16) / 2 - 7 }
     private var rightX: CGFloat { area.midX + (smallSide + 16) / 2 + 7 }
 
-    /// The sheet in host-view coordinates (for the embedded gallery).
+    /// The sheet (below the chooser, if shown) in host-view coordinates — for the embedded gallery.
     private func galleryFrame() -> CGRect? {
         guard let v = view, let host = hostViewController, sheetTop > 10 else { return nil }
-        return v.convert(CGRect(x: 0, y: size.height - sheetTop, width: size.width, height: sheetTop), to: host.view)
+        let top = sheetTop - turnInset
+        return v.convert(CGRect(x: 0, y: size.height - top, width: size.width, height: top), to: host.view)
     }
 
     // MARK: Ambient glow
@@ -528,37 +560,36 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         header.removeAllChildren()
         headerHex = sw.hex
         let top = area.maxY, h = headerH
-        let bw = max(150, min(area.width - 180, 232))
-        let bh = max(84, min(bw * 0.58, h - 64, 128))
-        let stackH = 13 + 12 + bh
+        let bw = max(150, min(area.width - 178, 228))
+        let bh = max(78, min(bw * 0.5, h - 66, 114))
+        let stackH = 13 + 14 + bh
         let capY = top - (h - stackH) / 2 - 6
-        let bc = CGPoint(x: area.midX, y: capY - 6.5 - 12 - bh / 2)
+        let bc = CGPoint(x: area.midX, y: capY - 6.5 - 14 - bh / 2)
 
         let cap = ColorContestLabel.caps("Find this color", size: 11, alpha: 0.55)
         cap.position = CGPoint(x: area.midX, y: capY)
         header.addChild(cap)
         headerCaption = cap
 
-        // The badge: a tilted pebble filled with the color; its outline is the round timer.
+        // The badge: a bold rounded sticker filled with the color; its thick outline is the round timer.
         let group = SKNode()
         group.position = bc
-        group.zRotation = (sw.hex % 2 == 0 ? 1 : -1) * 0.05
+        group.zRotation = 0.03
         header.addChild(group)
-        let shape = ColorContestArt.blob(width: bw, height: bh, seed: sw.hex)
-        let fillPath = ColorContestArt.closedPath(shape)
-        if Theme.isDay {
-            let shadow = SKShapeNode(path: fillPath)
-            shadow.fillColor = UIColor(white: 0, alpha: 0.07)
-            shadow.strokeColor = .clear
-            shadow.position = CGPoint(x: 0, y: -3)
-            shadow.zPosition = -1
-            group.addChild(shadow)
-        }
-        let fill = SKShapeNode(path: fillPath)
+        let w = Self.ringWidth
+        let shape = ColorContestArt.sticker(width: bw, height: bh)
+        outline = ColorContestArt.sticker(width: bw, height: bh, grow: w / 2 - 0.6)
+        let outer = ColorContestArt.closedPath(ColorContestArt.sticker(width: bw, height: bh, grow: w - 0.6))
+        let shadow = SKShapeNode(path: outer)
+        shadow.fillColor = UIColor(white: 0, alpha: Theme.isDay ? 0.09 : 0.22)
+        shadow.strokeColor = .clear
+        shadow.position = CGPoint(x: 0, y: -3.5)
+        shadow.zPosition = -1
+        group.addChild(shadow)
+        let fill = SKShapeNode(path: ColorContestArt.closedPath(shape))
         fill.fillColor = ColorContestArt.color(sw.hex)
         fill.strokeColor = .clear
         group.addChild(fill)
-        outline = ColorContestArt.offset(shape, by: 5)
         var lens: [CGFloat] = [0]
         for i in 1...outline.count {
             let a = outline[i - 1], b = outline[i % outline.count]
@@ -566,15 +597,16 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         }
         outlineLen = lens
         let track = SKShapeNode(path: ColorContestArt.closedPath(outline))
-        track.strokeColor = txt(Theme.isDay ? 0.1 : 0.14)
+        track.strokeColor = Theme.isDay ? UIColor(hex: 0x1C1C1E, alpha: 0.12) : UIColor(white: 1, alpha: 0.16)
         track.fillColor = .clear
-        track.lineWidth = 3
+        track.lineWidth = w
+        track.lineJoin = .round
         track.zPosition = 1
         group.addChild(track)
         let stroke = SKShapeNode()
         stroke.strokeColor = ringColor
         stroke.fillColor = .clear
-        stroke.lineWidth = 3
+        stroke.lineWidth = w
         stroke.lineCap = .round
         stroke.lineJoin = .round
         stroke.zPosition = 2
@@ -586,13 +618,13 @@ final class ColorContestStage: GameStage<ColorContestRules> {
 
         let light = ColorContestArt.luminance(sw.hex) > 0.6
         let ink = light ? UIColor(hex: 0x1C1C1E) : .white
-        let name = ColorContestLabel(sw.name, font: Theme.pro(min(26, bh * 0.23), .bold), color: ink)
-        name.fit(bw - 36)
-        name.position = CGPoint(x: 0, y: bh * 0.08)
+        let name = ColorContestLabel(sw.name, font: Theme.pro(min(26, bh * 0.235), .bold), color: ink)
+        name.fit(bw - 40)
+        name.position = CGPoint(x: bw * 0.01, y: bh * 0.07)
         name.zPosition = 3
         group.addChild(name)
         let hex = ColorContestLabel(sw.hexString, font: Theme.mono(12, .medium), color: ink.withAlphaComponent(0.6), kern: 0.4)
-        hex.position = CGPoint(x: 0, y: name.position.y - 25)
+        hex.position = CGPoint(x: bw * 0.01, y: name.position.y - 25)
         hex.zPosition = 3
         group.addChild(hex)
         setAmbient(sw.hex, at: bc, side: bw * 2.1, alpha: 0.5)
@@ -601,24 +633,55 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         let me = viewer, fr = 1 - viewer
         var pts = [ColorContestLabel(font: Theme.pro(1)), ColorContestLabel(font: Theme.pro(1))]
         var glows: [SKNode] = [SKNode(), SKNode()]
+        var avatars: [SKNode] = [SKNode(), SKNode()]
         for (seat, x, label) in [(me, area.minX + 46, "You"), (fr, area.maxX - 46, friendName)] where seat >= 0 && seat < 2 {
             let a = makeAvatar(seat: seat, label: label)
             a.node.position = CGPoint(x: x, y: bc.y + 21)
             header.addChild(a.node)
             pts[seat] = a.points
             glows[seat] = a.glow
+            avatars[seat] = a.circle
         }
         headerPoints = pts
         headerGlows = glows
+        headerAvatars = avatars
 
         let line = SKSpriteNode(color: txt(Theme.isDay ? 0.1 : 0.12), size: CGSize(width: area.width - 40, height: 0.5))
         line.position = CGPoint(x: area.midX, y: headerBottom)
         header.addChild(line)
     }
 
-    private var ringColor: UIColor { Theme.isDay ? UIColor(hex: 0x1C1C1E) : UIColor(white: 1, alpha: 0.95) }
+    private var ringColor: UIColor { Theme.isDay ? UIColor(hex: 0x1C1C1E) : UIColor(white: 1, alpha: 0.96) }
 
-    private func makeAvatar(seat: Seat, label: String) -> (node: SKNode, points: ColorContestLabel, glow: SKNode) {
+    /// A player's circle: their avatar image (when the host has one) or a seat-tinted disc with the initial.
+    private func avatarCircle(seat: Seat, label: String, radius: CGFloat, ring: CGFloat) -> SKNode {
+        let c = color(for: seat)
+        let node = SKNode()
+        if let img = avatarImage(for: seat, diameter: radius * 2) {
+            let s = SKSpriteNode(texture: SKTexture(image: img))
+            s.size = CGSize(width: radius * 2, height: radius * 2)
+            node.addChild(s)
+            let r = SKShapeNode(circleOfRadius: radius)
+            r.strokeColor = c
+            r.fillColor = .clear
+            r.lineWidth = ring
+            r.zPosition = 1
+            node.addChild(r)
+            return node
+        }
+        let disc = SKShapeNode(circleOfRadius: radius)
+        disc.fillColor = c.withAlphaComponent(Theme.isDay ? 0.16 : 0.22)
+        disc.strokeColor = c
+        disc.lineWidth = ring
+        node.addChild(disc)
+        let full = seat < playerNames.count && !playerNames[seat].isEmpty ? playerNames[seat] : label
+        let ini = ColorContestLabel(String(full.first ?? "?").uppercased(), font: Theme.font(radius * 0.85, .bold), color: c)
+        ini.zPosition = 1
+        node.addChild(ini)
+        return node
+    }
+
+    private func makeAvatar(seat: Seat, label: String) -> (node: SKNode, points: ColorContestLabel, glow: SKNode, circle: SKNode) {
         let c = color(for: seat)
         let node = SKNode()
         let glow = SKNode()
@@ -633,15 +696,8 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         halo.lineWidth = 2
         glow.addChild(halo)
         node.addChild(glow)
-        let disc = SKShapeNode(circleOfRadius: 26)
-        disc.fillColor = c.withAlphaComponent(Theme.isDay ? 0.16 : 0.22)
-        disc.strokeColor = c
-        disc.lineWidth = 2
-        node.addChild(disc)
-        let full = seat < playerNames.count && !playerNames[seat].isEmpty ? playerNames[seat] : label
-        let ini = ColorContestLabel(String(full.first ?? "?").uppercased(), font: Theme.font(22, .bold), color: c)
-        ini.zPosition = 1
-        node.addChild(ini)
+        let circle = avatarCircle(seat: seat, label: label, radius: 26, ring: 2)
+        node.addChild(circle)
         let pts = ColorContestLabel("0", font: Theme.digits(20, .bold))
         pts.position = CGPoint(x: 0, y: -43)
         node.addChild(pts)
@@ -649,10 +705,18 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         name.fit(84)
         name.position = CGPoint(x: 0, y: -62)
         node.addChild(name)
-        return (node, pts, glow)
+        return (node, pts, glow, circle)
     }
 
-    /// The badge outline drawn along the blob path from the top, clockwise, for `f` of its length.
+    /// Header circle center of a seat, in scene coordinates (confetti target).
+    private func avatarCenter(_ seat: Seat) -> CGPoint {
+        guard seat >= 0, seat < headerAvatars.count, let parent = headerAvatars[seat].parent else {
+            return CGPoint(x: seat == viewer ? area.minX + 46 : area.maxX - 46, y: area.maxY - headerH / 2)
+        }
+        return convert(headerAvatars[seat].position, from: parent)
+    }
+
+    /// The badge outline drawn along the sticker path from the top, clockwise, for `f` of its length.
     private func setTimerFrac(_ f: CGFloat) {
         guard let stroke = timerStroke, abs(f - lastTimerFrac) > 0.0006, outline.count > 2 else { return }
         lastTimerFrac = f
@@ -678,7 +742,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private func resetTimerRing() {
         timerUrgent = false
         timerStroke?.strokeColor = ringColor
-        timerStroke?.lineWidth = 3
+        timerStroke?.lineWidth = Self.ringWidth
         setTimerFrac(1)
     }
 
@@ -686,8 +750,75 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         for (i, l) in headerPoints.enumerated() where i < points.count { l.string = "\(points[i])" }
         headerArgs?.points = points
         if let w = winner, w >= 0, w < headerPoints.count {
-            headerPoints[w].run(.sequence([.scale(to: 1.3, duration: 0.12), Motion.springScale(to: 1, duration: 0.5, damping: 0.5)]))
+            headerPoints[w].run(.sequence([.scale(to: 1.35, duration: 0.12), Motion.springScale(to: 1, duration: 0.5, damping: 0.5)]))
+            if w < headerAvatars.count {
+                headerAvatars[w].run(.sequence([.scale(to: 1.12, duration: 0.1), Motion.springScale(to: 1, duration: 0.55, damping: 0.5)]))
+            }
         }
+    }
+
+    // MARK: Rounds chooser
+
+    /// "ROUNDS [2 | 4 | 6]" at the top of the sheet — the creator's first move only. Changeable until Submit.
+    private func buildChooser() {
+        let node = SKNode()
+        node.position = CGPoint(x: area.midX, y: sheetTop - 31)
+        node.zPosition = 5
+        let segW: CGFloat = 54, segH: CGFloat = 32, pad: CGFloat = 3
+        let trackW = segW * 3 + pad * 2
+        let cap = ColorContestLabel.caps("Rounds", size: 11, alpha: 0.55)
+        let capW = cap.frame.width
+        let total = capW + 14 + trackW
+        cap.position = CGPoint(x: -total / 2 + capW / 2, y: 0)
+        node.addChild(cap)
+        let trackX = -total / 2 + capW + 14 + trackW / 2
+        let trackSize = CGSize(width: trackW, height: segH + pad * 2)
+        let track = SKSpriteNode(texture: ColorContestArt.pill(size: trackSize, primary: false))
+        track.size = trackSize
+        track.position = CGPoint(x: trackX, y: 0)
+        node.addChild(track)
+        let thumbSize = CGSize(width: segW, height: segH)
+        let thumb = SKSpriteNode(texture: ColorContestArt.capsule(size: thumbSize, color: P.primary, key: "rounds-thumb"))
+        thumb.size = thumbSize
+        thumb.zPosition = 1
+        node.addChild(thumb)
+        chooserThumb = thumb
+        chooserLabels = []
+        chooserHits = []
+        for (i, n) in R.roundOptions.enumerated() {
+            let x = trackX - trackW / 2 + pad + segW * (CGFloat(i) + 0.5)
+            let l = ColorContestLabel("\(n)", font: Theme.digits(16, .semibold), color: txt(0.7))
+            l.position = CGPoint(x: x, y: 0)
+            l.zPosition = 2
+            node.addChild(l)
+            chooserLabels.append((l, n))
+            chooserHits.append((CGRect(x: node.position.x + x - segW / 2, y: node.position.y - 24, width: segW, height: 48), n))
+            if n == chosenRounds { thumb.position = CGPoint(x: x, y: 0) }
+        }
+        refreshChooser(animated: false)
+        content.addChild(node)
+        chooser = node
+    }
+
+    private func refreshChooser(animated: Bool) {
+        guard let thumb = chooserThumb else { return }
+        for (l, n) in chooserLabels { l.uiColor = n == chosenRounds ? P.onPrimary : txt(0.7) }
+        guard let target = chooserLabels.first(where: { $0.rounds == chosenRounds })?.label.position else { return }
+        let to = CGPoint(x: target.x, y: 0)
+        guard animated else { thumb.position = to; return }
+        let from = thumb.position
+        tween(0, 0.42) { p in
+            let k = Motion.spring(CGFloat(p), damping: 0.78, frequency: 1.7)
+            thumb.position = CGPoint(x: from.x + (to.x - from.x) * k, y: 0)
+        }
+    }
+
+    private func chooseRounds(_ n: Int) {
+        guard n != chosenRounds, R.roundOptions.contains(n), screen == .gallery || screen == .chosen else { return }
+        haptic(.light)
+        chosenRounds = n
+        UserDefaults.standard.set(n, forKey: Self.roundsKey)
+        refreshChooser(animated: true)
     }
 
     // MARK: Turn (gallery -> chosen -> submit)
@@ -702,10 +833,13 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         cached = nil; cachedMove = nil
         setHeader(state, round: round, caption: "Find this color", points: state.points, active: viewer)
         resetTimerRing()
+        let creatorFirst = state.step == 0 && viewer == R.slot(0).seat
+        turnInset = creatorFirst ? 56 : 0
+        if creatorFirst { buildChooser() }
         let sw = R.swatch(state, round: round)
         // Under the gallery (visible while it slides in, or in the Lab demo).
         let hint = SKNode()
-        hint.position = CGPoint(x: area.midX, y: (sheetTop + area.minY) / 2 + 20)
+        hint.position = CGPoint(x: area.midX, y: (sheetTop - turnInset + area.minY) / 2 + 20)
         let a = ColorContestLabel("Pick the photo with the most", font: Theme.pro(16, .regular), color: txt(0.6))
         a.position = CGPoint(x: 0, y: 12)
         let b = ColorContestLabel(sw.name, font: Theme.pro(20, .bold), color: txt(0.85))
@@ -772,6 +906,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private func openGallery() {
         guard isInputEnabled, let host = hostViewController, let f = galleryFrame() else { return }
         gallery.embed(in: host, above: view, frame: f, dark: !Theme.isDay)
+        gallery.layout(f)
         gallery.setVisible(true, animated: true)
     }
 
@@ -792,11 +927,11 @@ final class ColorContestStage: GameStage<ColorContestRules> {
             if urgent {
                 let t = Date().timeIntervalSince1970
                 let pulse = CGFloat(0.5 + 0.5 * cos(t * 2 * .pi * 1.1))
-                s.strokeColor = P.rose.withAlphaComponent(0.55 + 0.45 * pulse)
-                s.lineWidth = 3 + 1.1 * pulse
+                s.strokeColor = P.rose.withAlphaComponent(0.6 + 0.4 * pulse)
+                s.lineWidth = Self.ringWidth + 1.6 * pulse
             } else if timerUrgent {
                 s.strokeColor = ringColor
-                s.lineWidth = 3
+                s.lineWidth = Self.ringWidth
             }
         }
         timerUrgent = urgent
@@ -831,7 +966,8 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     }
 
     private func timeUpNoPhoto() {
-        guard isInputEnabled, screen == .gallery || screen == .chosen else { return }
+        guard isInputEnabled, let s = shownState, screen == .gallery || screen == .chosen else { return }
+        let rounds: Int? = s.step == 0 ? chosenRounds : nil
         gallery.remove(animated: true)
         newScreen(animated: true)
         screen = .timeUp
@@ -840,7 +976,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         clearTimerKey()
         cached = nil
         cachedMove = nil
-        submit(R.timeoutMove())
+        submit(R.timeoutMove(rounds: rounds))
     }
 
     /// Flat sad face + "Time's up" in the resting area (above the host panel).
@@ -1006,7 +1142,8 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         openGallery()
     }
 
-    /// Green Submit (also the time-out path): analyze, then hand the move to the host (-> `animate`).
+    /// Green Submit (also the time-out path): analyze + make the travelling thumbnail (as good as the message's URL
+    /// budget allows), then hand the move to the host (-> `animate`).
     private func submitChosen() {
         guard isInputEnabled, let s = shownState, let image = chosenImage, screen == .chosen || screen == .gallery else { return }
         if screen == .gallery { showChosen(buttons: false) }
@@ -1014,19 +1151,31 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         haptic(.medium)
         removeButtons()
         gallery.setVisible(false, animated: true)
+        chooser?.run(.fadeAlpha(to: 0.35, duration: 0.2))
         let caption = ColorContestLabel("Reading colors…", font: Theme.pro(15, .regular), color: txt(0.6))
         caption.position = CGPoint(x: area.midX, y: buttonY)
         content.addChild(caption)
         appear(caption, delay: 0.1)
-        let round = screenRound, gen = generation
+        let round = screenRound, gen = generation, seat = viewer
         let target = R.swatch(s, round: round).hex
+        let rounds: Int? = s.step == 0 ? chosenRounds : nil
+        let ms = min(elapsedMillis(), R.roundSeconds * 1000)
+        let square = chosenSquare ?? image
         DispatchQueue.global(qos: .userInitiated).async {
             let a = ColorContestAnalyzer.analyze(image, target: target)
+            var move = a.move(ms: ms, rounds: rounds)
+            let base = move
+            move.p = ColorContestPhoto.encode(square) { candidate in
+                var m = base
+                m.p = candidate
+                return ColorContestPhoto.urlLength(before: s, move: m, seat: seat) <= ColorContestPhoto.urlBudget
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == gen, self.screen == .submitting, self.isInputEnabled else { return }
-                let move = a.move(ms: min(self.elapsedMillis(), R.roundSeconds * 1000))
                 self.cached = a
                 self.cachedMove = move
+                if let p = move.p { ColorContestPhotoCache.store(p, seed: s.seed, round: round, seat: seat) }
+                ColorContestPhotoCache.storeLocal(square, seed: s.seed, round: round, seat: seat)
                 self.clearTimerKey()
                 self.submit(move)
             }
@@ -1087,6 +1236,10 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         pressed?.run(.scale(to: 1, duration: 0.12))
         defer { pressed = nil }
+        if isInputEnabled, chooser != nil, let t = touches.first {
+            let p = t.location(in: content)
+            if let hit = chooserHits.first(where: { $0.rect.contains(p) }) { chooseRounds(hit.rounds); return }
+        }
         if isInputEnabled, let b = button(at: touches), b.node === pressed { b.action() }
     }
 
@@ -1122,10 +1275,10 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private func runDebugReplay(_ state: R.State, count: Int) {
         var states = [R.newMatch(MatchSetup(seed: state.seed, seats: 2))]
         var moves: [(R.Move, Seat)] = []
-        for k in 0..<min(state.step, R.order.count) {
-            let (round, seat) = R.order[k]
-            guard let p = state.rounds[round].picks[seat] else { break }
-            let m = R.Move(m: p.m, l: p.l, ms: p.ms)
+        for k in 0..<max(0, min(state.step, R.maxSteps)) {
+            let (round, seat) = R.slot(k)
+            guard round < state.rounds.count, let p = state.rounds[round].picks[seat] else { break }
+            let m = R.Move(m: p.m, ms: p.ms, n: k == 0 ? state.planned : nil, p: p.p)
             moves.append((m, seat))
             states.append(R.apply(m, by: seat, to: states[states.count - 1]))
         }
@@ -1157,38 +1310,40 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         init(grid: ColorContestDotGrid, side: CGFloat) { self.grid = grid; self.side = side }
     }
 
-    /// Start/end dot colors for a pick. With a local analysis the dots start in the photo's own colors;
-    /// otherwise (friend / replay) they start as gray dots from the 16x16 luminance grid.
-    private func makeCard(m: String, l: String, target hex: UInt32, side: CGFloat, analysis: ColorContestAnalysis?,
+    /// A pick's photo: the travelling thumbnail (cached on the way) or the cache (own picks in high resolution).
+    private func pickPhoto(_ state: R.State, round: Int, seat: Seat) -> UIImage? {
+        guard round >= 0, round < state.rounds.count, seat >= 0, seat < 2 else { return nil }
+        let p = state.rounds[round].picks[seat]?.p
+        return ColorContestPhotoCache.image(seed: state.seed, round: round, seat: seat, p: p)
+    }
+
+    /// Dots start in the photo's own colors (local analysis, or rebuilt from the thumbnail); without a photo they
+    /// start as quiet neutral dots. Matched dots end in the target color, the rest in tonal gray.
+    private func makeCard(m: String, target hex: UInt32, side: CGFloat, photo: UIImage?, colors: [UInt32]? = nil,
                           sealed: Bool = false) -> Card {
         let bits = R.decodeMask(m).map(R.maskBits) ?? Array(repeating: false, count: R.cellCount)
-        let luma = R.decodeLuma(l).map(R.lumaValues) ?? Array(repeating: 0, count: 256)
         let target = ColorContestRGB(hex: hex)
         let day = Theme.isDay
+        let cellColors = sealed ? nil : (colors ?? photo.flatMap(ColorContestPhoto.cellColors))
+        let flat = sealed || (cellColors == nil && !bits.contains(true))
         var start: [ColorContestRGB] = [], end: [ColorContestRGB] = []
-        let noPhoto = !sealed && analysis == nil && !luma.contains(where: { $0 > 0 }) && !bits.contains(true)
         for i in 0..<R.cellCount {
-            let col = i % 32, row = i / 32
-            let s: ColorContestRGB
-            let light: CGFloat
-            if sealed || noPhoto {
-                s = ColorContestRGB(gray: day ? 0.8 : 0.62)
-                light = 0.5
-            } else if let a = analysis, i < a.cellColors.count {
-                s = ColorContestRGB(hex: a.cellColors[i])
+            var light: CGFloat = 0.5
+            if !flat, let c = cellColors, i < c.count {
+                let s = ColorContestRGB(hex: c[i])
                 light = s.lightness
+                start.append(s)
             } else {
-                light = CGFloat(luma[(row / 2) * 16 + col / 2]) / 15
-                s = day ? ColorContestRGB(gray: 0.42 + 0.5 * light).mix(ColorContestRGB(hex: 0xA9B0C2), 0.12)
-                        : ColorContestRGB(gray: 0.16 + 0.72 * light).mix(ColorContestRGB(hex: 0x9C93C9), 0.1)
+                start.append(ColorContestRGB(gray: day ? 0.8 : 0.5))
             }
-            start.append(s)
-            if sealed || noPhoto {
-                end.append(ColorContestRGB(gray: day ? 0.72 : 0.38))
+            if flat {
+                end.append(ColorContestRGB(gray: day ? 0.74 : 0.34))
             } else if bits[i] {
                 // Vivid tint of the target, keeping a whisper of the photo's light.
-                let lift = (light - 0.5) * 0.2
+                let lift = cellColors == nil ? 0 : (light - 0.5) * 0.2
                 end.append(target.mix(lift >= 0 ? ColorContestRGB(gray: 1) : ColorContestRGB(gray: 0), abs(lift)))
+            } else if cellColors == nil {
+                end.append(ColorContestRGB(gray: day ? 0.74 : 0.34))
             } else if day {
                 // Quiet light tonal gray (the photo stays readable as a monochrome).
                 end.append(ColorContestRGB(gray: 0.5 + 0.4 * light).mix(ColorContestRGB(hex: 0xB4BACB), 0.12))
@@ -1197,14 +1352,14 @@ final class ColorContestStage: GameStage<ColorContestRules> {
                 end.append(ColorContestRGB(gray: 0.15 + 0.6 * light).mix(ColorContestRGB(hex: 0x5B4677), 0.14))
             }
         }
-        let grid = ColorContestDotGrid(side: side, start: start, end: end, matched: sealed || noPhoto ? Array(repeating: false, count: R.cellCount) : bits)
+        let grid = ColorContestDotGrid(side: side, start: start, end: end, matched: flat ? Array(repeating: false, count: R.cellCount) : bits)
         let card = Card(grid: grid, side: side)
         // Padding/radius proportional to the side so a scaled-down big card matches a small one exactly.
         let pad = (side * 0.037).rounded(), radius = (side * 0.075).rounded()
         let bg = SKSpriteNode(texture: ColorContestArt.card(size: CGSize(width: side + pad * 2, height: side + pad * 2), radius: radius))
         bg.size = CGSize(width: side + pad * 2, height: side + pad * 2)
         card.node.addChild(bg)
-        if let img = analysis?.square {
+        if !sealed, let img = photo {
             let p = SKSpriteNode(texture: ColorContestArt.photo(img, side: side, radius: radius - pad * 0.6))
             p.size = CGSize(width: side, height: side)
             p.zPosition = 1
@@ -1216,23 +1371,32 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         return card
     }
 
-    private static func pctText(_ v: Double) -> String { String(format: "%.1f%%", v) }
-
-    private static func isTimeoutPick(m: String, l: String) -> Bool {
-        let t = R.timeoutMove()
-        return m == t.m && l == t.l
+    /// Photo -> dots: the grid fades in as an overlapping mosaic over the photo and settles into round dots.
+    private func pixelate(_ card: Card, at t0: Double) {
+        guard card.photo != nil else { return }
+        card.grid.alpha = 0
+        card.grid.setMosaic(1.32)
+        tween(t0, 0.6) { p in
+            let e = CGFloat(1 - pow(1 - p, 2.4))
+            card.grid.alpha = CGFloat(min(1, p * 1.8))
+            card.grid.setMosaic(1.32 - 0.32 * e)
+            card.photo?.alpha = 1 - CGFloat(p)
+        }
     }
+
+    private static func pctText(_ v: Double) -> String { String(format: "%.1f%%", v) }
 
     // MARK: Animate
 
     override func animate(_ move: R.Move, by seat: Seat, from before: R.State, to after: R.State,
                           isReplay: Bool, completion: @escaping () -> Void) {
-        guard before.step >= 0, before.step < R.order.count else { show(after); completion(); return }
+        guard before.result == nil, R.isPlayable(before) else { show(after); completion(); return }
         if pendingCompletion != nil { complete() }
         pendingCompletion = completion
         animStart = clock
         content.speed = 1
-        let round = R.order[before.step].round
+        let round = R.slot(before.step).round
+        if let p = move.p { ColorContestPhotoCache.store(p, seed: before.seed, round: round, seat: seat) }
         let both = after.rounds[round].picks.allSatisfy { $0 != nil }
         if seat == viewer, localSeat != nil {
             // However the move was made (gallery, time-out, Lab bot), this round's clock is done.
@@ -1240,13 +1404,9 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         }
         stopTimer()
         gallery.remove(animated: true)
-        let winner: Seat? = both ? {
-            let a = after.rounds[round].picks[0]?.cells ?? 0, b = after.rounds[round].picks[1]?.cells ?? 0
-            return a == b ? nil : (a > b ? 0 : 1)
-        }() : nil
         if seat == viewer {
-            setHeader(after, round: round, caption: "Find this color", points: before.points, active: viewer)
-            if Self.isTimeoutPick(m: move.m, l: move.l) {
+            if R.isTimeout(move.m) {
+                setHeader(after, round: round, caption: "Find this color", points: before.points, active: viewer)
                 if screen != .timeUp || isReplay {
                     newScreen(animated: true)
                     screen = .timeUp
@@ -1257,9 +1417,8 @@ final class ColorContestStage: GameStage<ColorContestRules> {
                     guard let self else { return }
                     if both {
                         self.newScreen(animated: true)
-                        self.playReveal(round, after, myCard: nil, fade: [], newPoints: after.points, winner: winner) { [weak self] in
-                            self?.finishMove(after)
-                        }
+                        self.headerCaption?.string = R.roundTitle(round, after).uppercased()
+                        self.playReveal(round, after, myCard: nil, newPoints: after.points) { [weak self] in self?.finishMove(after) }
                     } else {
                         self.timeUpSub?.string = "\(self.friendName) plays next"
                         self.at(1.0) { [weak self] in self?.finishMove(after) }
@@ -1268,25 +1427,34 @@ final class ColorContestStage: GameStage<ColorContestRules> {
                 return
             }
             let a = (!isReplay && cachedMove == move) ? cached : nil
+            if both {
+                // Second in the round: straight to the side-by-side reveal (my photo slides over to the left).
+                setHeader(after, round: round, caption: R.roundTitle(round, after), points: before.points, active: viewer)
+                let seamless = screen == .submitting && a != nil
+                let side = bigSide, center = bigCenter
+                newScreen(animated: !seamless)
+                let card = makeCard(m: move.m, target: R.swatch(after, round: round).hex, side: side,
+                                    photo: a?.square ?? pickPhoto(after, round: round, seat: seat), colors: a?.cellColors)
+                card.node.position = center
+                content.addChild(card.node)
+                if !seamless { popIn(card.node, delay: 0.05, duration: 0.5, from: 0.94) }
+                playReveal(round, after, myCard: card, newPoints: after.points) { [weak self] in self?.finishMove(after) }
+                return
+            }
+            setHeader(after, round: round, caption: "Find this color", points: before.points, active: viewer)
             playAnalysis(move, round: round, state: after, analysis: a) { [weak self] card, counter, caption in
                 guard let self else { return }
-                if both {
-                    self.playReveal(round, after, myCard: card, fade: [counter, caption], newPoints: after.points, winner: winner) { [weak self] in
-                        self?.finishMove(after)
-                    }
-                } else {
-                    caption.string = "\(self.friendName) gets the same color next"
-                    self.settle(card, counter, caption)
-                    self.at(1.4) { [weak self] in self?.finishMove(after) }
-                }
+                caption.string = "\(self.friendName) gets the same color next"
+                self.settle(card, counter, caption)
+                self.at(1.4) { [weak self] in self?.finishMove(after) }
             }
         } else if before.rounds[round].picks[viewer] != nil {
-            setHeader(after, round: round, caption: R.roundTitle(round), points: before.points, active: seat)
+            setHeader(after, round: round, caption: R.roundTitle(round, after), points: before.points, active: seat)
             resetTimerRing()
             newScreen(animated: true)
-            playReveal(round, after, myCard: nil, fade: [], newPoints: after.points, winner: winner) { [weak self] in self?.finishMove(after) }
+            playReveal(round, after, myCard: nil, newPoints: after.points) { [weak self] in self?.finishMove(after) }
         } else {
-            setHeader(after, round: round, caption: R.roundTitle(round), points: before.points, active: seat)
+            setHeader(after, round: round, caption: R.roundTitle(round, after), points: before.points, active: seat)
             resetTimerRing()
             playSealed(round, after) { [weak self] in self?.complete() }
         }
@@ -1303,28 +1471,30 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         }
     }
 
-    /// Photo in the big card -> dots -> diagonal wave + eased counter -> small burst (header stays).
+    /// First in the round: photo in the big card -> dots -> diagonal wave + eased counter -> small burst.
     private func playAnalysis(_ move: R.Move, round: Int, state: R.State, analysis: ColorContestAnalysis?,
                               then next: @escaping (Card, ColorContestLabel, ColorContestLabel) -> Void) {
         // From the chosen photo the card is already in place: no fade, the dots grow out of the same photo.
         let seamless = screen == .submitting && analysis != nil
+        let side = bigSide, center = bigCenter
         newScreen(animated: !seamless)
         screen = .analysis
         screenRound = round
         let sw = R.swatch(state, round: round)
-        let side = bigSide
-        let card = makeCard(m: move.m, l: move.l, target: sw.hex, side: side, analysis: analysis)
-        card.node.position = bigCenter
+        let card = makeCard(m: move.m, target: sw.hex, side: side,
+                            photo: analysis?.square ?? pickPhoto(state, round: round, seat: viewer), colors: analysis?.cellColors)
+        card.node.position = center
         content.addChild(card.node)
         let cells = R.decodeMask(move.m).map(R.popcount) ?? 0
         let final = R.percent(cells)
 
-        let cardBottom = bigCenter.y - side * 1.074 / 2
+        let cardBottom = center.y - side * 1.074 / 2
         let counterY = max(area.minY + 44, (cardBottom + area.minY) / 2 + 14)
         let counter = ColorContestLabel(Self.pctText(0), font: Theme.digits(40, .heavy))
         counter.position = CGPoint(x: area.midX, y: counterY)
         content.addChild(counter)
         let caption = ColorContestLabel("of the photo is \(sw.name)", font: Theme.pro(15, .regular), color: txt(0.7))
+        caption.fit(area.width - 40)
         caption.position = CGPoint(x: area.midX, y: counterY - 32)
         content.addChild(caption)
 
@@ -1332,20 +1502,11 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         appear(counter, delay: 0.2)
         appear(caption, delay: 0.3)
 
-        var t = 0.0
+        var t = 0.55
         if card.photo != nil {
-            card.grid.alpha = 0
-            card.grid.setMosaic(1.32)
             let d0 = seamless ? 0.35 : 0.75
-            tween(d0, 0.6) { p in
-                let e = CGFloat(1 - pow(1 - p, 2.4))
-                card.grid.alpha = CGFloat(min(1, p * 1.8))
-                card.grid.setMosaic(1.32 - 0.32 * e)
-                card.photo?.alpha = 1 - CGFloat(p)
-            }
+            pixelate(card, at: d0)
             t = d0 + 0.7
-        } else {
-            t = 0.55
         }
         let wave = 2.4
         tween(t, wave + 0.35) { p in
@@ -1381,108 +1542,196 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         }
     }
 
-    /// Both grids side by side; the friend's grid gets its own quick wave + counter; then the round result.
-    private func playReveal(_ round: Int, _ state: R.State, myCard: Card?, fade: [SKNode], instant: Bool = false,
-                            newPoints: [Int]? = nil, winner pointWinner: Seat? = nil, then next: @escaping () -> Void) {
+    /// Small avatar + name under a reveal card.
+    private func nameTag(seat: Seat, _ name: String, maxWidth: CGFloat) -> SKNode {
+        let node = SKNode()
+        let label = ColorContestLabel.caps(name, size: 11, alpha: 0.62)
+        label.fit(maxWidth - 26)
+        let lw = label.frame.width
+        let r: CGFloat = 8.5
+        let dot = avatarCircle(seat: seat, label: name, radius: r, ring: 1.5)
+        let total = r * 2 + 7 + lw
+        dot.position = CGPoint(x: -total / 2 + r, y: 0)
+        label.position = CGPoint(x: -total / 2 + r * 2 + 7 + lw / 2, y: 0)
+        node.addChild(dot)
+        node.addChild(label)
+        return node
+    }
+
+    /// Both picks side by side: the two PHOTOS (mine / friend's), then both pixelate together, the diagonal wave grays
+    /// the non-matching dots on both while both counters count up, then the winner's side gets "+1" and a confetti
+    /// burst that flies into their header circle (the points tick up on arrival). `instant`: the settled result.
+    private func playReveal(_ round: Int, _ state: R.State, myCard: Card?, instant: Bool = false,
+                            newPoints: [Int]? = nil, then next: @escaping () -> Void) {
         screen = .reveal
         screenRound = round
-        let k = instant ? 0.0 : 1.0
         let sw = R.swatch(state, round: round)
         let me = viewer, friend = 1 - viewer
-        guard let mine = state.rounds[round].picks[me], let theirs = state.rounds[round].picks[friend] else { next(); return }
-        let small = smallSide
+        guard round >= 0, round < state.rounds.count,
+              let mine = state.rounds[round].picks[me], let theirs = state.rounds[round].picks[friend] else { next(); return }
+        let small = smallSide, outer = small * 1.074
+        let leftC = CGPoint(x: leftX, y: revealY), rightC = CGPoint(x: rightX, y: revealY)
 
-        // My card: from the analysis (spring to the left) or fresh from mask + luma.
         let my: Card
         if let c = myCard {
             my = c
-            let from = c.node.position, s0 = c.node.xScale, to = CGPoint(x: leftX, y: revealY), s1 = small / c.side
-            tween(0, 0.65 * k) { p in
+            let from = c.node.position, s0 = c.node.xScale, s1 = small / c.side
+            tween(0.05, 0.7) { p in
                 let e = Motion.spring(CGFloat(p), damping: 0.84, frequency: 1.4)
-                c.node.position = CGPoint(x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e)
+                c.node.position = CGPoint(x: from.x + (leftC.x - from.x) * e, y: from.y + (leftC.y - from.y) * e)
                 c.node.setScale(s0 + (s1 - s0) * e)
             }
-            for n in fade { n.run(.fadeOut(withDuration: 0.25 * k)) }
         } else {
-            my = makeCard(m: mine.m, l: mine.l, target: sw.hex, side: small, analysis: nil)
-            my.grid.finish()
-            my.node.position = CGPoint(x: leftX, y: revealY)
+            my = makeCard(m: mine.m, target: sw.hex, side: small, photo: instant ? nil : pickPhoto(state, round: round, seat: me))
+            my.node.position = leftC
             content.addChild(my.node)
-            if !instant { popIn(my.node, duration: 0.5, from: 0.94) }
+            if !instant { popIn(my.node, duration: 0.55, from: 0.92) }
         }
+        let their = makeCard(m: theirs.m, target: sw.hex, side: small, photo: instant ? nil : pickPhoto(state, round: round, seat: friend))
+        their.node.position = rightC
+        content.addChild(their.node)
+        if !instant { popIn(their.node, delay: myCard == nil ? 0.18 : 0.4, duration: 0.6, from: 0.9) }
 
-        let theirCard = makeCard(m: theirs.m, l: theirs.l, target: sw.hex, side: small, analysis: nil)
-        theirCard.node.position = CGPoint(x: rightX, y: revealY)
-        content.addChild(theirCard.node)
-        if !instant { popIn(theirCard.node, delay: 0.45, duration: 0.55, from: 0.92) }
+        let tagY = revealY - outer / 2 - 19
+        let myTag = nameTag(seat: me, "You", maxWidth: small)
+        myTag.position = CGPoint(x: leftX, y: tagY)
+        let theirTag = nameTag(seat: friend, friendName, maxWidth: small)
+        theirTag.position = CGPoint(x: rightX, y: tagY)
+        let myPct = ColorContestLabel(Self.pctText(instant ? R.percent(mine.cells) : 0), font: Theme.digits(26, .bold))
+        myPct.position = CGPoint(x: leftX, y: tagY - 30)
+        let theirPct = ColorContestLabel(Self.pctText(instant ? R.percent(theirs.cells) : 0), font: Theme.digits(26, .bold))
+        theirPct.position = CGPoint(x: rightX, y: tagY - 30)
+        for n in [myTag, theirTag, myPct, theirPct] { content.addChild(n) }
 
-        let labelY = revealY - (small * 1.074) / 2 - 18
-        let myName = ColorContestLabel.caps("You", size: 11, alpha: 0.6)
-        myName.fit(small)
-        myName.position = CGPoint(x: leftX, y: labelY)
-        let theirName = ColorContestLabel.caps(friendName, size: 11, alpha: 0.6)
-        theirName.fit(small)
-        theirName.position = CGPoint(x: rightX, y: labelY)
-        let myPct = ColorContestLabel(Self.pctText(R.percent(mine.cells)), font: Theme.digits(26, .bold))
-        myPct.position = CGPoint(x: leftX, y: labelY - 26)
-        let theirPct = ColorContestLabel(Self.pctText(0), font: Theme.digits(26, .bold))
-        theirPct.position = CGPoint(x: rightX, y: labelY - 26)
-        for n in [myName, theirName, myPct, theirPct] { content.addChild(n) }
-        if !instant {
-            appear(myName, delay: 0.35); appear(myPct, delay: 0.35)
-            appear(theirName, delay: 0.6); appear(theirPct, delay: 0.6)
-        }
-
-        let wave = 1.3
-        if instant {
-            theirCard.grid.finish()
-            theirPct.string = Self.pctText(R.percent(theirs.cells))
-        } else {
-            tween(0.95, wave + 0.25) { p in
-                let w = p * (wave + 0.25) / wave
-                theirCard.grid.setWave(w, transition: 0.18)
-                theirPct.string = Self.pctText(R.percent(theirCard.grid.litCount(at: w, transition: 0.18)))
-            }
-        }
-
-        let resultY = labelY - 26 - 46
-        let title: String
         let winner: Seat? = mine.cells == theirs.cells ? nil : (mine.cells > theirs.cells ? me : friend)
-        if let w = winner { title = w == me ? "You take the round" : "\(friendName) takes the round" } else { title = "Tie — no point" }
-        let result = ColorContestLabel(title, font: Theme.pro(22, .bold))
+        let resultY = tagY - 30 - 46
+        let titleText: String
+        if let w = winner { titleText = w == me ? "You take the round" : "\(friendName) takes the round" } else { titleText = "Tie — no point" }
+        let result = ColorContestLabel(titleText, font: Theme.pro(22, .bold))
         result.fit(area.width - 40)
         result.position = CGPoint(x: area.midX, y: resultY)
-        let sub = ColorContestLabel.caps(winner == nil ? "Same score" : "+1 point", size: 11, alpha: 0.55)
-        sub.position = CGPoint(x: area.midX, y: resultY - 24)
         content.addChild(result)
-        content.addChild(sub)
+
+        func markWinner() {
+            guard let w = winner else { return }
+            let (win, lose) = w == me ? (myPct, theirPct) : (theirPct, myPct)
+            win.uiColor = winColor
+            lose.uiColor = txt(0.45)
+        }
+
+        if instant {
+            my.grid.finish()
+            their.grid.finish()
+            markWinner()
+            next()
+            return
+        }
+
         result.alpha = 0
-        sub.alpha = 0
-        let tResult = (0.95 + wave + 0.35) * k
-        at(tResult) { [weak self] in
+        for (i, n) in [myTag, myPct, theirTag, theirPct].enumerated() { appear(n, delay: 0.35 + 0.08 * Double(i)) }
+        // Both photos -> dots together, then one diagonal wave across both.
+        let tPix = myCard == nil ? 1.25 : 1.45
+        pixelate(my, at: tPix)
+        pixelate(their, at: tPix)
+        let tWave = tPix + (my.photo != nil || their.photo != nil ? 0.75 : 0.1)
+        let wave = 2.1
+        tween(tWave, wave + 0.3) { p in
+            let w = p * (wave + 0.3) / wave
+            my.grid.setWave(w, transition: 0.16)
+            their.grid.setWave(w, transition: 0.16)
+            myPct.string = Self.pctText(R.percent(my.grid.litCount(at: w, transition: 0.16)))
+            theirPct.string = Self.pctText(R.percent(their.grid.litCount(at: w, transition: 0.16)))
+        }
+        let tEnd = tWave + wave + 0.3
+        at(tEnd) { [weak self] in
             guard let self else { return }
+            myPct.string = Self.pctText(R.percent(mine.cells))
             theirPct.string = Self.pctText(R.percent(theirs.cells))
-            if instant { result.alpha = 1; sub.alpha = 1 } else { self.popIn(result, duration: 0.55, from: 0.9); self.appear(sub, delay: 0.15) }
-            if let p = newPoints { self.bumpPoints(p, winner: instant ? nil : pointWinner) }
-            if let w = winner {
-                let (win, lose) = w == me ? (myPct, theirPct) : (theirPct, myPct)
-                win.uiColor = self.winColor
-                lose.uiColor = self.txt(0.45)
-                if !instant {
-                    win.run(.sequence([.scale(to: 1.14, duration: 0.12), Motion.springScale(to: 1, duration: 0.5, damping: 0.5)]))
-                    if w == me {
-                        Motion.burst(at: my.node.position, in: self.content, colors: [ColorContestArt.color(sw.hex), self.winColor, self.txt(0.9)],
-                                     count: 26, radius: small * 0.75, dotSize: 2.8, zPosition: 30)
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    } else {
-                        self.haptic(.light)
-                    }
-                }
-            } else if !instant {
+            markWinner()
+            self.popIn(result, duration: 0.55, from: 0.9)
+            guard let w = winner else {
                 self.haptic(.light)
+                return
+            }
+            let (winPct, winCard) = w == me ? (myPct, my) : (theirPct, their)
+            winPct.run(.sequence([.scale(to: 1.14, duration: 0.12), Motion.springScale(to: 1, duration: 0.5, damping: 0.5)]))
+            if w == me { UINotificationFeedbackGenerator().notificationOccurred(.success) } else { self.haptic(.light) }
+            // "+1" badge on the winner's card corner; its confetti flies into the winner's header circle.
+            let badgePos = CGPoint(x: winCard.node.position.x + outer / 2 - 16, y: revealY + outer / 2 - 12)
+            let badge = self.plusOneBadge()
+            badge.position = badgePos
+            badge.zPosition = 30
+            self.content.addChild(badge)
+            self.popIn(badge, delay: 0.1, duration: 0.6, from: 0.4)
+            let target = self.avatarCenter(w)
+            self.at(0.32) { [weak self] in
+                guard let self else { return }
+                self.confetti(from: self.convert(badgePos, from: self.content), to: target,
+                              colors: [ColorContestArt.color(sw.hex), self.winColor, self.color(for: w), self.txt(0.92)]) { [weak self] in
+                    self?.bumpPoints(newPoints ?? state.points, winner: w)
+                }
             }
         }
-        at(tResult + 1.1 * k, next)
+        at(tEnd + 2.1, next)
+    }
+
+    /// Gold "+1" capsule.
+    private func plusOneBadge() -> SKNode {
+        let node = SKNode()
+        let size = CGSize(width: 48, height: 30)
+        let bg = SKSpriteNode(texture: ColorContestArt.capsule(size: size, color: winColor, key: "plus1"))
+        bg.size = size
+        node.addChild(bg)
+        let l = ColorContestLabel("+1", font: Theme.pro(16, .bold), color: Theme.isDay ? .white : Theme.Dusk.ink)
+        l.zPosition = 1
+        node.addChild(l)
+        return node
+    }
+
+    /// A small burst of confetti that gathers and flies along soft curves into `to` (scene coordinates). `arrive` runs
+    /// when the first piece lands.
+    private func confetti(from: CGPoint, to: CGPoint, colors: [UIColor], count: Int = 18, arrive: @escaping () -> Void) {
+        var rng = SeededRandom(raw: 0xC0FE77 &+ UInt64(generation))
+        var landed = false
+        for i in 0..<count {
+            let w = CGFloat(rng.double(3.5, 6)), h = CGFloat(rng.double(2.2, 3.4))
+            let piece = SKShapeNode(rectOf: CGSize(width: w, height: h), cornerRadius: h * 0.4)
+            piece.fillColor = colors[i % colors.count]
+            piece.strokeColor = .clear
+            piece.position = from
+            piece.zRotation = CGFloat(rng.double(0, 6.28))
+            fx.addChild(piece)
+            let a = Double(i) / Double(count) * 2 * .pi + rng.jitter(0.25)
+            let d = rng.double(26, 58)
+            let mid = CGPoint(x: from.x + CGFloat(cos(a) * d), y: from.y + CGFloat(sin(a) * d))
+            let spin = CGFloat(rng.double(-9, 9))
+            let r0 = piece.zRotation
+            tween(0, 0.34) { p in
+                let e = CGFloat(1 - (1 - p) * (1 - p))
+                piece.position = CGPoint(x: from.x + (mid.x - from.x) * e, y: from.y + (mid.y - from.y) * e)
+                piece.zRotation = r0 + spin * 0.2 * CGFloat(p)
+            }
+            // Curve toward the target with a sideways bow.
+            let dx = to.x - mid.x, dy = to.y - mid.y
+            let len = max(1, hypot(dx, dy))
+            let bow = CGFloat(rng.double(-0.35, 0.35)) * len
+            let ctrl = CGPoint(x: (mid.x + to.x) / 2 - dy / len * bow, y: (mid.y + to.y) / 2 + dx / len * bow)
+            let delay = 0.3 + Double(i) * 0.022
+            let dur = rng.double(0.52, 0.72)
+            tween(delay, dur) { p in
+                let t = CGFloat(p < 0.5 ? 2 * p * p : 1 - 2 * (1 - p) * (1 - p))
+                let u = 1 - t
+                piece.position = CGPoint(x: u * u * mid.x + 2 * u * t * ctrl.x + t * t * to.x,
+                                         y: u * u * mid.y + 2 * u * t * ctrl.y + t * t * to.y)
+                piece.zRotation = r0 + spin * (0.2 + CGFloat(p))
+                piece.setScale(1 - 0.55 * t)
+                piece.alpha = p > 0.82 ? CGFloat((1 - p) / 0.18) : 1
+            }
+            at(delay + dur) {
+                piece.removeFromParent()
+                if !landed { landed = true; arrive() }
+            }
+        }
     }
 
     /// Friend played a round you haven't: a sealed card, no score, no photo.
@@ -1492,8 +1741,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         screenRound = round
         let sw = R.swatch(state, round: round)
         let side = restSide
-        let empty = R.timeoutMove()
-        let card = makeCard(m: empty.m, l: empty.l, target: sw.hex, side: side, analysis: nil, sealed: true)
+        let card = makeCard(m: R.emptyMask, target: sw.hex, side: side, photo: nil, sealed: true)
         card.node.position = restCenter
         content.addChild(card.node)
         card.grid.shimmer(-1)
@@ -1531,7 +1779,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         guard let round = state.rounds.indices.last(where: { state.rounds[$0].picks[viewer] != nil }),
               let mine = state.rounds[round].picks[viewer] else {
             let r = R.currentRound(state)
-            setHeader(state, round: r, caption: R.roundTitle(r), points: state.points, active: active)
+            setHeader(state, round: r, caption: R.roundTitle(r, state), points: state.points, active: active)
             resetTimerRing()
             let l = ColorContestLabel("\(friendName) picks first", font: Theme.pro(20, .semibold), color: txt(0.8))
             l.position = CGPoint(x: area.midX, y: (restTop + restBottom) / 2)
@@ -1539,19 +1787,20 @@ final class ColorContestStage: GameStage<ColorContestRules> {
             return
         }
         screenRound = round
-        setHeader(state, round: round, caption: R.roundTitle(round), points: state.points, active: active)
+        setHeader(state, round: round, caption: R.roundTitle(round, state), points: state.points, active: active)
         resetTimerRing()
         let sw = R.swatch(state, round: round)
         if state.rounds[round].picks[1 - viewer] != nil {
-            playReveal(round, state, myCard: nil, fade: [], instant: true) {}
+            playReveal(round, state, myCard: nil, instant: true) {}
             screen = .waiting
             return
         }
-        if Self.isTimeoutPick(m: mine.m, l: mine.l) {
+        if R.isTimeout(mine.m) {
             _ = buildTimeUp("\(friendName) plays next", animated: false)
             return
         }
-        let card = makeCard(m: mine.m, l: mine.l, target: sw.hex, side: restSide, analysis: nil)
+        let card = makeCard(m: mine.m, target: sw.hex, side: restSide, photo: nil,
+                            colors: pickPhoto(state, round: round, seat: viewer).flatMap(ColorContestPhoto.cellColors))
         card.grid.finish()
         card.node.position = restCenter
         content.addChild(card.node)
@@ -1559,11 +1808,12 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         pct.position = CGPoint(x: area.midX, y: restCounterY)
         content.addChild(pct)
         let cap = ColorContestLabel("\(friendName) gets the same color next", font: Theme.pro(15, .regular), color: txt(0.7))
+        cap.fit(area.width - 40)
         cap.position = CGPoint(x: area.midX, y: restCounterY - 34)
         content.addChild(cap)
     }
 
-    /// Result + round-by-round summary (the header shows the final points).
+    /// Result + round-by-round summary with both photos per round (when cached); the header shows the final points.
     private func buildFinal(_ state: R.State, animated: Bool) {
         newScreen(animated: animated)
         screen = .final
@@ -1577,57 +1827,79 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         if case .win(let w)? = state.result { titleText = w == me ? "You win" : "\(friendName) wins" } else { titleText = "It's a draw" }
         let title = ColorContestLabel(titleText, font: Theme.pro(28, .bold))
         title.fit(area.width - 40)
-        title.position = CGPoint(x: area.midX, y: top - 18)
+        title.position = CGPoint(x: area.midX, y: top - 16)
         content.addChild(title)
         let sub = ColorContestLabel.caps("Final score \(state.points[me]) – \(state.points[friend])", size: 11, alpha: 0.55)
-        sub.position = CGPoint(x: area.midX, y: top - 48)
+        sub.position = CGPoint(x: area.midX, y: top - 44)
         content.addChild(sub)
 
         let rowsN = CGFloat(max(1, rounds.count))
-        let w = min(area.width - 40, 380)
-        let cardTop = top - 70
-        let headH: CGFloat = 38
-        let rowH: CGFloat = max(44, min(58, ((cardTop - restBottom) - headH) / rowsN))
-        let h = rowsN * rowH + headH
-        let card = SKSpriteNode(texture: ColorContestArt.card(size: CGSize(width: w, height: h), radius: 22))
+        let w = min(area.width - 32, 380)
+        let cardTop = top - 62
+        let headH: CGFloat = 30
+        let rowH: CGFloat = max(28, min(58, ((cardTop - restBottom + 40) - headH) / rowsN))
+        let h = rowsN * rowH + headH + 4
+        let card = SKSpriteNode(texture: ColorContestArt.card(size: CGSize(width: w, height: h), radius: 20))
         card.size = CGSize(width: w, height: h)
         card.position = CGPoint(x: area.midX, y: cardTop - h / 2)
         card.zPosition = -1
         content.addChild(card)
-        let colMe = area.midX + w / 2 - 128, colFr = area.midX + w / 2 - 50
+        let x0 = area.midX - w / 2
+        let thumb = max(18, min(34, rowH - 12))
+        let colW = thumb + 58
+        let colFr = x0 + w - 12 - colW / 2, colMe = colFr - colW - 4
         let hMe = ColorContestLabel.caps("You", size: 10, alpha: 0.5)
-        hMe.position = CGPoint(x: colMe, y: cardTop - headH * 0.5)
+        hMe.position = CGPoint(x: colMe, y: cardTop - headH * 0.55)
         let hFr = ColorContestLabel.caps(friendName, size: 10, alpha: 0.5)
-        hFr.fit(80)
-        hFr.position = CGPoint(x: colFr, y: cardTop - headH * 0.5)
+        hFr.fit(colW)
+        hFr.position = CGPoint(x: colFr, y: cardTop - headH * 0.55)
         content.addChild(hMe)
         content.addChild(hFr)
+        let disc = max(18, min(28, rowH - 16))
+        let nameSize: CGFloat = rowH < 40 ? 14 : 16
         for (i, r) in rounds.enumerated() {
-            let y = cardTop - headH - rowH * (CGFloat(i) + 0.5) + 4
+            let y = cardTop - headH - rowH * (CGFloat(i) + 0.5)
             let sw = R.swatch(state, round: r)
-            let disc = SKSpriteNode(texture: ColorContestArt.disc(sw.hex, side: 60))
-            disc.size = CGSize(width: 30, height: 30)
-            disc.position = CGPoint(x: area.midX - w / 2 + 34, y: y)
-            content.addChild(disc)
-            let name = ColorContestLabel(sw.name, font: Theme.pro(16, .semibold))
+            let d = SKSpriteNode(texture: ColorContestArt.disc(sw.hex, side: 60))
+            d.size = CGSize(width: disc, height: disc)
+            d.position = CGPoint(x: x0 + 12 + disc / 2, y: y)
+            content.addChild(d)
+            let nameX = x0 + 12 + disc + 10
+            let maxName = colMe - colW / 2 - 6 - nameX
+            let name = ColorContestLabel(sw.name, font: Theme.pro(nameSize, .semibold))
             name.horizontalAlignmentMode = .left
-            name.position = CGPoint(x: area.midX - w / 2 + 60, y: y + 8)
-            let rsub = ColorContestLabel.caps(R.roundTitle(r), size: 10, alpha: 0.5)
-            rsub.horizontalAlignmentMode = .left
-            rsub.position = CGPoint(x: area.midX - w / 2 + 60, y: y - 11)
+            name.fit(maxName)
+            let showSub = rowH >= 40
+            name.position = CGPoint(x: nameX, y: showSub ? y + 8 : y)
             content.addChild(name)
-            content.addChild(rsub)
+            if showSub {
+                let rsub = ColorContestLabel.caps(R.roundTitle(r, state), size: 9.5, alpha: 0.5)
+                rsub.horizontalAlignmentMode = .left
+                rsub.fit(maxName)
+                rsub.position = CGPoint(x: nameX, y: y - 11)
+                content.addChild(rsub)
+            }
             guard let a = state.rounds[r].picks[me], let b = state.rounds[r].picks[friend] else { continue }
-            for (cells, other, x) in [(a.cells, b.cells, colMe), (b.cells, a.cells, colFr)] {
+            for (seat, cells, other, cx) in [(me, a.cells, b.cells, colMe), (friend, b.cells, a.cells, colFr)] {
                 let won = cells > other
-                let l = ColorContestLabel(Self.pctText(R.percent(cells)), font: Theme.digits(17, won ? .bold : .medium),
+                let l = ColorContestLabel(Self.pctText(R.percent(cells)), font: Theme.digits(rowH < 40 ? 14 : 16, won ? .bold : .medium),
                                           color: won ? winColor : txt(cells == other ? 0.75 : 0.45))
-                l.position = CGPoint(x: x, y: y)
+                if let img = pickPhoto(state, round: r, seat: seat) {
+                    let t = SKSpriteNode(texture: ColorContestArt.photo(img, side: thumb, radius: thumb * 0.22))
+                    t.size = CGSize(width: thumb, height: thumb)
+                    t.position = CGPoint(x: cx - colW / 2 + thumb / 2, y: y)
+                    t.alpha = won || cells == other ? 1 : 0.75
+                    content.addChild(t)
+                    l.horizontalAlignmentMode = .right
+                    l.position = CGPoint(x: cx + colW / 2, y: y)
+                } else {
+                    l.position = CGPoint(x: cx + thumb / 2 - 2, y: y)
+                }
                 content.addChild(l)
             }
             if i < rounds.count - 1 {
-                let line = SKSpriteNode(color: txt(0.08), size: CGSize(width: w - 32, height: 1))
-                line.position = CGPoint(x: area.midX, y: y - rowH / 2 + 2)
+                let line = SKSpriteNode(color: txt(0.08), size: CGSize(width: w - 24, height: 1))
+                line.position = CGPoint(x: area.midX, y: y - rowH / 2)
                 content.addChild(line)
             }
         }
