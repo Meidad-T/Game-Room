@@ -1600,12 +1600,17 @@ final class ColorContestStage: GameStage<ColorContestRules> {
                 c.node.setScale(s0 + (s1 - s0) * e)
             }
         } else {
-            my = makeCard(m: mine.m, target: sw.hex, side: small, photo: instant ? nil : pickPhoto(state, round: round, seat: me))
+            // Settled result (waiting screen): dots only, rebuilt in tonal grays from the cached photos when present.
+            let photo = pickPhoto(state, round: round, seat: me)
+            my = makeCard(m: mine.m, target: sw.hex, side: small, photo: instant ? nil : photo,
+                          colors: instant ? photo.flatMap(ColorContestPhoto.cellColors) : nil)
             my.node.position = leftC
             content.addChild(my.node)
             if !instant { popIn(my.node, duration: 0.55, from: 0.92) }
         }
-        let their = makeCard(m: theirs.m, target: sw.hex, side: small, photo: instant ? nil : pickPhoto(state, round: round, seat: friend))
+        let theirPhoto = pickPhoto(state, round: round, seat: friend)
+        let their = makeCard(m: theirs.m, target: sw.hex, side: small, photo: instant ? nil : theirPhoto,
+                             colors: instant ? theirPhoto.flatMap(ColorContestPhoto.cellColors) : nil)
         their.node.position = rightC
         content.addChild(their.node)
         if !instant { popIn(their.node, delay: myCard == nil ? 0.18 : 0.4, duration: 0.6, from: 0.9) }
@@ -1646,12 +1651,17 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         }
 
         result.alpha = 0
-        for (i, n) in [myTag, myPct, theirTag, theirPct].enumerated() { appear(n, delay: 0.35 + 0.08 * Double(i)) }
-        // Both photos -> dots together, then one diagonal wave across both.
-        let tPix = myCard == nil ? 1.25 : 1.45
+        // Both photos side by side (held a beat: seeing the friend's photo is the moment), then -> dots together,
+        // then one diagonal wave across both. The counters join with the dots (no "0.0%" under the photos).
+        let photos = my.photo != nil || their.photo != nil
+        let tPix = (myCard == nil ? 1.25 : 1.45) + (photos ? 0.55 : 0)
+        appear(myTag, delay: 0.35)
+        appear(theirTag, delay: 0.43)
+        appear(myPct, delay: photos ? tPix + 0.15 : 0.5)
+        appear(theirPct, delay: photos ? tPix + 0.23 : 0.58)
         pixelate(my, at: tPix)
         pixelate(their, at: tPix)
-        let tWave = tPix + (my.photo != nil || their.photo != nil ? 0.75 : 0.1)
+        let tWave = tPix + (photos ? 0.75 : 0.1)
         let wave = 2.1
         tween(tWave, wave + 0.3) { p in
             let w = p * (wave + 0.3) / wave
@@ -1685,7 +1695,8 @@ final class ColorContestStage: GameStage<ColorContestRules> {
             self.at(0.32) { [weak self] in
                 guard let self else { return }
                 self.confetti(from: self.convert(badgePos, from: self.content), to: target,
-                              colors: [ColorContestArt.color(sw.hex), self.winColor, self.color(for: w), self.txt(0.92)]) { [weak self] in
+                              colors: [ColorContestArt.color(sw.hex), self.winColor, self.color(for: w),
+                                       Theme.isDay ? self.color(for: w).withAlphaComponent(0.55) : self.txt(0.92)]) { [weak self] in
                     self?.bumpPoints(newPoints ?? state.points, winner: w)
                 }
             }
@@ -1708,11 +1719,11 @@ final class ColorContestStage: GameStage<ColorContestRules> {
 
     /// A small burst of confetti that gathers and flies along soft curves into `to` (scene coordinates). `arrive` runs
     /// when the first piece lands.
-    private func confetti(from: CGPoint, to: CGPoint, colors: [UIColor], count: Int = 18, arrive: @escaping () -> Void) {
+    private func confetti(from: CGPoint, to: CGPoint, colors: [UIColor], count: Int = 22, arrive: @escaping () -> Void) {
         var rng = SeededRandom(raw: 0xC0FE77 &+ UInt64(generation))
         var landed = false
         for i in 0..<count {
-            let w = CGFloat(rng.double(3.5, 6)), h = CGFloat(rng.double(2.2, 3.4))
+            let w = CGFloat(rng.double(4.5, 7.5)), h = CGFloat(rng.double(2.8, 4))
             let piece = SKShapeNode(rectOf: CGSize(width: w, height: h), cornerRadius: h * 0.4)
             piece.fillColor = colors[i % colors.count]
             piece.strokeColor = .clear
@@ -1902,17 +1913,27 @@ final class ColorContestStage: GameStage<ColorContestRules> {
                 let won = cells > other
                 let l = ColorContestLabel(Self.pctText(R.percent(cells)), font: Theme.digits(rowH < 40 ? 14 : 16, won ? .bold : .medium),
                                           color: won ? winColor : txt(cells == other ? 0.75 : 0.45))
+                // Thumbnail (or a quiet placeholder when the photo never arrived), percentages right-aligned.
+                let t: SKNode
                 if let img = pickPhoto(state, round: r, seat: seat) {
-                    let t = SKSpriteNode(texture: ColorContestArt.photo(img, side: thumb, radius: thumb * 0.22))
-                    t.size = CGSize(width: thumb, height: thumb)
-                    t.position = CGPoint(x: cx - colW / 2 + thumb / 2, y: y)
-                    t.alpha = won || cells == other ? 1 : 0.75
-                    content.addChild(t)
-                    l.horizontalAlignmentMode = .right
-                    l.position = CGPoint(x: cx + colW / 2, y: y)
+                    let s = SKSpriteNode(texture: ColorContestArt.photo(img, side: thumb, radius: thumb * 0.22))
+                    s.size = CGSize(width: thumb, height: thumb)
+                    t = s
                 } else {
-                    l.position = CGPoint(x: cx + thumb / 2 - 2, y: y)
+                    let s = SKShapeNode(rectOf: CGSize(width: thumb, height: thumb), cornerRadius: thumb * 0.22)
+                    s.fillColor = txt(Theme.isDay ? 0.07 : 0.09)
+                    s.strokeColor = .clear
+                    let dot = SKShapeNode(circleOfRadius: max(2.5, thumb * 0.12))
+                    dot.fillColor = ColorContestArt.color(sw.hex).withAlphaComponent(cells > 0 ? 0.9 : 0.35)
+                    dot.strokeColor = .clear
+                    s.addChild(dot)
+                    t = s
                 }
+                t.position = CGPoint(x: cx - colW / 2 + thumb / 2, y: y)
+                t.alpha = won || cells == other ? 1 : 0.75
+                content.addChild(t)
+                l.horizontalAlignmentMode = .right
+                l.position = CGPoint(x: cx + colW / 2, y: y)
                 content.addChild(l)
             }
             if i < rounds.count - 1 {

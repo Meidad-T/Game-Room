@@ -1,7 +1,8 @@
 # Color Contest — working notes
 
 Status: **v3 (rulesVersion 3) built** — rounds option, photos in moves, 503-color bank, sticker badge, side-by-side photo
-reveal with +1 confetti. See "v3" at the bottom (it supersedes older notes where they disagree). Shots: `re/shots/cc4_*.jpg`.
+reveal with +1 confetti. See "v3" at the bottom (it supersedes older notes where they disagree). Shots: `re/shots/cc4_*.jpg`,
+`cc5_*.jpg`; final sheet `re/shots/color_final.jpg`.
 
 ## Files
 - `ColorContestRules.swift` — palette (24 everyday colors), State/Move, turn order, scoring, bot, mask/luma codecs.
@@ -148,5 +149,17 @@ Files: `ColorContestPalette.swift` (color bank), `ColorContestPhoto.swift` (thum
   thumbnails (from the cache) + percentages.
 - New DEBUG flags: `-colorRounds N` (preselect 2/4/6), `-colorClearCache YES`.
 - Demo recipes: reveal = `-seed e8d -auto YES -delay 4 -autoTurns 1 -colorDemo YES -colorDemoAuto YES
-  -colorDemoFreeze T` (T 1.25 photos, 3.1 mid-wave, 5.5 confetti); chooser = `-colorDemo YES -colorHoldChosen 62
+  -colorDemoFreeze T` (T 1.75 photos, 3.6 mid-wave, 6.0 confetti); chooser = `-colorDemo YES -colorHoldChosen 62
   -colorRounds 4`; full match = `-auto YES -delay 4 -colorDemo YES -colorDemoAuto YES -colorRounds 4 -uiHoldResult YES`.
+
+## v3 polish + verify
+- Reveal: the two photos are held ~0.55 s longer side by side (seeing the friend's photo is the moment); the percentage
+  counters fade in WITH the pixelation (no "0.0%" under the photos). Settled reveals (waiting screen) rebuild tonal dots
+  from the cached photos instead of flat gray.
+- Confetti: 22 slightly larger pieces; Daylight uses a tint of the winner's seat color instead of near-black ink.
+- Final table: every cell has a thumbnail slot (a quiet rounded placeholder with a target-color dot when the photo
+  never arrived, e.g. a Lab bot move) and percentages are always right-aligned.
+- Verified (screens `cc5_*`): chooser + badge timer (Dusk, full size), chooser in the last 10 s at 375 x 520 (Daylight),
+  side-by-side photos at 375 x 560 (Dusk), mid-wave (Dusk), +1 confetti (Daylight), sealed (Daylight), 4-round final
+  with a placeholder (Dusk). Full 4-round demo match ran end to end. Tests + contract pass; iMessage app builds.
+- Known: at very short areas (<= 560 pt) the reveal cards bottom out at 96 pt (the host panel keeps 150 pt).
