@@ -357,6 +357,9 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         let p = min(max(0, ms), cap)
         mode = .pressed
         display?.digits.removeAllActions()
+        // Stop the clock on the exact press time, this very frame (also in Fade / Blind rounds) — no count-up, no wait.
+        display?.digits.alpha = 1
+        display?.setTime(p / 10, color: TimeTapArt.amber)
         if !timeout {
             button?.press()
             haptic(.heavy)
@@ -426,7 +429,8 @@ final class TimeTapStage: GameStage<TimeTapRules> {
             mode = .result
             let vis = R.visibility(round: round)
             let hidden = interruptedStep == step || vis == .blind || (vis == .fade && lastRendered < 0)
-            showResult(after, step: step, animated: true, countFrom: hidden ? 0 : nil) { [weak self] in
+            // The clock already stopped on the press (press(ms:)): only an interrupted round counts up.
+            showResult(after, step: step, animated: true, countFrom: interruptedStep == step && hidden ? 0 : nil) { [weak self] in
                 self?.run(.wait(forDuration: 0.6), completion: finish)
             }
             updateHint()
