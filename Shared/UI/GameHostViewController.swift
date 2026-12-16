@@ -483,8 +483,10 @@ final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceivi
         }
         if session.localSeat == nil {
             stage.setInputEnabled(false)
-            showPanel("This game started without you", "You can watch it live.", style: .normal,
-                      eyebrow: P.descriptor.name, primary: ("Close", close))
+            if !panelVisible {
+                showPanel("This game started without you", "You can watch it live.", style: .normal,
+                          eyebrow: P.descriptor.name, primary: ("Close", close))
+            }
         } else if claimPreview?.endsMatch != true {
             hidePanel()
         }
@@ -624,6 +626,8 @@ final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceivi
         case .extended(let from):
             cancelClaimPreview()
             stage.setInputEnabled(false)
+            skipping = false
+            stage.speed = 1
             showState(at: from)
             replay(index: from)
         case .adopted(_, let by):

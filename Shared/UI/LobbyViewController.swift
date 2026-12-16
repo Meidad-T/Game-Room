@@ -100,10 +100,9 @@ final class LobbyViewController: UIViewController {
         closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .bold)), for: .normal)
         closeButton.accessibilityLabel = "Close"
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
-        closeButton.insertSubview(closeGlass, at: 0)
 
         for v in [header, card, footer, closeButton, closeGlass, scroll, rows] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
-        for v in [header, card, footer, closeButton] as [UIView] { view.addSubview(v) }
+        for v in [header, card, footer, closeGlass, closeButton] as [UIView] { view.addSubview(v) }
 
         let safe = view.safeAreaLayoutGuide
         cardHeight = card.heightAnchor.constraint(equalToConstant: 100)

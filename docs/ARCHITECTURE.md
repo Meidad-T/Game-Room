@@ -87,6 +87,21 @@ Adding game #500 touches only `Shared/Games/Game500/`. Core changes are needed o
   allow it, in a 1:1 chat only (every group member gets the bubble, and only the other player's app is known) — the
   first message of a match is always the template.
 
+## Live group play (docs/specs/LIVE_PLAY.md)
+
+Games with `GameDescriptor.live` (2–`seats` players) open in `LiveHostViewController` (Shared/UI): first the
+`LobbyViewController` (lobby = a G-Set of joined members in the signed envelope's `l`, merged per match in
+`MatchStore+LivePlay.swift`; seat order = host first, then join time, then id), then the normal game host once the
+host's START packet (`st` = start ts, `p` = lobby order) exists. Every entry carries a claimed timestamp (`t`, deltas;
+`MatchRecord.times`). Every local move is sent at once (`MatchTransport.deliverNow` → `MSConversation.send`, fallback
+`insert` + "Tap Send" chip) and packets of the open match arrive through `didReceive` → `LiveReceiving.receiveLive` →
+`GameSession.integrate`: extend / ignore / FORK CHOICE (`LiveChain.relation`: at the first differing entry the
+earlier timestamp wins, then the smaller SHA-256 of the entry) — a total order, so every device converges. Live games
+replace the `known` stale guard with this (the store keeps the latest accepted chain per match). Timeouts are ordinary
+rules moves (`timeoutMove` / `isTimeout`) the next seat may claim once due (`LiveChain.claim`); replay checks their
+timestamps (`>= previous + turnSeconds`) and claimant. The forged-seat rule still rejects new non-timeout moves for my
+seat. Tests: `Tests/LiveSimTests.swift` (N virtual devices, skewed clocks, lossy reordering network).
+
 ## Records and friends' faces (local only)
 
 No server and no contact access, so everything here is per device (`RecordBook`, App Group defaults, so the

@@ -127,6 +127,26 @@ next player opens it as a received message.
 To try it in real iMessage, run the `GameRoom` scheme on a device (or the simulator, choosing the
 Messages app), open a chat, tap **+** → **More** → **Game Room**.
 
+## Live group game (2–8 players, real time)
+
+Opt in with `live:` on the descriptor (full contract: docs/specs/LIVE_PLAY.md). The core then gives you the lobby,
+variable seats, auto-send after every move, live receive, the 25 s clock, timeout claims and fork choice:
+
+```swift
+static let descriptor = GameDescriptor(id: "pile-up", ..., seats: 8, live: LivePlay(minSeats: 2, turnSeconds: 25))
+```
+- Rules: `newMatch(setup)` gets `setup.seats` = the started player count (`minSeats...seats`). Add a timeout Move
+  (encode the claimant) and implement `static func timeoutMove(for seat: Seat, claimedBy: Seat) -> Move?` +
+  `static func isTimeout(_ move: Move) -> Bool`. The core enters it as `SeatedMove(seat: idleSeat, ...)` (so
+  `validate(by: idleSeat)` must accept it on that seat's turn) and `apply` decides the effect (strikes, removal,
+  last player standing wins). The core validates its timestamp and claimant; never read clocks in the rules.
+- Stage: usually `hidesHUD = true` (you draw the table for N seats: `playerNames`, `avatarImage(for:diameter:)`).
+  Optional hooks: `liveTurnChanged(seat:deadline:)` (timer ring), `liveClaimChanged(_:)`, `liveToast(_:)`
+  (+ `drawsLiveToasts`); `liveTurnSeat` / `liveDeadline` / `liveClaim` hold the latest values. In claim mode the host
+  already shows the post-timeout state and the next `submit` sends the claimed timeouts + your move together.
+- Lab: `-game <id> -labLobby 4` (lobby, bots join, play vs bots), `-labLive bots -labSeats 5 -labIdle 2` (an idle bot:
+  timer, claims, removal), `-labSeats 3` (pass & play). Reference: `Lab/LabCountGame.swift` (Lab-only demo).
+
 ## Party game (one phone)
 
 For games played on one phone passed around the room (nothing sent to the chat), make a folder with a
