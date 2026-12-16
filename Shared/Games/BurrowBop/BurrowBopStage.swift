@@ -194,7 +194,7 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
 
         // Burrows: 3 x 3, farther rows smaller and closer together (perspective).
         let f = fieldRect
-        let wFront = min(f.width * 0.235, f.height * 0.27, 104).rounded()
+        let wFront = min(f.width * 0.235, f.height * 0.29, 104).rounded()
         let rowScale: [CGFloat] = [0.8, 0.9, 1], rowPitch: [CGFloat] = [0.28, 0.305, 0.33]
         let rowY: [CGFloat] = [0.69, 0.425, 0.155]   // back, middle, front (fraction of the field height)
         for (i, b) in burrows.enumerated() {
@@ -597,7 +597,7 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
                 if s == seat { countLabels.append((tl, base, 15, .heavy, A.pal.text)) }
             }
             // Bottom row: "Watch replay" pill (left) + continue hint (right).
-            let pillW = min(124, w * 0.48), pillH: CGFloat = 26
+            let pillW = min(124, w * 0.46), pillH: CGFloat = 26
             let pillPos = CGPoint(x: -w / 2 + 14 + pillW / 2, y: -h / 2 + 12 + pillH / 2)
             let pill = SKShapeNode(rectOf: CGSize(width: pillW, height: pillH), cornerRadius: pillH / 2)
             pill.fillColor = A.pal.text.withAlphaComponent(Theme.isDay ? 0.08 : 0.12)
@@ -619,7 +619,8 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
             pill.addChild(play)
             let wl = self.text("WATCH REPLAY", 10, .bold, A.pal.text, kern: 1.1, at: CGPoint(x: 8, y: 0))
             pill.addChild(wl)
-            let next = self.text(final ? "RESULTS ›" : "PLAY ROUND \(min(R.roundCount, self.myNextRound(after) + 1)) ›", 10.5, .heavy,
+            let nextRound = min(R.roundCount, self.myNextRound(after) + 1)
+            let next = self.text(final ? "RESULTS ›" : w >= 300 ? "PLAY ROUND \(nextRound) ›" : "PLAY ›", 10.5, .heavy,
                                  self.roundColor, kern: 1.2, at: CGPoint(x: w / 2 - 14, y: pillPos.y))
             next.horizontalAlignmentMode = .right
             card.addChild(next)
@@ -1345,7 +1346,7 @@ final class BurrowBopBurrow {
         sparkle.size = CGSize(width: body.width * 0.24, height: body.width * 0.24)
         sparkle.position = CGPoint(x: -body.width * 0.42, y: body.height * 0.95)
         spark.texture = BurrowBopArt.star(max(3, body.width * 0.14), color: BurrowBopArt.pal.flameCore)
-        spark.size = CGSize(width: body.width * 0.34, height: body.width * 0.34)
+        spark.size = CGSize(width: body.width * 0.5, height: body.width * 0.5)
         // Fuse tip (art: relative to the body top center, y-down) -> sprite coords (anchor at the body bottom).
         spark.position = CGPoint(x: body.width * BurrowBopArt.fuseTip.x, y: body.height - body.width * BurrowBopArt.fuseTip.y)
         kind = nil
