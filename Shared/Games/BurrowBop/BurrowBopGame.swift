@@ -7,8 +7,8 @@ final class BurrowBopGame: NSObject, GamePlugin {
     static let supportsDaylight = true
 
     static let descriptor = GameDescriptor(
-        id: "burrow-bop", name: "Burrow Bop", tagline: "Bop the moles. Easy round, then Frenzy.",
-        category: .new, rulesVersion: 1, accent: 0xF2B43A, sortKey: 20)
+        id: "burrow-bop", name: "Burrow Bop", tagline: "Bop the moles, dodge the bombs. Fast round, then Frenzy.",
+        category: .new, rulesVersion: 2, accent: 0xF2B43A, sortKey: 20, revealsScoresInBubble: true)
 
     static func makeStage() -> GameStage<BurrowBopRules> { BurrowBopStage() }
 

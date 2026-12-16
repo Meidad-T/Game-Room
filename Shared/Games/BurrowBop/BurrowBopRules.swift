@@ -1,22 +1,26 @@
 import Foundation
 
-/// Burrow Bop — an arcade "bop the mole" duel. Two 20-second rounds each: Round 1 "Easy", Round 2 "Frenzy".
+/// Burrow Bop — an arcade "bop the mole" duel on 9 burrows (3 x 3). Two 20-second rounds each: Round 1 "Fast",
+/// Round 2 "Frenzy". Traps: sleepy mole (-2), hedgehog (-3), bomb (-5).
 ///
-/// Turn order (like Color Contest): R1 seat 0, R1 seat 1, R2 seat 1, R2 seat 0 — every step is ONE 20 s round = ONE
-/// Move. After the 4th step the higher total wins; equal totals = draw.
+/// Turn order = strict alternation: R1 seat 0, R1 seat 1, R2 seat 0, R2 seat 1 — every step is ONE 20 s round = ONE
+/// Move (= one turn). After the 4th step the higher total wins; equal totals = draw. Score-attack: the friend's
+/// score is shown up front (`revealsScoresInBubble`).
 ///
 /// The mole schedule of a (round, seat) is a pure function of the match seed (`schedule`). Both seats get the same
-/// COUNTS per round (pops, gold, sleepy) and the same timing distribution, but their own holes and times, so the
-/// friend's replay can't be memorised.
+/// COUNTS per round and kind (pops, gold, each trap) and the same timing distribution, but their own holes and times,
+/// so the friend's replay can't be memorised.
 ///
 /// The Move is the raw input of the round: the taps (`t` = ms since the round started, `h` = which hole the finger
 /// touched). `apply` decides what each tap hit (`Play.tap`, the SAME helper the stage uses live), so a client can't
 /// claim hits its taps didn't earn. A tap only counts from `reactionMs` after a mole starts to rise (human reaction
 /// floor) until `lateGraceMs` after it starts to duck.
 enum BurrowBopRules: GameRules {
-    static let holeCount = 6
+    /// 3 x 3: 0-2 back row, 3-5 middle row, 6-8 front row (left to right).
+    static let holeCount = 9
+    static let columns = 3
     static let roundMs = 20_000
-    static let maxTaps = 160
+    static let maxTaps = 200
     /// Minimum gap between any two taps (two thumbs) and between two taps on the same hole.
     static let minTapGapMs = 25
     static let sameHoleGapMs = 60
@@ -30,15 +34,27 @@ enum BurrowBopRules: GameRules {
     static let stepCount = 4
 
     /// (round, seat) of each step.
-    static let order: [(round: Int, seat: Seat)] = [(0, 0), (0, 1), (1, 1), (1, 0)]
+    static let order: [(round: Int, seat: Seat)] = [(0, 0), (0, 1), (1, 0), (1, 1)]
 
-    enum Kind: Int {
-        case normal, gold, decoy
+    /// `decoy` = the sleepy mole in a nightcap. Every kind with a negative value is a trap.
+    enum Kind: Int, CaseIterable {
+        case normal, gold, decoy, hedgehog, bomb
         var value: Int {
             switch self {
             case .normal: return 1
             case .gold: return 3
             case .decoy: return -2
+            case .hedgehog: return -3
+            case .bomb: return -5
+            }
+        }
+        var isTrap: Bool { value < 0 }
+        /// Traps linger a bit longer than moles (ms added to the time up).
+        var extraUpMs: Int {
+            switch self {
+            case .normal, .gold: return 0
+            case .decoy, .hedgehog: return 150
+            case .bomb: return 200
             }
         }
     }
@@ -56,7 +72,9 @@ enum BurrowBopRules: GameRules {
         var score = 0
         var hits = 0
         var golds = 0
-        var decoys = 0
+        /// Traps bopped (sleepy + hedgehog + bomb); `bombs` of them were bombs.
+        var traps = 0
+        var bombs = 0
         var taps = 0
     }
 
@@ -74,7 +92,7 @@ enum BurrowBopRules: GameRules {
         var r: Int
         /// Tap times, ms since the round started, strictly ascending, 0...20000.
         var t: [Int]
-        /// Hole index (0...5) of each tap: 0-2 back row left to right, 3-5 front row.
+        /// Hole index (0...8) of each tap: 0-2 back row left to right, 3-5 middle row, 6-8 front row.
         var h: [Int]
     }
 
@@ -139,24 +157,27 @@ enum BurrowBopRules: GameRules {
     static func fingerprint(of state: State) -> String {
         var s = "\(phase(of: state))|\(state.step)|"
         for round in state.tallies {
-            s += round.map { $0.map { "\($0.score)/\($0.hits)/\($0.golds)/\($0.decoys)/\($0.taps)" } ?? "-" }
+            s += round.map { $0.map { "\($0.score)/\($0.hits)/\($0.golds)/\($0.traps)/\($0.bombs)/\($0.taps)" } ?? "-" }
                 .joined(separator: ",") + ";"
         }
         return s
     }
 
-    /// A plausible player: hits ~65-80 % of the good moles with a 220-480 ms reaction, mostly leaves the sleepy ones
-    /// alone, and now and then taps an empty hole. Always valid (built through `TapLog`, the stage's own filter).
+    /// A plausible player: hits ~65-80 % of the good moles with a human reaction (Frenzy: a bit quicker, since the
+    /// moles are up so briefly), mostly leaves the traps alone, and now and then taps an empty hole. Always valid
+    /// (built through `TapLog`, the stage's own filter).
     static func botMove(for seat: Seat, in state: State, rng: inout SeededRandom) -> Move {
         let step = max(0, min(stepCount - 1, state.step))
-        let pops = schedule(seed: state.seed, round: order[step].round, seat: seat)
+        let round = order[step].round
+        let pops = schedule(seed: state.seed, round: round, seat: seat)
         let skill = rng.double(0.65, 0.8)
+        let react = round == 0 ? 210...430 : 180...320
         var planned: [(t: Int, h: Int)] = []
         for p in pops {
-            if p.kind == .decoy {
-                if rng.chance(0.12) { planned.append((p.upMs + rng.int(in: 200...420), p.hole)) }
+            if p.kind.isTrap {
+                if rng.chance(p.kind == .bomb ? 0.08 : 0.12) { planned.append((p.upMs + rng.int(in: 200...420), p.hole)) }
             } else if rng.chance(skill) {
-                planned.append((p.upMs + rng.int(in: 220...480), p.hole))
+                planned.append((p.upMs + rng.int(in: react), p.hole))
             }
             if rng.chance(0.08) { planned.append((p.upMs + rng.int(in: 0...600), rng.int(holeCount))) }
         }
@@ -191,13 +212,15 @@ enum BurrowBopRules: GameRules {
             switch kind {
             case .normal: tally.hits += 1
             case .gold: tally.hits += 1; tally.golds += 1
-            case .decoy: tally.decoys += 1
+            case .decoy, .hedgehog: tally.traps += 1
+            case .bomb: tally.traps += 1; tally.bombs += 1
             }
             return i
         }
     }
 
-    /// The pop a tap at `t` on `hole` lands on, or nil. Same-hole pops never overlap (rest >= 150 ms > the windows).
+    /// The pop a tap at `t` on `hole` lands on, or nil. Same-hole pops never overlap (rest >= 150 ms > the windows:
+    /// a window ends 60 ms after the duck starts, the next pop's window opens 150 + 90 ms after it).
     static func target(t: Int, hole: Int, pops: [Pop], bopped: [Bool]) -> Int? {
         for (i, p) in pops.enumerated() where p.hole == hole && i < bopped.count && !bopped[i] {
             if t >= p.upMs + reactionMs && t <= p.downMs + lateGraceMs { return i }
@@ -241,31 +264,42 @@ enum BurrowBopRules: GameRules {
     // MARK: Mole schedule
 
     struct Profile {
-        /// Moles per wave (shuffled); the sum is the pop count.
+        /// Moles per wave (shuffled); the sum is the pop count (moles + traps).
         let waves: [Int]
         let golds: Int
-        let decoys: Int
+        /// The trap kinds of the round (same multiset for both seats).
+        let traps: [Kind]
         let upMin: Int
         let upMax: Int
         let firstStart: Int
         let lastStart: Int
         let jitter: Int
-        /// Waves come faster toward the end.
-        let ramp: Bool
+        /// Gap between two moles of the same wave.
+        let stagger: ClosedRange<Int>
+        /// Waves come faster toward the end: wave position = u + accel * (u - u^2) / 4 (0 = evenly spaced; 2 = the last
+        /// gaps are a third of the first ones).
+        let accel: Int
         /// Most moles up at the same moment.
         let maxTogether: Int
+
+        var popCount: Int { waves.reduce(0, +) }
     }
 
     static func profile(round: Int) -> Profile {
         if round <= 0 {
-            // Easy: 16 single moles, ~1.2 s apart, up 0.9-1.25 s (gold 3/4 of that).
-            return Profile(waves: Array(repeating: 1, count: 16), golds: 2, decoys: 0, upMin: 900, upMax: 1250,
-                           firstStart: 900, lastStart: roundMs - 150 - 1250, jitter: 120, ramp: false, maxTogether: 2)
+            // Fast: 44 pops (40 moles incl. 4 gold + 4 traps) in 32 waves of 1-2, ~0.57 s apart, up 0.5-0.8 s.
+            return Profile(waves: Array(repeating: 1, count: 20) + Array(repeating: 2, count: 12), golds: 4,
+                           traps: [.decoy, .decoy, .hedgehog, .bomb], upMin: 500, upMax: 800,
+                           firstStart: 700, lastStart: 18_500, jitter: 90, stagger: 60...140, accel: 0, maxTogether: 3)
         }
-        // Frenzy: 32 moles in 16 waves of 1-3, up 0.45-0.75 s, waves accelerate (~1.5 s -> ~0.9 s apart).
-        let waves = Array(repeating: 1, count: 4) + Array(repeating: 2, count: 8) + Array(repeating: 3, count: 4)
-        return Profile(waves: waves, golds: 4, decoys: 3, upMin: 450, upMax: 750,
-                       firstStart: 600, lastStart: roundMs - 150 - 900 - 180, jitter: 100, ramp: true, maxTogether: 3)
+        // Frenzy: 80 pops (70 moles incl. 7 gold + 10 traps) in 35 waves of 1-4, up 0.3-0.5 s, accelerating
+        // (~0.8 s -> ~0.27 s between waves).
+        let waves = Array(repeating: 1, count: 8) + Array(repeating: 2, count: 13) + Array(repeating: 3, count: 10)
+            + Array(repeating: 4, count: 4)
+        let traps: [Kind] = Array(repeating: .decoy, count: 4) + Array(repeating: .hedgehog, count: 3)
+            + Array(repeating: .bomb, count: 3)
+        return Profile(waves: waves, golds: 7, traps: traps, upMin: 300, upMax: 500,
+                       firstStart: 500, lastStart: 18_600, jitter: 60, stagger: 40...90, accel: 2, maxTogether: 5)
     }
 
     /// The moles of one round of one seat, sorted by rise time. Pure function of the seed.
@@ -277,13 +311,15 @@ enum BurrowBopRules: GameRules {
         var sizes = pf.waves
         rng.shuffle(&sizes)
         let count = sizes.reduce(0, +)
-        // Which pops are gold / sleepy (never the very first one).
+        // Which pops are gold / traps (never the very first one).
         var picks = Array(1..<count)
         rng.shuffle(&picks)
         var kinds = [Kind](repeating: .normal, count: count)
         for i in picks.prefix(pf.golds) { kinds[i] = .gold }
-        for i in picks.dropFirst(pf.golds).prefix(pf.decoys) { kinds[i] = .decoy }
+        for (j, i) in picks.dropFirst(pf.golds).prefix(pf.traps.count).enumerated() { kinds[i] = pf.traps[j] }
 
+        // The latest a mole may rise and still duck by `roundMs - 100`.
+        let hardLast = roundMs - 100 - 220
         var lastDown = [Int](repeating: -10_000, count: holeCount)
         var previous: [Int] = []
         var pops: [Pop] = []
@@ -291,12 +327,12 @@ enum BurrowBopRules: GameRules {
         let n = max(1, sizes.count - 1)
         let span = pf.lastStart - pf.firstStart
         for (w, size) in sizes.enumerated() {
-            // Integer easing: ramp = 1.25u - 0.25u^2 (gaps shrink), else linear.
-            let base = pf.firstStart + (pf.ramp ? span * (5 * w * n - w * w) / (4 * n * n) : span * w / n)
+            // Integer easing: pos = u + accel * (u - u^2) / 4 with u = w / n (gaps shrink when accel > 0).
+            let base = pf.firstStart + span * (4 * w * n + pf.accel * (w * n - w * w)) / (4 * n * n)
             var up = max(pf.firstStart, min(pf.lastStart, base + rng.int(in: -pf.jitter...pf.jitter)))
             var wave: [Int] = []
             for j in 0..<size {
-                if j > 0 { up += rng.int(in: 40...90) }
+                if j > 0 { up += rng.int(in: pf.stagger) }
                 // Rise times never go backwards, so the "up at once" cap below sees every earlier mole.
                 up = max(up, lastUp)
                 while true {
@@ -304,9 +340,11 @@ enum BurrowBopRules: GameRules {
                     guard upNow.count >= pf.maxTogether, let first = upNow.map(\.downMs).min() else { break }
                     up = first + 30
                 }
+                up = min(up, hardLast)
                 let kind = kinds[pops.count]
                 var dur = rng.int(in: pf.upMin...pf.upMax)
-                if kind == .gold { dur = dur * 3 / 4 } else if kind == .decoy { dur += 150 }
+                if kind == .gold { dur = dur * 4 / 5 }
+                dur += kind.extraUpMs
                 var free = (0..<holeCount).filter { lastDown[$0] + holeRestMs <= up }
                 let fresh = free.filter { !previous.contains($0) }
                 if !fresh.isEmpty { free = fresh }
@@ -341,7 +379,7 @@ enum BurrowBopRules: GameRules {
         (0..<roundCount).reduce(0) { $0 + (tally(state, round: $1, seat: seat)?.score ?? 0) }
     }
 
-    static func roundTitle(_ round: Int) -> String { round <= 0 ? "Round 1 · Easy" : "Round 2 · Frenzy" }
+    static func roundTitle(_ round: Int) -> String { round <= 0 ? "Round 1 · Fast" : "Round 2 · Frenzy" }
 
     /// (round, seat) of `step`, clamped (display helper).
     static func slot(_ step: Int) -> (round: Int, seat: Seat) { order[max(0, min(stepCount - 1, step))] }

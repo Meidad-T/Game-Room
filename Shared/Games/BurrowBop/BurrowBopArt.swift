@@ -16,6 +16,7 @@ enum BurrowBopArt {
         let panel, panelLabel, timeDigit, warnDigit, scoreDigit: UIColor
         let fur, furShade, muzzle, nose, eye, cheek, tooth: UIColor
         let gold, goldShade, goldMuzzle, decoy, decoyShade, decoyMuzzle, cap, capShade, pom, zz: UIColor
+        let quill, quillShade, quillLine, hogFace, bomb, bombShade, bombCap, fuse, flame, flameCore, puff: UIColor
         let malletHead, malletShade, malletCap, handle, handleShade: UIColor
         let text, textDim, card, cardEdge: UIColor
 
@@ -42,6 +43,11 @@ enum BurrowBopArt {
             decoy: UIColor(hex: 0x9C95C6), decoyShade: UIColor(hex: 0x837CB1), decoyMuzzle: UIColor(hex: 0xDCD7F0),
             cap: UIColor(hex: 0x5A67D8), capShade: UIColor(hex: 0x4855C0), pom: UIColor(hex: 0xF5F2FF),
             zz: UIColor(white: 1, alpha: 0.75),
+            quill: UIColor(hex: 0x6E5A73), quillShade: UIColor(hex: 0x5A4862), quillLine: UIColor(hex: 0x4A3A52),
+            hogFace: UIColor(hex: 0xEDCFA8),
+            bomb: UIColor(hex: 0x474C80), bombShade: UIColor(hex: 0x363A69), bombCap: UIColor(hex: 0xA9A6CC),
+            fuse: UIColor(hex: 0xD9B48A), flame: UIColor(hex: 0xFF8A5B), flameCore: UIColor(hex: 0xFFE7A0),
+            puff: UIColor(hex: 0xFFE2B8),
             malletHead: UIColor(hex: 0xF0705A), malletShade: UIColor(hex: 0xD55A43), malletCap: UIColor(hex: 0xFFE3D0),
             handle: UIColor(hex: 0xCC9A63), handleShade: UIColor(hex: 0xAD7D4B),
             text: .white, textDim: UIColor(white: 1, alpha: 0.7), card: UIColor(hex: 0x0E0D1F, alpha: 0.78),
@@ -70,6 +76,11 @@ enum BurrowBopArt {
             decoy: UIColor(hex: 0x9F98CB), decoyShade: UIColor(hex: 0x857EB6), decoyMuzzle: UIColor(hex: 0xE2DEF4),
             cap: UIColor(hex: 0x5A67D8), capShade: UIColor(hex: 0x4855C0), pom: UIColor(hex: 0xFFFFFF),
             zz: UIColor(hex: 0x1C1C1E, alpha: 0.55),
+            quill: UIColor(hex: 0x7A6577), quillShade: UIColor(hex: 0x66525F), quillLine: UIColor(hex: 0x54424F),
+            hogFace: UIColor(hex: 0xF3D7B2),
+            bomb: UIColor(hex: 0x3F4470), bombShade: UIColor(hex: 0x30345C), bombCap: UIColor(hex: 0xB2AFD2),
+            fuse: UIColor(hex: 0xC89A68), flame: UIColor(hex: 0xFF7A3D), flameCore: UIColor(hex: 0xFFE08A),
+            puff: UIColor(hex: 0xFFF1D6),
             malletHead: UIColor(hex: 0xF0624A), malletShade: UIColor(hex: 0xD24B34), malletCap: UIColor(hex: 0xFFE3D0),
             handle: UIColor(hex: 0xD4A36C), handleShade: UIColor(hex: 0xB48552),
             text: UIColor(hex: 0x1C1C1E), textDim: UIColor(hex: 0x1C1C1E, alpha: 0.62),
@@ -132,12 +143,14 @@ enum BurrowBopArt {
     /// to the right, so leave room.
     static func drawMole(_ ctx: CGContext, body r: CGRect, kind: BurrowBopRules.Kind, bopped: Bool, pal: Pal,
                          detail: Bool = true) {
+        if kind == .hedgehog { drawHedgehog(ctx, body: r, bopped: bopped, pal: pal, detail: detail); return }
+        if kind == .bomb { drawBomb(ctx, body: r, bopped: bopped, pal: pal); return }
         let w = r.width, h = r.height
         let (fur, shade, muzzle): (UIColor, UIColor, UIColor)
         switch kind {
-        case .normal: (fur, shade, muzzle) = (pal.fur, pal.furShade, pal.muzzle)
         case .gold: (fur, shade, muzzle) = (pal.gold, pal.goldShade, pal.goldMuzzle)
         case .decoy: (fur, shade, muzzle) = (pal.decoy, pal.decoyShade, pal.decoyMuzzle)
+        default: (fur, shade, muzzle) = (pal.fur, pal.furShade, pal.muzzle)
         }
         let body = UIBezierPath(roundedRect: r, byRoundingCorners: [.topLeft, .topRight],
                                 cornerRadii: CGSize(width: w / 2, height: w / 2)).cgPath
@@ -222,8 +235,187 @@ enum BurrowBopArt {
                 GameArt.drawText("z", font: f.withSize(w * 0.17), color: pal.zz,
                                  center: CGPoint(x: r.minX - w * 0.2, y: r.minY - w * 0.16), in: ctx, shadow: false)
             }
-        case .normal:
+        default:
             break
+        }
+    }
+
+    /// Dot eyes (or squeezed > < when bopped), shared by the hedgehog.
+    private static func drawEyes(_ ctx: CGContext, cx: CGFloat, y: CGFloat, spread ex: CGFloat, w: CGFloat, bopped: Bool,
+                                 pal: Pal) {
+        ctx.setStrokeColor(pal.eye.cgColor)
+        ctx.setFillColor(pal.eye.cgColor)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        if bopped {
+            ctx.setLineWidth(max(1, w * 0.05))
+            let s = w * 0.065
+            for (side, dir) in [(-1.0, 1.0), (1.0, -1.0)] as [(CGFloat, CGFloat)] {
+                let x = cx + side * ex
+                ctx.move(to: CGPoint(x: x - dir * s, y: y - s))
+                ctx.addLine(to: CGPoint(x: x + dir * s, y: y))
+                ctx.addLine(to: CGPoint(x: x - dir * s, y: y + s))
+                ctx.strokePath()
+            }
+        } else {
+            let er = w * 0.058
+            for side in [-1.0, 1.0] as [CGFloat] {
+                ctx.fillEllipse(in: CGRect(x: cx + side * ex - er, y: y - er, width: er * 2, height: er * 2.1))
+            }
+        }
+    }
+
+    /// Thorny hedgehog (-3): a crown of flat quills around a cream face, a pointed snout and grumpy little brows.
+    private static func drawHedgehog(_ ctx: CGContext, body r: CGRect, bopped: Bool, pal: Pal, detail: Bool) {
+        let w = r.width, h = r.height
+        let c = CGPoint(x: r.midX, y: r.minY + w * 0.52)
+        // Quills: a zigzag dome (top half-circle + the two sides), spikes pointing outward.
+        let quills = CGMutablePath()
+        let spikes = 11
+        let ro = w * 0.64, ri = w * 0.47
+        quills.move(to: CGPoint(x: r.minX - w * 0.02, y: r.maxY))
+        // Left side: two spikes on the way up.
+        for i in 0..<2 {
+            let y = r.maxY - h * (0.14 + CGFloat(i) * 0.17)
+            quills.addLine(to: CGPoint(x: r.minX - w * 0.17, y: y - h * 0.04))
+            quills.addLine(to: CGPoint(x: r.minX - w * 0.02, y: y - h * 0.1))
+        }
+        for i in 0...(spikes * 2) {
+            let a = CGFloat.pi + CGFloat.pi * CGFloat(i) / CGFloat(spikes * 2)
+            let rad = i % 2 == 1 ? ro : ri
+            quills.addLine(to: CGPoint(x: c.x + cos(a) * rad * 1.02, y: c.y + sin(a) * rad * 0.98))
+        }
+        for i in (0..<2).reversed() {
+            let y = r.maxY - h * (0.14 + CGFloat(i) * 0.17)
+            quills.addLine(to: CGPoint(x: r.maxX + w * 0.17, y: y - h * 0.04))
+            quills.addLine(to: CGPoint(x: r.maxX + w * 0.02, y: y + h * 0.04))
+        }
+        quills.addLine(to: CGPoint(x: r.maxX + w * 0.02, y: r.maxY))
+        quills.closeSubpath()
+        ctx.saveGState()
+        ctx.addPath(quills)
+        ctx.clip()
+        ctx.setFillColor(pal.quill.cgColor)
+        ctx.fill(quills.boundingBox)
+        ctx.setFillColor(pal.quillShade.cgColor)
+        ctx.fillEllipse(in: CGRect(x: r.midX + w * 0.2, y: r.minY - h * 0.35, width: w * 1.1, height: h * 1.8))
+        ctx.restoreGState()
+        // A few inner quill strokes.
+        if detail {
+            ctx.setStrokeColor(pal.quillLine.cgColor)
+            ctx.setLineWidth(max(1, w * 0.035))
+            ctx.setLineCap(.round)
+            for a in [-2.45, -1.95, -1.2, -0.7] as [CGFloat] {
+                let p0 = CGPoint(x: c.x + cos(a) * w * 0.34, y: c.y + sin(a) * w * 0.34)
+                let p1 = CGPoint(x: c.x + cos(a) * w * 0.5, y: c.y + sin(a) * w * 0.5)
+                ctx.move(to: p0)
+                ctx.addLine(to: p1)
+                ctx.strokePath()
+            }
+        }
+        // Face.
+        let face = CGRect(x: r.minX + w * 0.15, y: r.minY + h * 0.2, width: w * 0.7, height: h * 0.9)
+        ctx.addPath(UIBezierPath(roundedRect: face, byRoundingCorners: [.topLeft, .topRight],
+                                 cornerRadii: CGSize(width: face.width / 2, height: face.width / 2)).cgPath)
+        ctx.setFillColor(pal.hogFace.cgColor)
+        ctx.fillPath()
+        let eyeY = r.minY + h * 0.37
+        if detail {
+            ctx.setFillColor(pal.cheek.cgColor)
+            for s in [-1.0, 1.0] as [CGFloat] {
+                ctx.fillEllipse(in: CGRect(x: r.midX + s * w * 0.21 - w * 0.07, y: eyeY + w * 0.1, width: w * 0.14, height: w * 0.09))
+            }
+        }
+        // Snout: a short rounded point with a dark nose tip.
+        let snout = CGMutablePath()
+        let sy = eyeY + w * 0.1
+        snout.move(to: CGPoint(x: r.midX - w * 0.13, y: sy))
+        snout.addQuadCurve(to: CGPoint(x: r.midX, y: sy + w * 0.26), control: CGPoint(x: r.midX - w * 0.12, y: sy + w * 0.2))
+        snout.addQuadCurve(to: CGPoint(x: r.midX + w * 0.13, y: sy), control: CGPoint(x: r.midX + w * 0.12, y: sy + w * 0.2))
+        snout.closeSubpath()
+        ctx.addPath(snout)
+        ctx.setFillColor(pal.hogFace.shade(0.08).cgColor)
+        ctx.fillPath()
+        ctx.setFillColor(pal.eye.cgColor)
+        ctx.fillEllipse(in: CGRect(x: r.midX - w * 0.065, y: sy + w * 0.2, width: w * 0.13, height: w * 0.1))
+        drawEyes(ctx, cx: r.midX, y: eyeY, spread: w * 0.15, w: w, bopped: bopped, pal: pal)
+        // Grumpy brows (it doesn't want to be bopped).
+        if !bopped {
+            ctx.setStrokeColor(pal.quillLine.cgColor)
+            ctx.setLineWidth(max(1, w * 0.04))
+            for s in [-1.0, 1.0] as [CGFloat] {
+                ctx.move(to: CGPoint(x: r.midX + s * w * 0.23, y: eyeY - w * 0.13))
+                ctx.addLine(to: CGPoint(x: r.midX + s * w * 0.09, y: eyeY - w * 0.08))
+                ctx.strokePath()
+            }
+        }
+    }
+
+    /// Fuse tip of the bomb, relative to the body rect's top center (UIKit y-down), in body widths.
+    static let fuseTip = CGPoint(x: 0.3, y: -0.3)
+
+    /// Round flat bomb (-5): one soft shade, a little cap, a curled fuse with a spark (the burrow twinkles a sprite on
+    /// it). Bopped = the fuse burnt down to a stub and a sooty smudge.
+    private static func drawBomb(_ ctx: CGContext, body r: CGRect, bopped: Bool, pal: Pal) {
+        let w = r.width, h = r.height
+        let d = w * 1.0
+        let ball = CGRect(x: r.midX - d / 2, y: r.minY + h * 0.12, width: d, height: d)
+        ctx.saveGState()
+        ctx.addEllipse(in: ball)
+        ctx.clip()
+        ctx.setFillColor(pal.bomb.cgColor)
+        ctx.fill(ball)
+        ctx.setFillColor(pal.bombShade.cgColor)
+        ctx.fillEllipse(in: CGRect(x: ball.minX + d * 0.3, y: ball.minY + d * 0.12, width: d * 1.0, height: d * 1.1))
+        if bopped {
+            ctx.setFillColor(UIColor(white: 0, alpha: 0.25).cgColor)
+            ctx.fillEllipse(in: CGRect(x: ball.minX + d * 0.12, y: ball.minY + d * 0.1, width: d * 0.6, height: d * 0.45))
+        }
+        ctx.restoreGState()
+        // Cap.
+        let capW = w * 0.32, capH = w * 0.15
+        let cap = CGRect(x: r.midX - capW / 2, y: ball.minY - capH * 0.55, width: capW, height: capH)
+        ctx.addPath(UIBezierPath(roundedRect: cap, cornerRadius: capH * 0.3).cgPath)
+        ctx.setFillColor(pal.bombCap.cgColor)
+        ctx.fillPath()
+        ctx.setFillColor(pal.bombCap.shade(-0.14).cgColor)
+        ctx.fill(CGRect(x: cap.midX + capW * 0.18, y: cap.minY + 1, width: capW * 0.24, height: capH - 2))
+        // Fuse.
+        ctx.setStrokeColor(pal.fuse.cgColor)
+        ctx.setLineWidth(max(1.2, w * 0.065))
+        ctx.setLineCap(.round)
+        let start = CGPoint(x: r.midX, y: cap.minY + 1)
+        let tip = CGPoint(x: r.midX + w * fuseTip.x, y: r.minY + w * fuseTip.y)
+        ctx.move(to: start)
+        if bopped {
+            ctx.addLine(to: CGPoint(x: start.x + w * 0.03, y: start.y - w * 0.07))
+        } else {
+            ctx.addQuadCurve(to: tip, control: CGPoint(x: r.midX + w * 0.02, y: r.minY - w * 0.28))
+        }
+        ctx.strokePath()
+        guard !bopped else { return }
+        // Flame at the tip (the sprite spark twinkles over it).
+        let fr = w * 0.1
+        ctx.setFillColor(pal.flame.cgColor)
+        ctx.fillEllipse(in: CGRect(x: tip.x - fr, y: tip.y - fr * 1.2, width: fr * 2, height: fr * 2.1))
+        ctx.setFillColor(pal.flameCore.cgColor)
+        ctx.fillEllipse(in: CGRect(x: tip.x - fr * 0.5, y: tip.y - fr * 0.5, width: fr, height: fr))
+    }
+
+    /// A flat explosion puff: overlapping cream / coral discs (scaled and faded by the stage).
+    static func puff(_ d: CGFloat) -> SKTexture {
+        let p = pal
+        return GameArt.texture("burrow-puff-\(Int(d))", size: CGSize(width: d, height: d)) { ctx, rect in
+            let u = rect.width
+            ctx.setFillColor(p.flame.cgColor)
+            for (x, y, s) in [(0.5, 0.5, 0.62), (0.3, 0.42, 0.42), (0.7, 0.4, 0.44), (0.38, 0.7, 0.4), (0.66, 0.68, 0.4)]
+                as [(CGFloat, CGFloat, CGFloat)] {
+                ctx.fillEllipse(in: CGRect(x: u * (x - s / 2), y: u * (y - s / 2), width: u * s, height: u * s))
+            }
+            ctx.setFillColor(p.puff.cgColor)
+            for (x, y, s) in [(0.5, 0.52, 0.44), (0.36, 0.45, 0.26), (0.63, 0.44, 0.28)] as [(CGFloat, CGFloat, CGFloat)] {
+                ctx.fillEllipse(in: CGRect(x: u * (x - s / 2), y: u * (y - s / 2), width: u * s, height: u * s))
+            }
         }
     }
 
@@ -285,7 +477,7 @@ enum BurrowBopArt {
         let size = CGSize(width: (w * 0.62).rounded(), height: (w * 0.14).rounded())
         return GameArt.texture("burrow-paws-\(kind.rawValue)", size: size) { ctx, rect in
             let p = pal
-            let fur = kind == .gold ? p.gold : kind == .decoy ? p.decoy : p.fur
+            let fur = kind == .gold ? p.gold : kind == .decoy ? p.decoy : kind == .hedgehog ? p.hogFace.shade(-0.06) : p.fur
             let pw = rect.width * 0.3
             for x in [rect.minX + rect.width * 0.08, rect.maxX - rect.width * 0.08 - pw] {
                 let paw = CGRect(x: x, y: rect.minY, width: pw, height: rect.height)
@@ -679,7 +871,7 @@ enum BurrowBopArt {
             ctx.addPath(UIBezierPath(roundedRect: rect, cornerRadius: 8).cgPath)
             ctx.clip()
             let field = CGRect(x: 0, y: barH, width: rect.width, height: rect.height - barH)
-            let horizon = field.minY + field.height * 0.24
+            let horizon = field.minY + field.height * 0.17
             FlatArt.sky(ctx, CGRect(x: 0, y: field.minY, width: rect.width, height: horizon - field.minY + 20),
                         top: p.skyTop, mid: p.skyTop.shade(Theme.isDay ? 0.1 : 0.05), low: p.skyLow)
             if Theme.isDay {
