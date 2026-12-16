@@ -14,8 +14,8 @@ enum TimeTapRules: GameRules {
     static var steps: Int { rounds * seats }
     /// Pressing nothing for this long after the target ends the round (score capped at 5.00).
     static let capAfterTargetMs = 5000
-    /// Target ranges per round, in hundredths of a second.
-    static let targetRanges: [ClosedRange<Int>] = [100...299, 200...499, 300...699]
+    /// Target ranges per round, in hundredths of a second: any value from 0.50 s to 15.00 s (e.g. 1.74, 11.03).
+    static let targetRanges: [ClosedRange<Int>] = Array(repeating: 50...1500, count: 3)
     /// A miss this small (hundredths) is "PERFECT!".
     static let perfectPoints = 1
 
@@ -106,7 +106,7 @@ enum TimeTapRules: GameRules {
         let round = roundFor(step: step)
         let target = state.targets.indices.contains(round) ? state.targets[round] * 10 : 1000
         // Mostly within ±0.30 s, sometimes a real miss; later rounds are a little harder.
-        let spread = 220 + round * 60
+        let spread = 160 + target / 15 + round * 40   // longer targets are harder to feel
         let noise = rng.chance(0.82) ? rng.int(in: -spread...spread) : rng.int(in: -1400...1800)
         return Move(r: step, p: min(max(0, target + noise), target + capAfterTargetMs))
     }

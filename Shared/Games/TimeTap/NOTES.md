@@ -8,7 +8,9 @@ knowing the score to beat is part of the fun), `supportsDaylight`, accent violet
 - 2 seats, 3 rounds, strict alternation, one Move per turn: R1 s0, R1 s1, R2 s0, R2 s1, R3 s0, R3 s1 (`step` 0...5;
   round = step / 2, seat = step % 2).
 - Targets from the seed (`SeededRandom(stream: 0x7A0000 + round)`), the SAME for both players in a round, hundredths:
-  R1 1.00-2.99 s, R2 2.00-4.99 s, R3 3.00-6.99 s.
+  any value from 0.50 s to 15.00 s in hundredths (e.g. 1.74, 11.03) — same range every round (rulesVersion 2).
+- Feel: the press is read on touch-DOWN from the touch's own timestamp, and the clock freezes on that exact time
+  in the same frame (no count-up for your own press, even in Fade / Blind rounds).
 - Visibility: R1 the clock runs visibly; R2 it fades out at half the target; R3 "Blind" (hidden from GO). Stage only.
 - Move `{r: step, p: press ms since GO}`. `validate`: game running, right seat, `r == step`, `0 <= p <= target + 5000`
   (comparisons only; never traps on Int.min/max). No press by target + 5 s -> the stage submits `p = target + 5000`.
