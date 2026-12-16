@@ -467,7 +467,8 @@ enum PileUpEngine {
     }
 
     /// The idle seat ran out of time: pending pick → the drawn wild keeps the current color (a drawn Dump = nothing);
-    /// mid-Dump → draw 1, then the Dump ends; stack → take it; else draw 1 (no auto-play). Strike +1; 3 → removed.
+    /// mid-Dump → draw 1, then the Dump ends; stack → take it; else draw 1 (no auto-play). The turn always passes
+    /// (never straight back to the idle seat). Strike +1; 3 → removed.
     private static func timeout(_ s: inout PileUpState) {
         let seat = s.turn
         s.strikes[seat] += 1
@@ -483,6 +484,12 @@ enum PileUpEngine {
             takeStack(&s)
         } else {
             log(.drew, seat, drawCards(1, &s), &s)
+            advance(1, &s)
+        }
+        if s.turn == seat {
+            // Two active seats: a dumped Skip / Reverse would hand the turn straight back to the idle seat, and then
+            // nobody could ever claim it again (the match would hang). A timeout always passes the turn.
+            s.log.removeAll { $0.kind == .skipped }
             advance(1, &s)
         }
         if s.strikes[seat] >= maxStrikes {
