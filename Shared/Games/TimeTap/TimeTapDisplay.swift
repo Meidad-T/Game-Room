@@ -38,6 +38,11 @@ final class TimeTapDisplay: SKNode {
     let headline = SKLabelNode()
     let introLine = SKLabelNode()
     let introLine2 = SKLabelNode()
+    /// Tiebreaker warning: an eye-off icon over "THE TIMER" / "WILL BE HIDDEN".
+    private let warn = SKNode()
+    private let warnIcon = SKSpriteNode()
+    private let warnLine1 = SKLabelNode()
+    private let warnLine2 = SKLabelNode()
 
     private var bulbs: [SKSpriteNode] = []
     private let screenRect: CGRect
@@ -144,6 +149,22 @@ final class TimeTapDisplay: SKNode {
         headline.position = CGPoint(x: 0, y: headlineY)
         introLine.position = CGPoint(x: 0, y: screen.minY + 30)
         introLine2.position = CGPoint(x: 0, y: screen.minY + 13)
+        warn.zPosition = 3
+        addChild(warn)
+        let iconS = min(46, (screen.height * 0.24).rounded())
+        warnIcon.texture = Self.eyeOffTexture(size: iconS, color: TimeTapArt.late)
+        warnIcon.size = CGSize(width: iconS, height: iconS)
+        warnIcon.position = CGPoint(x: 0, y: screen.midY + screen.height * 0.27)
+        warn.addChild(warnIcon)
+        let fs = min(25, (screen.width * 0.08).rounded())
+        for (l, t, c, y) in [(warnLine1, "THE TIMER", UIColor.white, screen.midY + fs * 0.1),
+                             (warnLine2, "WILL BE HIDDEN", TimeTapArt.late, screen.midY - fs * 1.15)] {
+            l.verticalAlignmentMode = .center
+            l.attributedText = NSAttributedString(string: t, attributes: [
+                .font: UIFont.systemFont(ofSize: fs, weight: .heavy), .foregroundColor: c, .kern: 1.8])
+            l.position = CGPoint(x: 0, y: y)
+            warn.addChild(l)
+        }
         clear()
         setTarget(nil)
         setChase(fast: false)
@@ -210,6 +231,8 @@ final class TimeTapDisplay: SKNode {
         }
         for l in [caption, corner, sub, unit] { l.alpha = 1 }
         for l in [word, headline, introLine, introLine2] { l.alpha = 0; l.setScale(1) }
+        warn.removeAllActions()
+        warn.alpha = 0
         unitKey = nil
         digits.removeAllActions()
         digits.alpha = 0
@@ -251,21 +274,52 @@ final class TimeTapDisplay: SKNode {
     func introBegin(pace: Double) {
         let d = 0.22 * pace
         showTiers(false, duration: d)
-        for n in [target, digits, unit, sub, bigDigit, word, headline, introLine, introLine2] as [SKNode] { fade(n, 0, d) }
+        for n in [target, digits, unit, sub, bigDigit, word, headline, introLine, introLine2, warn] as [SKNode] { fade(n, 0, d) }
     }
 
-    /// A short centered beat ("YOUR TURN") before the title.
-    func introBeat(_ t: String, color: UIColor, pace: Double, reduceMotion: Bool) {
+    /// A short centered beat ("YOUR TURN", "IT'S A TIE!", "TIEBREAKER") before the title, with an optional line below.
+    func introBeat(_ t: String, color: UIColor, line: NSAttributedString? = nil, pace: Double, reduceMotion: Bool) {
+        warn.removeAllActions()
+        fade(warn, 0, 0.12 * pace)
         headline.removeAllActions()
         headline.attributedText = NSAttributedString(string: t, attributes: [
             .font: UIFont.systemFont(ofSize: min(30, clockHeight * 0.5), weight: .heavy), .foregroundColor: color, .kern: 2.4])
-        headline.position = CGPoint(x: 0, y: screenRect.midY)
+        headline.position = CGPoint(x: 0, y: screenRect.midY + (line == nil ? 0 : 8))
         pop(headline, from: 0.7, pace: pace, reduceMotion: reduceMotion)
+        introLine2.removeAllActions()
+        introLine2.alpha = 0
+        introLine.removeAllActions()
+        introLine.attributedText = line
+        introLine.alpha = 0
+        if line != nil { introLine.run(.sequence([.wait(forDuration: 0.15 * pace), .fadeIn(withDuration: 0.25 * pace)])) }
+    }
+
+    /// Tiebreaker: "THE TIMER / WILL BE HIDDEN" under an eye-off icon, big and centered (held by the stage >= 1.5 s).
+    func introHidden(pace: Double, reduceMotion: Bool) {
+        for l in [headline, introLine2] {
+            l.removeAllActions()
+            l.run(.fadeOut(withDuration: 0.12 * pace))
+        }
+        introLine.removeAllActions()
+        introLine.alpha = 0
+        introLine.attributedText = Self.text("Count the seconds in your head", size: 13, weight: .semibold,
+                                             color: UIColor(white: 1, alpha: 0.82))
+        introLine.run(.sequence([.wait(forDuration: 0.35 * pace), .fadeIn(withDuration: 0.3 * pace)]))
+        pop(warn, from: 0.75, pace: pace, reduceMotion: reduceMotion, delay: 0.1 * pace)
+        warnIcon.removeAllActions()
+        warnIcon.alpha = 1
+        if !reduceMotion {
+            // The icon "blinks shut" once: a quick squash on the vertical axis.
+            warnIcon.run(.sequence([.wait(forDuration: 0.5 * pace), .scaleY(to: 0.15, duration: 0.09),
+                                    .scaleY(to: 1, duration: 0.14)]))
+        }
     }
 
     /// "STOP THE TIMER AT" slides in at the top; the round's rule (+ the friend's result) fade in at the bottom.
     func introTitle(rule: NSAttributedString?, line2: NSAttributedString?, pace: Double, reduceMotion: Bool) {
         let d = 0.35 * pace
+        warn.removeAllActions()
+        fade(warn, 0, 0.15 * pace)
         let title = NSAttributedString(string: "STOP THE TIMER AT", attributes: [
             .font: UIFont.systemFont(ofSize: 16, weight: .heavy), .foregroundColor: UIColor.white, .kern: 2.6])
         let y = headlineY
@@ -361,6 +415,39 @@ final class TimeTapDisplay: SKNode {
         word.attributedText = NSAttributedString(string: t, attributes: [
             .font: UIFont.systemFont(ofSize: bigDigit.height * 0.8, weight: .heavy), .foregroundColor: color, .kern: 2])
         pop(word, from: 0.6, pace: pace, reduceMotion: reduceMotion, delay: delay)
+    }
+
+    /// An eye with a slash (drawn in code): the "timer hidden" mark.
+    static func eyeOffTexture(size s: CGFloat, color: UIColor) -> SKTexture {
+        GameArt.texture("timetap-eyeoff-\(Int(s))", size: CGSize(width: s, height: s)) { ctx, r in
+            let lw = max(2, s * 0.075)
+            let c = CGPoint(x: r.midX, y: r.midY)
+            let w = r.width * 0.84, h = r.height * 0.62
+            let eye = UIBezierPath()
+            eye.move(to: CGPoint(x: c.x - w / 2, y: c.y))
+            eye.addQuadCurve(to: CGPoint(x: c.x + w / 2, y: c.y), controlPoint: CGPoint(x: c.x, y: c.y - h))
+            eye.addQuadCurve(to: CGPoint(x: c.x - w / 2, y: c.y), controlPoint: CGPoint(x: c.x, y: c.y + h))
+            eye.close()
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setFillColor(color.cgColor)
+            ctx.setLineWidth(lw)
+            ctx.setLineJoin(.round)
+            ctx.setLineCap(.round)
+            ctx.addPath(eye.cgPath)
+            ctx.strokePath()
+            let pr = s * 0.125
+            ctx.fillEllipse(in: CGRect(x: c.x - pr, y: c.y - pr, width: pr * 2, height: pr * 2))
+            // The slash, with a cut-out gap on each side so it reads as "off".
+            let a = CGPoint(x: r.minX + s * 0.15, y: r.minY + s * 0.15), b = CGPoint(x: r.maxX - s * 0.15, y: r.maxY - s * 0.15)
+            ctx.setBlendMode(.clear)
+            ctx.setLineWidth(lw * 3)
+            ctx.move(to: a); ctx.addLine(to: b)
+            ctx.strokePath()
+            ctx.setBlendMode(.normal)
+            ctx.setLineWidth(lw)
+            ctx.move(to: a); ctx.addLine(to: b)
+            ctx.strokePath()
+        }
     }
 
     // MARK: Text helpers

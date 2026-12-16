@@ -8,7 +8,7 @@ final class TimeTapGame: NSObject, GamePlugin {
 
     static let descriptor = GameDescriptor(
         id: "time-tap", name: "TimeTap", tagline: "Stop the clock at exactly the target time. Closest wins.",
-        category: .new, rulesVersion: 2, accent: 0xB066F5, sortKey: 20, revealsScoresInBubble: true)
+        category: .new, rulesVersion: 3, accent: 0xB066F5, sortKey: 20, revealsScoresInBubble: true)
 
     static func makeStage() -> GameStage<TimeTapRules> { TimeTapStage() }
 

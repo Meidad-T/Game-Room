@@ -1,17 +1,26 @@
 import Foundation
 
-/// TimeTap — stop the clock at exactly the target time. Three rounds, lowest total miss wins.
+/// TimeTap — stop the clock at exactly the target time. Two rounds (clock visible), lowest total miss wins; equal
+/// totals after round 2 -> a TIEBREAKER round with the clock hidden from GO.
 ///
-/// Turn order (one Move per turn, strict alternation): R1 seat 0, R1 seat 1, R2 seat 0, R2 seat 1, R3 seat 0,
-/// R3 seat 1. Both players get the SAME target in a round (from the seed). A round's points = how far the press
-/// was from the target, in hundredths of a second (early and late count the same). Lowest total wins; equal = draw.
+/// Turn order (one Move per turn, strict alternation): R1 seat 0, R1 seat 1, R2 seat 0, R2 seat 1, and only on a tie
+/// TB seat 0, TB seat 1. Both players get the SAME target in a round (from the seed). A round's points = how far the
+/// press was from the target, in hundredths of a second (early and late count the same). Lowest total (incl. the
+/// tiebreaker) wins; still equal after the tiebreaker = draw.
 ///
 /// The Move is the raw input: the press time in ms since GO. The stage measures it (self-reported, like every
 /// timing game — see NOTES.md); the rules only range-check it and compute the miss.
 enum TimeTapRules: GameRules {
+    /// Rounds including the tiebreaker (the state's per-round arrays have this size).
     static let rounds = 3
+    /// Regular rounds (clock visible); the tiebreaker is round index 2, played only on equal totals.
+    static let regularRounds = 2
+    static let tiebreakerRound = 2
     static let seats = 2
+    /// Most moves a match can take (with the tiebreaker).
     static var steps: Int { rounds * seats }
+    /// Moves without a tiebreaker.
+    static var regularSteps: Int { regularRounds * seats }
     /// Pressing nothing for this long after the target ends the round (score capped at 5.00).
     static let capAfterTargetMs = 5000
     /// Target ranges per round, in hundredths of a second: any value from 0.50 s to 15.00 s (e.g. 1.74, 11.03).
@@ -20,11 +29,9 @@ enum TimeTapRules: GameRules {
     static let perfectPoints = 1
 
     enum Visibility: Equatable {
-        /// The running clock is visible the whole round.
+        /// The running clock is visible the whole round (rounds 1 and 2).
         case visible
-        /// The clock fades out halfway to the target.
-        case fade
-        /// The clock is hidden from GO.
+        /// The clock is hidden from GO (the tiebreaker).
         case blind
     }
 
@@ -32,7 +39,7 @@ enum TimeTapRules: GameRules {
         var seed: MatchSeed
         /// Target per round, hundredths of a second.
         var targets: [Int]
-        /// Moves made so far (0...6). Round = step / 2, seat = step % 2.
+        /// Moves made so far (0...4, or 0...6 with a tiebreaker). Round = step / 2, seat = step % 2.
         var step: Int
         /// Press time in ms since GO, [seat][round]; -1 = not played yet.
         var press: [[Int]]
@@ -42,7 +49,7 @@ enum TimeTapRules: GameRules {
     }
 
     struct Move: Codable, Equatable {
-        /// The step this press is for (0...5) — a stale or replayed move can't land in another round.
+        /// The step this press is for (0...3, 4...5 in a tiebreaker) — a stale or replayed move can't land in another round.
         var r: Int
         /// Press time in ms since GO, 0...(target + 5000).
         var p: Int
@@ -59,6 +66,10 @@ enum TimeTapRules: GameRules {
     static func validate(_ move: Move, by seat: Seat, in state: State) -> MoveCheck {
         guard state.result == nil, state.step >= 0, state.step < steps else { return .illegal("game over") }
         guard state.targets.count == rounds, state.press.count == seats else { return .illegal("bad state") }
+        guard state.press.allSatisfy({ $0.count == rounds }), state.offset.count == seats,
+              state.offset.allSatisfy({ $0.count == rounds }) else { return .illegal("bad state") }
+        guard state.step < regularSteps || regularTotal(state, seat: 0) == regularTotal(state, seat: 1)
+        else { return .illegal("no tiebreaker") }
         guard seat == seatFor(step: state.step) else { return .illegal("not your turn") }
         guard move.r == state.step else { return .illegal("wrong round") }
         let cap = capMs(state, round: roundFor(step: state.step))
@@ -73,10 +84,12 @@ enum TimeTapRules: GameRules {
         s.press[seat][round] = move.p
         s.offset[seat][round] = signedMiss(pressMs: move.p, targetHundredths: s.targets[round])
         s.step += 1
-        if s.step >= steps {
-            let t0 = total(s, seat: 0), t1 = total(s, seat: 1)
-            s.result = t0 == t1 ? .draw : .win(t0 < t1 ? 0 : 1)
-        }
+        let t0 = total(s, seat: 0), t1 = total(s, seat: 1)
+        if s.step == regularSteps, t0 != t1 {
+            s.result = .win(t0 < t1 ? 0 : 1)          // decided in the regular rounds
+        } else if s.step >= steps {
+            s.result = t0 == t1 ? .draw : .win(t0 < t1 ? 0 : 1)   // after the tiebreaker
+        }                                             // else: next turn (a tie after round 2 -> tiebreaker)
         return s
     }
 
@@ -96,7 +109,8 @@ enum TimeTapRules: GameRules {
             status = "Game over"
         } else {
             let round = roundFor(step: state.step)
-            status = "Round \(round + 1) of \(rounds) · Target \(format(state.targets[round])) s"
+            status = round >= tiebreakerRound ? "Tiebreaker · timer hidden"
+                : "Round \(round + 1) of \(regularRounds) · Target \(format(state.targets[round])) s"
         }
         return Scoreboard(lines: lines, status: status)
     }
@@ -112,14 +126,22 @@ enum TimeTapRules: GameRules {
     }
 
     static func fingerprint(of state: State) -> String {
-        "\(phase(of: state))|\(state.step)|\(state.targets)|\(state.press)|\(state.offset)"
+        "\(phase(of: state))|\(state.seed)|\(state.step)|\(state.targets)|\(state.press)|\(state.offset)"
     }
 
     // MARK: Helpers (shared with the stage)
 
     static func roundFor(step: Int) -> Int { min(max(step, 0), steps - 1) / seats }
     static func seatFor(step: Int) -> Seat { min(max(step, 0), steps - 1) % seats }
-    static func visibility(round: Int) -> Visibility { round <= 0 ? .visible : (round == 1 ? .fade : .blind) }
+    static func visibility(round: Int) -> Visibility { round >= tiebreakerRound ? .blind : .visible }
+
+    /// The match is at the tiebreaker (the regular rounds ended in a tie and it isn't over yet).
+    static func inTiebreaker(_ state: State) -> Bool { state.result == nil && state.step >= regularSteps }
+
+    /// A tiebreaker was (or is being) played in this match.
+    static func hasTiebreaker(_ state: State) -> Bool {
+        state.step > regularSteps || inTiebreaker(state)
+    }
 
     /// Targets (hundredths) for a match: one per round, the same for both players.
     static func targets(for seed: MatchSeed) -> [Int] {
@@ -149,9 +171,14 @@ enum TimeTapRules: GameRules {
         return abs(state.offset[seat][round])
     }
 
-    /// Sum of the rounds played so far (hundredths).
+    /// Sum of the rounds played so far, incl. the tiebreaker (hundredths).
     static func total(_ state: State, seat: Seat) -> Int {
         (0..<rounds).reduce(0) { $0 + (points(state, seat: seat, round: $1) ?? 0) }
+    }
+
+    /// Sum of the regular rounds only (hundredths): equal after round 2 = tiebreaker.
+    static func regularTotal(_ state: State, seat: Seat) -> Int {
+        (0..<regularRounds).reduce(0) { $0 + (points(state, seat: seat, round: $1) ?? 0) }
     }
 
     /// Hundredths -> "1.17".
