@@ -1,6 +1,14 @@
 import UIKit
 import SpriteKit
 
+/// A timeout claim open to the local player (live games): the idle seats it skips, in order, and whether claiming
+/// ends the match by itself (no move needed; the host offers a "Continue" button).
+public struct LiveClaimInfo: Equatable {
+    public var skipped: [Seat]
+    public var endsMatch: Bool
+    public init(skipped: [Seat], endsMatch: Bool) { self.skipped = skipped; self.endsMatch = endsMatch }
+}
+
 /// Base class for a game's screen. Subclass it once per game:
 ///
 ///     final class HoopsStage: GameStage<HoopsRules> { ... }
@@ -98,6 +106,27 @@ open class GameStage<R: GameRules>: SKScene {
     open func allowsMessagesResize(at point: CGPoint) -> Bool {
         !isInputEnabled || point.y >= messagesResizeEdge
     }
+
+    // MARK: Live games (GameDescriptor.live; docs/specs/LIVE_PLAY.md) — all optional, no-op by default
+
+    /// The seat that must act now and when it runs out of time (nil when finished). Also set while the local player
+    /// is in claim mode (then `liveTurnSeat == localSeat`).
+    public internal(set) var liveTurnSeat: Seat?
+    public internal(set) var liveDeadline: Date?
+    /// The timeout claim open to the local player right now (nil = none). While it is open the host has already
+    /// shown the post-timeout state (`shownState`), input is enabled, and the next `submit` sends the claimed
+    /// timeouts + that move together.
+    public internal(set) var liveClaim: LiveClaimInfo?
+
+    /// Whose turn it is / its deadline changed (every entry resets the clock). Draw your own timer ring from it.
+    open func liveTurnChanged(seat: Seat?, deadline: Date?) {}
+    /// A short live message ("Dana was first", "Sam ran out of time — your turn"). The host shows its own glass toast
+    /// too unless `drawsLiveToasts` is true.
+    open func liveToast(_ text: String) {}
+    /// Override to `true` if `liveToast` draws the message itself (the host then shows none).
+    open var drawsLiveToasts: Bool { false }
+    /// A claim opened (non-nil) or closed (nil) for the local player — e.g. show "Dana ran out of time — your turn".
+    open func liveClaimChanged(_ claim: LiveClaimInfo?) {}
 
     // MARK: For subclasses
 
