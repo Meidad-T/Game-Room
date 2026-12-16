@@ -1,6 +1,7 @@
 import Foundation
 
 /// Local, per-device memory about matches. Tiny and UserDefaults-backed (works inside the extension).
+/// Win/loss records + the friend-profile cache live in `records` (a `RecordBook`; App Group for the real store).
 ///
 /// Anti-cheat duties:
 ///  - `pending`: the moment a player makes a move it is saved here BEFORE it animates. Closing the
@@ -8,17 +9,23 @@ import Foundation
 ///  - `known`: the longest move log we've seen per match. Opening an OLDER bubble of the same match
 ///    (to replay from an earlier position) is refused.
 public final class MatchStore {
-    public static let shared = MatchStore()
+    public static let shared = MatchStore(defaults: .standard, prefix: "gr.", records: .shared)
 
-    private let defaults: UserDefaults
-    private let prefix: String
+    let defaults: UserDefaults
+    let prefix: String
     private let maxTracked = 400
     /// Unsent turns older than this stop blocking a fresh match of the same game.
     public var pendingLifetime: TimeInterval = 6 * 3600
 
-    public init(defaults: UserDefaults = .standard, prefix: String = "gr.") {
+    /// Records (per game / chat / opponent) and the friend-profile cache.
+    public let records: RecordBook
+
+    /// `records` defaults to a book in the same defaults under `<prefix>rec.` (so Lab / test stores stay
+    /// separate), migrating this store's old `stats.` / `done.` keys once.
+    public init(defaults: UserDefaults = .standard, prefix: String = "gr.", records: RecordBook? = nil) {
         self.defaults = defaults
         self.prefix = prefix
+        self.records = records ?? RecordBook(defaults: defaults, prefix: prefix + "rec.", legacy: (defaults, prefix))
     }
 
     // MARK: Known move counts
@@ -27,7 +34,7 @@ public final class MatchStore {
 
     public func noteSeen(match: String, moveCount: Int) {
         let k = prefix + "known." + match
-        if moveCount > defaults.integer(forKey: k) { defaults.set(moveCount, forKey: k) }
+        if moveCount > defaults.integer(forKey: k) { defaults.set(moveCount, forKey: k); postDidChange(match) }
         touch(match)
     }
 
@@ -85,39 +92,21 @@ public final class MatchStore {
         }
     }
 
-    // MARK: Stats (only from verified, finished matches)
+    // MARK: Stats (only from verified, finished matches) — kept in `records`, counted by `GameSession`
 
-    public struct Record: Codable, Equatable { public var wins = 0, losses = 0, draws = 0 }
+    public typealias Record = WinLoss
 
-    public func record(game: String) -> Record {
-        guard let d = defaults.data(forKey: prefix + "stats." + game),
-              let r = try? JSONDecoder().decode(Record.self, from: d) else { return Record() }
-        return r
-    }
-
-    /// Counts a finished match once.
-    public func recordFinish(game: String, match: String, result: MatchResult, localSeat: Seat?) {
-        guard let seat = localSeat else { return }
-        let k = prefix + "done." + match
-        guard !defaults.bool(forKey: k) else { return }
-        defaults.set(true, forKey: k)
-        var r = record(game: game)
-        switch result {
-        case .draw: r.draws += 1
-        case .win(let w): if w == seat { r.wins += 1 } else { r.losses += 1 }
-        }
-        if let d = try? JSONEncoder().encode(r) { defaults.set(d, forKey: prefix + "stats." + game) }
-    }
+    public func record(game: String) -> Record { records.lifetime(game: game) }
 
     // MARK: Pruning
 
-    private func touch(_ match: String) {
+    func touch(_ match: String) {
         var list = defaults.stringArray(forKey: prefix + "tracked") ?? []
         list.removeAll { $0 == match }
         list.append(match)
         if list.count > maxTracked {
             for old in list.prefix(list.count - maxTracked) {
-                for kind in ["known.", "pending.", "done."] { defaults.removeObject(forKey: prefix + kind + old) }
+                for kind in ["known.", "pending.", "done."] + Self.liveKinds { defaults.removeObject(forKey: prefix + kind + old) }
             }
             list = Array(list.suffix(maxTracked))
         }
@@ -127,5 +116,6 @@ public final class MatchStore {
     /// Test helper: wipes everything with this store's prefix.
     public func reset() {
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) { defaults.removeObject(forKey: key) }
+        records.reset()
     }
 }

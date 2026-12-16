@@ -9,7 +9,9 @@ Shared/                      compiled into BOTH the Messages extension and the L
     GameRules.swift          the protocol every game's rules implement
     MatchRecord.swift        match log, replay engine, signed/compressed wire format
     Integrity.swift          packet signing, injected-library detection, commit–reveal helper
-    MatchStore.swift         per-device memory: unsent turns, newest seen move, stats
+    MatchStore.swift         per-device memory: unsent turns, newest seen move (+ `records`)
+    RecordBook.swift         local win/loss records (game / chat / opponent) + friend-face cache, chat key
+    SharedDefaults.swift     the App Group defaults (shared by the home-screen app and Messages)
     SeededRandom.swift       deterministic RNG (xoshiro256**)
     DetMath.swift            deterministic trig, Vec2/Vec3, fixed-point helpers
   Engine/
@@ -43,6 +45,7 @@ tools/                       run_lab.sh, shot.sh, test.sh, sheet
 | `GameHostViewController` | turn flow + shared HUD/panels | specific games, Messages framework |
 | `MessagesViewController` | MSConversation/MSMessage/MSSession | specific games |
 | `MatchTransport` protocol | the seam between host and container (iMessage or Lab) | |
+| `PartyGamePlugin` (per party game) | descriptor, icon, its own UIKit screens + local save | messages, sessions, rules, bubbles |
 
 Adding game #500 touches only `Shared/Games/Game500/`. Core changes are needed only for new
 *kinds* of capability (e.g. 3+ player turn orders), and are made once for all games.
@@ -59,6 +62,59 @@ Adding game #500 touches only `Shared/Games/Game500/`. Core changes are needed o
 4. Friend taps the bubble → `MatchPacket.open` (signature) → `MatchCodec.decode` →
    `MatchEngine.replay` re-runs **every** move from the seed with the friend's own rules →
    fingerprint compared with the sender's → stage replays the unseen moves → their turn.
+
+## Turn flow + message bubbles (live, spoiler-free)
+
+- **Two counters per match** in `MatchStore`: `known` (newest move count this phone has verified or sent — the
+  anti-cheat / stale guard, unchanged) and `watched` (`MatchStore+Live.swift`: moves this phone has *watched* — its
+  opening replay finished or skipped, or it played them). The opening replay starts at
+  `min(n, max(watched, n - 16))` and never re-animates the local seat's own moves (`GameSession+Flow.swift`).
+  `markDelivered` advances both, so re-opening my own sent/staged bubble never replays my round even when Messages
+  skips `didStartSending`. A friend's record that extends my pending turn advances `known` over my verified moves and
+  clears the lock (no false "Move rejected"); different moves for my seat are still `.forgedSeat`.
+- **Shared template** (`BubbleRenderer.alternate`): every viewer and notification sees it, so it is spoiler-free —
+  card art + game name + "<Name> played · Tap to watch" / "Match over · Tap to see who won", summary "Played <Game>".
+- **Live bubbles** (`MSMessageLiveLayout`, template as the alternate): each phone draws its own bubble in a
+  TRANSCRIPT-style MessagesViewController (`MessagesExtension/MessagesTranscript.swift`, never opens a game or the
+  picker). It shows a verified `LiveBubbleSummary` (cached by packet tag `t` from `outgoingTurn` / `.open`, otherwise
+  `AnyGame.liveSummary` decodes off the main thread) resolved by the pure `LiveBubbleState.resolve` decision table
+  (`Shared/Core/LiveBubble.swift`): unwatched states show no score or result; watched finished = crown "You win" /
+  calm X "You lost". Drawn by `LiveBubbleView` (fixed 3:2). Refreshes on `MatchStore.didChange`, `Theme.didChange`
+  and a Darwin notification.
+- **Capability gate**: packets carry an optional display-only `c` (sender client capability, 1 = live bubbles;
+  not in replay or the fingerprint; older apps ignore it). A turn goes out live only if `AppConfig.liveBubbles`, the
+  user's "Live bubbles" switch (`gr.liveBubbles`) and the friend's capability for this match (`MatchStore.peerCapability`)
+  allow it, in a 1:1 chat only (every group member gets the bubble, and only the other player's app is known) — the
+  first message of a match is always the template.
+
+## Records and friends' faces (local only)
+
+No server and no contact access, so everything here is per device (`RecordBook`, App Group defaults, so the
+home-screen app shows it too):
+- **Chat key**: `MSConversation.localParticipantIdentifier` is the SAME in every chat on a device, so
+  `conversationKey` / `chatKey` = `RecordBook.chatKey(local:remotes:)` (SHA-256 of my id + the SORTED
+  `remoteParticipantIdentifiers`, 35 chars). Unsent turns are found per chat with it (`MatchStore.unsentTurn`).
+- **Counting**: each finished match counts once (dedup by match id): at `markDelivered` when I finish it, once
+  their final move has been watched when they do (`noteWatchedAll`: the drawer never spoils the replay). Per game (lifetime), per chat, per opponent (packet player id). Spectators, problems
+  (stale / forged / errored opens) and `MatchTransport.countsRecords == false` (Lab Player 2) never count.
+- **Friend faces**: on every verified open the other seats' profiles are cached by packet player id, and the
+  opened message's `senderParticipantIdentifier` is linked to the packet's sender id (remote ids are per contact,
+  so a friend met in a group is recognized in your 1:1 chat). `GameSession.displayProfile(for:)` shows that
+  profile on the ONE unclaimed seat of a 1:1 match (HUD only — never written into a packet; groups never pre-fill).
+- Shown in the Messages drawer header (`DrawerRivalry`: "5–3 vs Dana" + face), the result card eyebrow
+  ("5–3 vs Dana", this game) and the home-screen app ("Your record" + "Rivals").
+
+## Party games (one phone)
+
+A second, one-time *kind* of game (Shared/Engine/PartyGamePlugin.swift): played on ONE phone passed around the
+room; nothing is sent to the chat. `final class X: NSObject, PartyGamePlugin` (descriptor + `makeViewController` +
+`drawIcon`) is discovered like any game; `AnyGame.kind == .party` (`isLocalOnly`). Containers call
+`makePartyScreen(PartyContext(close:))` instead of `makeHost`: Messages `pick`/`present` (never `open` — a message
+URL naming a party game shows the "newer version" error; `startNewMatch` ignores it), the Lab's `startNewMatch`.
+Collapsing to compact dismisses any sheet the party screen presented and removes it (it saves in
+`willMove(toParent: nil)`). Party games have no GameRules, replays, bubbles or contract test:
+loops over rules/bubbles use `GameCatalog.matchGames`; a party game's `selfTest()` returns a failing report on
+purpose. First party game: Spin the Bottle (Shared/Games/SpinTheBottle/NOTES.md).
 
 ## Why no CloudKit (yet)
 

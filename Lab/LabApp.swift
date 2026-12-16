@@ -14,6 +14,7 @@ import UIKit
 ///   -delay S            seconds between bot actions (default 0.6)
 ///   -selfTest YES       run every game's contract test at launch and print the reports
 ///   -uiBubbles YES      show a gallery of every game's message bubble (mid-game + final) for review
+///   -uiLiveBubbles YES  live-bubble gallery (every state on dark/light chat backdrops; see LabLiveBubbles.swift)
 ///   -uiPass YES         show the "pass the phone" screen with a sample bubble
 ///   -uiDrawer YES       preview the iMessage drawer (compact view) as a bottom sheet
 ///   -labReplay YES      separate match store per player (like two phones): every hand-over replays the turn
@@ -26,6 +27,9 @@ import UIKit
 ///                       eyes | mouth | hair | facialHair | background)
 ///   -avatarCode <code>  set my avatar for this launch (e.g. v1.bg5.b3.s8.e3.m2.h30.f2), `-avatarName Dana` my name — DEBUG
 ///   -labAvatar2 YES     Player 2 sends a different (fixed random) avatar, so two-phone replays show two avatars
+///   -uiRivalry YES      records preview — DEBUG. With -uiDrawer: the drawer header with a 1:1 record + face
+///                       (`group` = a group chat, `new` = known friend, no games yet, `long` = a long name). With
+///                       -game: Player 1 starts with a 5–3-ish history vs Player 2 (result card eyebrow, pre-filled seat)
 @main
 final class LabAppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool { true }
@@ -60,12 +64,14 @@ struct LabFlags {
     var delay: Double { d.object(forKey: "delay") == nil ? 0.6 : d.double(forKey: "delay") }
     var selfTest: Bool { d.bool(forKey: "selfTest") }
     var uiBubbles: Bool { d.bool(forKey: "uiBubbles") }
+    var uiLiveBubbles: Bool { d.bool(forKey: "uiLiveBubbles") }
     var uiPass: Bool { d.bool(forKey: "uiPass") }
     var uiDrawer: Bool { d.bool(forKey: "uiDrawer") }
     var labReplay: Bool { d.bool(forKey: "labReplay") }
     var uiAvatar: Bool { d.bool(forKey: "uiAvatar") }
     var uiAvatarTab: AvatarParts.Part? { d.string(forKey: "uiAvatarTab").flatMap(AvatarParts.Part.init(rawValue:)) }
     var labAvatar2: Bool { d.bool(forKey: "labAvatar2") }
+    var uiRivalry: String? { d.string(forKey: "uiRivalry") }
 }
 
 final class LabRootViewController: UIViewController, MatchTransport {
@@ -139,7 +145,7 @@ final class LabRootViewController: UIViewController, MatchTransport {
         print("GAMEROOM-CATALOG:", GameCatalog.all.map(\.id))
         if flags.selfTest {
             DispatchQueue.global().async {
-                for g in GameCatalog.all { print("GAMEROOM-SELFTEST:", g.selfTest()) }
+                for g in GameCatalog.matchGames { print("GAMEROOM-SELFTEST:", g.selfTest()) }
             }
         }
     }
@@ -164,16 +170,20 @@ final class LabRootViewController: UIViewController, MatchTransport {
             present(LabDrawerPreview())
             return
         }
-        if flags.uiPass, host == nil, let g = GameCatalog.game(id: flags.game ?? "four-in-a-row") {
-            let board = Scoreboard(lines: [.init(score: "3"), .init(score: "2")], status: nil)
-            let bubble = BubbleRenderer.content(descriptor: g.descriptor, board: board, phase: .turn(1),
-                                                iconDrawer: { g.drawIcon(in: $0, rect: $1) })
+        if flags.uiLiveBubbles, host == nil {
+            present(LabLiveBubbleGallery())
+            return
+        }
+        if flags.uiPass, host == nil, let g = GameCatalog.game(id: flags.game ?? "four-in-a-row"), g.kind == .match {
+            let bubble = BubbleRenderer.alternate(descriptor: g.descriptor, finished: false, senderName: "Player 1",
+                                                  iconDrawer: { g.drawIcon(in: $0, rect: $1) })
             present(PassScreen(text: "Pass to Player 2", image: bubble.image) {})
             return
         }
         if let id = flags.game, host == nil, handedOver == 0 {
             sharedStore.reset()
             playerStores.forEach { $0.reset() }
+            seedRivalryDemoIfNeeded(game: id)
             startNewMatch(gameID: id)
         }
     }
@@ -226,6 +236,11 @@ final class LabRootViewController: UIViewController, MatchTransport {
 
     var localPlayerID: String { players[current] }
     var conversationKey: String { "lab" }
+    /// A 1:1 chat: each player's only "remote" is the other one. Only Player 1's point of view is recorded (both
+    /// players share this device), into the Lab stores' own books (`lab.rec.`, `lab.p1.rec.`).
+    var remotePlayerIDs: [String] { ["lab-remote-\(2 - current)"] }
+    var openedMessageSenderID: String? { "lab-remote-\(2 - current)" }
+    var countsRecords: Bool { current == 0 }
     var sendTitle: String { "Pass to Player \(2 - current)" }
 
     func displayName(seat: Seat, playerID: String, isLocal: Bool) -> String { "Player \(seat + 1)" }
@@ -261,8 +276,21 @@ final class LabRootViewController: UIViewController, MatchTransport {
         host = nil
     }
 
+    /// `-uiRivalry YES` with `-game`: Player 1 starts with a history vs Player 2 (and knows Player 2's face).
+    private func seedRivalryDemoIfNeeded(game: String) {
+        #if DEBUG
+        guard flags.uiRivalry != nil else { return }
+        let saved = current
+        current = 1
+        let p2 = localProfileCode
+        current = saved
+        RecordDemo.seedLab(store.records, game: game, player2Profile: p2)   // Player 1's store (current == 0)
+        #endif
+    }
+
     func startNewMatch(gameID: String) {
         guard let game = GameCatalog.game(id: gameID) else { return }
+        if game.isLocalOnly { present(game.makePartyScreen(PartyContext(close: { [weak self] in self?.closeGame() }))); return }
         current = 0
         present(game.makeHost(.new(seed: flags.seed), transport: self, store: store, options: hostOptions))
     }
@@ -375,16 +403,14 @@ private final class LabBubbleGallery: UIViewController {
             stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
             stack.centerXAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerXAnchor),
         ])
-        for g in GameCatalog.all {
+        for g in GameCatalog.matchGames {
             let row = UIStackView()
             row.spacing = 12
             stack.addArrangedSubview(row)
             for finished in [false, true] {
-                let board = Scoreboard(lines: [.init(score: finished ? "4" : "2"), .init(score: finished ? "3" : "1")],
-                                       status: finished ? nil : "Round 2")
-                let c = BubbleRenderer.content(descriptor: g.descriptor, board: board,
-                                               phase: finished ? .finished(.win(0)) : .turn(1),
-                                               iconDrawer: { g.drawIcon(in: $0, rect: $1) })
+                // The spoiler-free template every viewer sees (each phone's live bubble: `-uiLiveBubbles YES`).
+                let c = BubbleRenderer.alternate(descriptor: g.descriptor, finished: finished, senderName: "Dana",
+                                                 iconDrawer: { g.drawIcon(in: $0, rect: $1) })
                 let iv = UIImageView(image: c.image)
                 iv.layer.cornerRadius = 18
                 iv.layer.cornerCurve = .continuous
@@ -415,6 +441,9 @@ private final class LabDrawerPreview: UIViewController {
         let bg = RoomBackgroundView()
         let drawer = GameDrawerView(games: GameCatalog.visible)
         drawer.avatarButton.addTarget(self, action: #selector(openAvatar), for: .touchUpInside)
+        #if DEBUG
+        drawer.setRivalry(Self.demoRivalry(UserDefaults.standard.string(forKey: "uiRivalry")))
+        #endif
         for v in [chat, sheet] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         for v in [bg, drawer] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; sheet.addSubview(v) }
         NSLayoutConstraint.activate([
@@ -432,4 +461,27 @@ private final class LabDrawerPreview: UIViewController {
     }
 
     @objc private func openAvatar() { present(AvatarBuilderViewController.sheet(), animated: true) }
+
+    #if DEBUG
+    /// `-uiRivalry YES | group | new | long` — sample drawer headers from a demo record book.
+    static func demoRivalry(_ kind: String?) -> DrawerRivalry? {
+        guard let kind else { return nil }
+        switch kind.lowercased() {
+        case "group":
+            return DrawerRivalry.make(book: RecordDemo.book(), chat: RecordDemo.groupChat, remotes: RecordDemo.groupRemotes)
+        case "new":
+            let book = RecordDemo.book()
+            book.reset()
+            book.notePlayers(players: ["demo-me", "demo-dana"], profiles: ["", RecordDemo.profile("Dana", seed: 0x2A7A_7A12)],
+                             local: "demo-me", chat: RecordDemo.chat, remotes: [RecordDemo.remote], senderRemote: nil,
+                             senderPlayer: nil, holdsSeat: true)
+            return DrawerRivalry.make(book: book, chat: RecordDemo.chat, remotes: [RecordDemo.remote])
+        case "long":
+            return DrawerRivalry.make(book: RecordDemo.book(friendName: "Alexandria Montgomery"), chat: RecordDemo.chat,
+                                      remotes: [RecordDemo.remote])
+        default:
+            return DrawerRivalry.make(book: RecordDemo.book(), chat: RecordDemo.chat, remotes: [RecordDemo.remote])
+        }
+    }
+    #endif
 }

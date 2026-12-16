@@ -70,6 +70,22 @@ extension Theme {
 
     public static var isDay: Bool { mode == .daylight }
 
+    /// Runs `body` drawing in look `m`, then restores any scene override (Lab galleries, tests, transcript bubbles).
+    public static func withMode<T>(_ m: ThemeMode, _ body: () -> T) -> T {
+        let saved = (sceneOverride, overrideOwner)
+        sceneOverride = m
+        defer { sceneOverride = saved.0; overrideOwner = saved.1 }
+        return body()
+    }
+
+    /// The user's chosen look, ignoring a game's Dusk-only scene override (transcript bubbles in the same process).
+    public static var userMode: ThemeMode {
+        let saved = sceneOverride
+        sceneOverride = nil
+        defer { sceneOverride = saved }
+        return mode
+    }
+
     /// "Daylight" palette (pastel, bright, Apple-like). Same token names as `Theme.Dusk`.
     public enum Day {
         public static let skyTop = UIColor(hex: 0x9FD0F5)      // top of a clear sky

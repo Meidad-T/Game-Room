@@ -23,7 +23,8 @@ showed a "ghost" icon that did nothing. It is now a real app (`com.apple.product
 - `AppHomeViewController`: room backdrop; top bar = my avatar (`AvatarButton`, opens the builder sheet) + gear
   (Settings sheet); hero "Play together in Messages"; How-to card = `AppHowToView` film + 3 synced steps
   ("Open a chat in Messages" · "Tap +, then Game Room" (First time? under More) · "Pick a game and play your turn");
-  "Open Messages" pill (`sms:`); "Your avatar" card (Edit / Create); "In the box" grid of the visible games; privacy
+  "Open Messages" pill (`sms:`); "Your avatar" card (Edit / Create); "Your record" + "Rivals" (`AppRecordsView.swift`,
+  below); "In the box" grid of the visible games; privacy
   footnote. Rebuilt in place on `Theme.didChange` (inside the window cross-fade). iPad: centered 560 pt column.
 - `AppHowToView`: 270×300 canvas, ~9 s loop — chat bubbles pop in · touch dot taps + · iOS 17-style app menu (blur,
   Camera / Photos / Stickers / Game Room / More) · tap Game Room · drawer slides up (transcript lifts above it) with
@@ -33,8 +34,15 @@ showed a "ghost" icon that did nothing. It is now a real app (`com.apple.product
   ring + check like iOS Appearance; switching cross-fades the window), Haptics switch (`Haptics.isEnabled`), About
   (version, "Private by design"). Rebuilds itself on a look change.
 
+- `AppRecordsSection` (`AppRecordsView.swift`): "Your record" glass card = Wins / Losses / Draws totals + one row per
+  game played (icon, name, record); empty state text before the first finished game. "Rivals" = up to 5 people
+  (`RecordBook.recentRivals`, merged by identical profile) with avatar, name, record. Reads `RecordBook.shared` (App
+  Group, written by Messages), rebuilds on `RecordBook.didChange`; the scene delegate calls `reloadFromStore()` on
+  foreground. Footnote adds "Your record stays on this device."
+
 ## DEBUG flags
 `-appSheet avatar|settings` (with `-uiAvatarTab hair`) · `-appHowStep 0…3` freeze the film · `-appScroll N` ·
-`-themeMode daylight` · `-avatarCode … -avatarName …`.
+`-themeMode daylight` · `-avatarCode … -avatarName …` · `-appRecords demo` (sample records + rivals from a
+separate demo book).
 Run: build the `GameRoom` scheme, `xcrun simctl install <udid> build/dd/Build/Products/Debug-iphonesimulator/GameRoom.app`,
 `xcrun simctl launch <udid> com.meidadtroper.gameroom [flags]`. Shots: `re/shots/app_*.jpg`.

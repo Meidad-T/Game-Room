@@ -29,7 +29,7 @@ enum HoopsRules: GameRules {
     static func validate(_ move: Move, by seat: Seat, in state: State) -> MoveCheck
     static func apply(_ move: Move, by seat: Seat, to state: State) -> State
     static func phase(of state: State) -> MatchPhase           // .turn(seat) or .finished(result)
-    static func scoreboard(of state: State) -> Scoreboard      // what the HUD + bubble show
+    static func scoreboard(of state: State) -> Scoreboard      // what the HUD + live bubble show (never the shared template)
     static func botMove(for seat: Seat, in state: State, rng: inout SeededRandom) -> Move
 }
 ```
@@ -78,6 +78,9 @@ final class HoopsGame: NSObject, GamePlugin {
   scoring). Phones refuse to mix rules versions and ask the friend to update.
 * Discovery is automatic: being an `NSObject` + `GamePlugin` is the registration.
 * `isHidden: true` keeps a work-in-progress game out of the iMessage picker (still in the Lab).
+* `category: .new` lists a game in the "New" section (first in the picker) while it's fresh.
+* `revealsScoresInBubble: true` (score-attack games) lets the live bubble show the friend's score and the final
+  "You win" / "You lost" without waiting for the replay. Default: spoiler-free until watched.
 
 ### 3. Stage (`GameStage<Rules>`)
 
@@ -91,6 +94,7 @@ keep important content inside `playArea`.
 | `show(_ state)` | jump to a state (no animation) |
 | `animate(move, by:, from:, to:, isReplay:, completion:)` | animate ONE move; call `completion()` once |
 | `inputEnabledChanged()` | `isInputEnabled` flipped |
+| `allowsMessagesResize(at:)` | may Messages' resize/collapse pan take a touch that began at this scene point? Default: only while input is off or from the top strip (see `GameSKView`) |
 
 Call `submit(move)` when the local player acts (only when `isInputEnabled`). The host validates,
 applies, saves it (anti-redo) and then calls your `animate`. The **same `animate` plays your friend's
@@ -122,6 +126,21 @@ next player opens it as a received message.
 
 To try it in real iMessage, run the `GameRoom` scheme on a device (or the simulator, choosing the
 Messages app), open a chat, tap **+** → **More** → **Game Room**.
+
+## Party game (one phone)
+
+For games played on one phone passed around the room (nothing sent to the chat), make a folder with a
+`final class <Name>Game: NSObject, PartyGamePlugin` and its own UIKit screens instead of rules/stage/plugin:
+- `descriptor` (`seats` = max players; `rulesVersion` unused), `makeViewController(context:)` returning your root
+  view controller, `drawIcon` (on `GameArt.duskTile`, like match games).
+- Call `context.close()` to leave (save first). The screen is a child view controller: it can present its own
+  sheets/alerts; Messages dismisses them when it collapses. Save your state yourself (the extension's
+  `UserDefaults.standard`, with an expiry) after every change and in `willMove(toParent: nil)`.
+- Support Dusk and Daylight; layouts must fit an iPhone SE in the expanded view (`-labFrame 375x667 -labTopInset 70`)
+  with the keyboard up. Views that track drags override `gestureRecognizerShouldBegin(_:)` and return `false` for
+  Messages' gestures while they own the touch (and treat `touchesCancelled` as a release).
+- No contract test runs for party games: add your own unit tests (see Tests/SpinTheBottleTests.swift) and add DEBUG
+  Lab flags so every screen can be screenshotted. Example: Shared/Games/SpinTheBottle/.
 
 ## Checklist before you call a game done
 

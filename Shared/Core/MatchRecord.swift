@@ -118,12 +118,16 @@ struct WireMatch<Move: Codable & Equatable>: Codable {
     var x: Int?                   // sender device integrity flags (see DeviceIntegrity)
     var a: [String]?              // display-only profile per seat (avatar code + name; "" = unknown). Optional:
                                   // older packets have none, older apps ignore it.
+    var c: Int?                   // display-only sender client capability (LiveBubbles.capability; nil = older app).
+                                  // Never part of replay or the fingerprint; older apps ignore it.
 }
 
 /// What a decoded packet tells us besides the moves.
 public struct PacketInfo {
     public var senderID: String?
     public var senderIntegrityFlags: Int
+    /// The sender app's client capability (`c`, 0 = an older app). Display-only (live bubbles).
+    public var senderCapability: Int = 0
 }
 
 public enum MatchCodec {
@@ -140,7 +144,8 @@ public enum MatchCodec {
             h: MatchEngine.fingerprintHash(R.self, finalState), b: senderID,
             x: DeviceIntegrity.flags == 0 ? nil : DeviceIntegrity.flags,
             a: record.profiles.contains(where: { !$0.isEmpty })
-                ? MatchRecord<R>.sanitizedProfiles(record.profiles, seats: record.players.count) : nil)
+                ? MatchRecord<R>.sanitizedProfiles(record.profiles, seats: record.players.count) : nil,
+            c: LiveBubbles.capability)
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
         let json = try enc.encode(wire)
@@ -167,7 +172,7 @@ public enum MatchCodec {
         guard MatchEngine.fingerprintHash(R.self, states[states.count - 1]) == wire.h else {
             throw MatchError.fingerprintMismatch
         }
-        return (record, states, PacketInfo(senderID: wire.b, senderIntegrityFlags: wire.x ?? 0))
+        return (record, states, PacketInfo(senderID: wire.b, senderIntegrityFlags: wire.x ?? 0, senderCapability: wire.c ?? 0))
     }
 }
 

@@ -1,78 +1,49 @@
 import UIKit
 
 /// Draws the image + captions of the message bubble (same for every game, using the game's icon art).
-/// The image is a small dusk card: the game's icon, "GAME ROOM", the game name, the score and a status pill.
-/// It must read well on its own — the friend may not have Game Room installed yet.
+/// The image is a small dusk card: the game's icon, "GAME ROOM", the game name and a neutral status pill.
+/// It must read well on its own — the friend may not have Game Room installed yet — and it is SPOILER-FREE:
+/// everyone in the chat (and notifications) sees the same template, so it never shows a score, status or winner.
+/// Each phone's live bubble (`LiveBubbleView`) shows its own "You win" / "Your turn" on top of the same art.
 enum BubbleRenderer {
     static let size = CGSize(width: 300, height: 200)
 
-    static func content(descriptor: GameDescriptor, board: Scoreboard, phase: MatchPhase,
-                        iconDrawer: @escaping (CGContext, CGRect) -> Void) -> BubbleContent {
-        let scores = board.lines.map(\.score).joined(separator: " – ")
-        let hasScores = board.lines.count >= 2 && board.lines.contains { !$0.score.isEmpty }
-        let img = image(descriptor: descriptor, scores: hasScores ? scores : nil, finished: phase.isFinished,
-                        iconDrawer: iconDrawer)
+    /// The spoiler-free bubble (template layout, and the live layout's alternate): caption = game name,
+    /// subcaption "<Name> played · Tap to watch" / "Match over · Tap to see who won", summary "Played <Game>".
+    static func alternate(descriptor: GameDescriptor, finished: Bool, senderName: String?,
+                          iconDrawer: @escaping (CGContext, CGRect) -> Void) -> BubbleContent {
+        let img = image(descriptor: descriptor, scores: nil, finished: finished, iconDrawer: iconDrawer)
         let sub: String
-        if phase.isFinished {
-            sub = hasScores ? "Final · \(scores)" : "Final"
+        if finished {
+            sub = "Match over · Tap to see who won"
+        } else if let senderName = PlayerProfile.sanitizedName(senderName) {
+            sub = "\(senderName) played · Tap to watch"
         } else {
-            sub = board.status.map { "Your move · \($0)" } ?? "Your move"
+            sub = "New turn · Tap to watch"
         }
-        return BubbleContent(image: img, caption: descriptor.name, subcaption: sub,
-                             trailingCaption: phase.isFinished ? "Rematch?" : "Tap to play",
-                             summary: phase.isFinished ? "Finished a game of \(descriptor.name)" : "Played a turn of \(descriptor.name)")
+        return BubbleContent(image: img, caption: descriptor.name, subcaption: sub, trailingCaption: nil,
+                             summary: "Played \(descriptor.name)", accessibilityLabel: "\(descriptor.name), \(sub)")
     }
 
-    static func image(descriptor: GameDescriptor, scores: String?, finished: Bool,
+    /// Older entry point, kept so existing callers compile: now always the spoiler-free `alternate` (`board` is ignored).
+    static func content(descriptor: GameDescriptor, board: Scoreboard, phase: MatchPhase,
+                        iconDrawer: @escaping (CGContext, CGRect) -> Void) -> BubbleContent {
+        alternate(descriptor: descriptor, finished: phase.isFinished, senderName: nil, iconDrawer: iconDrawer)
+    }
+
+    /// The card image. `pill` overrides the neutral "Tap to watch" / "Match over" status pill.
+    static func image(descriptor: GameDescriptor, scores: String?, finished: Bool, pill: String? = nil,
                       iconDrawer: (CGContext, CGRect) -> Void) -> UIImage {
         GameArt.image(size: size, scale: 3, opaque: true) { ctx, rect in
             let accent = UIColor(hex: descriptor.accent)
-            // Drawn in the sender's look. Dusk: sky, warm low glow, a few stars, two soft hill layers.
-            // Daylight: pastel sky, warm haze, two flat clouds, hazy blue + fresh green hills.
+            backdrop(ctx, rect)
             let day = Theme.isDay
-            if day {
-                FlatArt.sky(ctx, rect, top: Theme.Day.skyTop, mid: Theme.Day.skyMid, low: Theme.Day.skyLow)
-                FlatArt.glow(ctx, center: CGPoint(x: rect.width * 0.74, y: rect.height * 1.02), radius: rect.width * 0.75,
-                             color: Theme.Day.horizon, strength: 0.45)
-                GameArt.cloud(ctx, CGRect(x: rect.width * 0.5, y: rect.height * 0.08, width: 92, height: 28))
-                GameArt.cloud(ctx, CGRect(x: rect.width * 0.84, y: rect.height * 0.3, width: 64, height: 20), alpha: 0.75)
-                FlatArt.hills(ctx, rect, baseline: rect.height * 0.92, amplitude: rect.height * 0.11,
-                              color: Theme.Day.farHill, seed: 5, bumps: 2)
-                FlatArt.hills(ctx, rect, baseline: rect.height * 1.0, amplitude: rect.height * 0.08,
-                              color: Theme.Day.midHill, seed: 9, bumps: 2)
-            } else {
-                FlatArt.sky(ctx, rect, top: Theme.Dusk.skyTop, mid: UIColor(hex: 0x231F48), low: UIColor(hex: 0x4A3A6C))
-                FlatArt.glow(ctx, center: CGPoint(x: rect.width * 0.74, y: rect.height * 1.02), radius: rect.width * 0.75,
-                             color: Theme.Dusk.horizon, strength: 0.5)
-                FlatArt.stars(ctx, rect, count: 26, seed: 3, maxY: rect.height * 0.62)
-                FlatArt.hills(ctx, rect, baseline: rect.height * 0.92, amplitude: rect.height * 0.11,
-                              color: UIColor(hex: 0x3F3768), seed: 5, bumps: 2)
-                FlatArt.hills(ctx, rect, baseline: rect.height * 1.0, amplitude: rect.height * 0.08,
-                              color: Theme.Dusk.nearHill, seed: 9, bumps: 2)
-            }
             let ink = day ? Theme.Day.ink : UIColor.white
 
             // Icon with a soft accent halo.
             let side: CGFloat = 100
             let icon = CGRect(x: 24, y: (rect.height - side) / 2 - 4, width: side, height: side)
-            FlatArt.glow(ctx, center: CGPoint(x: icon.midX, y: icon.midY), radius: side * 0.95, color: accent, strength: day ? 0.2 : 0.28)
-            let iconPath = UIBezierPath(roundedRect: icon, cornerRadius: side * 0.23).cgPath
-            ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: day ? 3 : 4), blur: day ? 10 : 14,
-                          color: UIColor(white: 0, alpha: day ? 0.12 : 0.35).cgColor)
-            ctx.addPath(iconPath)
-            ctx.setFillColor((day ? UIColor.white : Theme.Dusk.ink).cgColor)
-            ctx.fillPath()
-            ctx.restoreGState()
-            ctx.saveGState()
-            ctx.addPath(iconPath)
-            ctx.clip()
-            iconDrawer(ctx, icon)
-            ctx.restoreGState()
-            ctx.addPath(UIBezierPath(roundedRect: icon.insetBy(dx: 0.5, dy: 0.5), cornerRadius: side * 0.23).cgPath)
-            ctx.setStrokeColor((day ? UIColor(white: 0, alpha: 0.07) : UIColor(white: 1, alpha: 0.14)).cgColor)
-            ctx.setLineWidth(1)
-            ctx.strokePath()
+            iconTile(ctx, icon, accent: accent, iconDrawer: iconDrawer)
 
             // Text column.
             let x = icon.maxX + 20, w = rect.width - x - 18
@@ -93,9 +64,9 @@ enum BubbleRenderer {
                 }
                 scoreText = s
             }
-            let pillText = finished ? "Final" : "Your move"
-            let pillLabel = Theme.label(pillText, size: 10.5, color: finished ? Theme.Dusk.ink : .white)
-            // Daylight: "Your move" = solid ink pill (white text); "Final" = gold pill (ink text).
+            let pillText = pill ?? (finished ? "Match over" : "Tap to watch")
+            let pillLabel = Theme.label(pillText, size: 10.5, color: .white)
+            // Neutral pill for every viewer. Daylight: solid ink pill (white text); Dusk: light glass.
             let pillSize = CGSize(width: pillLabel.size().width + 22, height: 24)
 
             let eyebrowH = eyebrow.size().height
@@ -114,12 +85,9 @@ enum BubbleRenderer {
                 y += scoreH
             }
             y += 10
-            let pill = CGRect(origin: CGPoint(x: x, y: y), size: pillSize)
-            let pillPath = UIBezierPath(roundedRect: pill, cornerRadius: pill.height / 2)
-            if finished {
-                (day ? Theme.Day.gold : Theme.Dusk.gold).setFill()
-                pillPath.fill()
-            } else if day {
+            let pillRect = CGRect(origin: CGPoint(x: x, y: y), size: pillSize)
+            let pillPath = UIBezierPath(roundedRect: pillRect, cornerRadius: pillRect.height / 2)
+            if day {
                 Theme.Day.ink.setFill()
                 pillPath.fill()
             } else {
@@ -130,9 +98,59 @@ enum BubbleRenderer {
                 pillPath.stroke()
             }
             let ls = pillLabel.size()
-            pillLabel.draw(at: CGPoint(x: pill.midX - ls.width / 2 + 0.7, y: pill.midY - ls.height / 2))
+            pillLabel.draw(at: CGPoint(x: pillRect.midX - ls.width / 2 + 0.7, y: pillRect.midY - ls.height / 2))
             UIGraphicsPopContext()
         }
+    }
+
+    /// The card's scenery in the current look (shared with the live bubble).
+    /// Dusk: sky, warm low glow, a few stars, two soft hill layers. Daylight: pastel sky, warm haze, two flat clouds,
+    /// hazy blue + fresh green hills.
+    static func backdrop(_ ctx: CGContext, _ rect: CGRect) {
+        if Theme.isDay {
+            FlatArt.sky(ctx, rect, top: Theme.Day.skyTop, mid: Theme.Day.skyMid, low: Theme.Day.skyLow)
+            FlatArt.glow(ctx, center: CGPoint(x: rect.width * 0.74, y: rect.height * 1.02), radius: rect.width * 0.75,
+                         color: Theme.Day.horizon, strength: 0.45)
+            GameArt.cloud(ctx, CGRect(x: rect.width * 0.5, y: rect.height * 0.08, width: 92, height: 28))
+            GameArt.cloud(ctx, CGRect(x: rect.width * 0.84, y: rect.height * 0.3, width: 64, height: 20), alpha: 0.75)
+            FlatArt.hills(ctx, rect, baseline: rect.height * 0.92, amplitude: rect.height * 0.11,
+                          color: Theme.Day.farHill, seed: 5, bumps: 2)
+            FlatArt.hills(ctx, rect, baseline: rect.height * 1.0, amplitude: rect.height * 0.08,
+                          color: Theme.Day.midHill, seed: 9, bumps: 2)
+        } else {
+            FlatArt.sky(ctx, rect, top: Theme.Dusk.skyTop, mid: UIColor(hex: 0x231F48), low: UIColor(hex: 0x4A3A6C))
+            FlatArt.glow(ctx, center: CGPoint(x: rect.width * 0.74, y: rect.height * 1.02), radius: rect.width * 0.75,
+                         color: Theme.Dusk.horizon, strength: 0.5)
+            FlatArt.stars(ctx, rect, count: 26, seed: 3, maxY: rect.height * 0.62)
+            FlatArt.hills(ctx, rect, baseline: rect.height * 0.92, amplitude: rect.height * 0.11,
+                          color: UIColor(hex: 0x3F3768), seed: 5, bumps: 2)
+            FlatArt.hills(ctx, rect, baseline: rect.height * 1.0, amplitude: rect.height * 0.08,
+                          color: Theme.Dusk.nearHill, seed: 9, bumps: 2)
+        }
+    }
+
+    /// The game's rounded icon tile with a soft accent halo, short soft shadow and hairline (shared with the live bubble).
+    static func iconTile(_ ctx: CGContext, _ icon: CGRect, accent: UIColor, iconDrawer: (CGContext, CGRect) -> Void) {
+        let day = Theme.isDay
+        let side = icon.width
+        FlatArt.glow(ctx, center: CGPoint(x: icon.midX, y: icon.midY), radius: side * 0.95, color: accent, strength: day ? 0.2 : 0.28)
+        let iconPath = UIBezierPath(roundedRect: icon, cornerRadius: side * 0.23).cgPath
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: day ? 3 : 4), blur: day ? 10 : 14,
+                      color: UIColor(white: 0, alpha: day ? 0.12 : 0.35).cgColor)
+        ctx.addPath(iconPath)
+        ctx.setFillColor((day ? UIColor.white : Theme.Dusk.ink).cgColor)
+        ctx.fillPath()
+        ctx.restoreGState()
+        ctx.saveGState()
+        ctx.addPath(iconPath)
+        ctx.clip()
+        iconDrawer(ctx, icon)
+        ctx.restoreGState()
+        ctx.addPath(UIBezierPath(roundedRect: icon.insetBy(dx: 0.5, dy: 0.5), cornerRadius: side * 0.23).cgPath)
+        ctx.setStrokeColor((day ? UIColor(white: 0, alpha: 0.07) : UIColor(white: 1, alpha: 0.14)).cgColor)
+        ctx.setLineWidth(1)
+        ctx.strokePath()
     }
 }
 
@@ -370,23 +388,56 @@ public final class GameDrawerView: UIView {
     private let name = UILabel()
     private let sub = UILabel()
     private var themeObserver: NSObjectProtocol?
+    /// The friend's face (1:1) or up to 3 faces (group), left of the toggle; empty = zero width.
+    private let faces = DrawerFacesView()
+    private var rivalry: DrawerRivalry?
+    private var defaultSubtitle = ""
 
     private func applyColors() {
         name.textColor = Theme.P.text
         sub.textColor = Theme.pick(UIColor(white: 1, alpha: 0.55), Theme.Day.ink.withAlphaComponent(0.55))
+        renderSubtitle()
     }
+
+    /// My record with the people in this chat + their faces (nil = the plain "Pick a game…" header).
+    /// Containers call it every time the drawer shows (it's reused when Messages switches chats).
+    public func setRivalry(_ r: DrawerRivalry?) {
+        rivalry = r
+        faces.set(profiles: r?.faces ?? [], group: r?.isGroup ?? false)
+        faces.isAccessibilityElement = r != nil && !(r?.faces.isEmpty ?? true)
+        faces.accessibilityLabel = r?.spoken
+        renderSubtitle()
+    }
+
+    private func renderSubtitle() {
+        let color = Theme.pick(UIColor(white: 1, alpha: 0.55), Theme.Day.ink.withAlphaComponent(0.55))
+        if let text = rivalry?.subtitle(size: 12, color: color) {
+            sub.attributedText = text
+            sub.accessibilityLabel = rivalry?.spoken
+        } else {
+            sub.attributedText = nil
+            sub.font = Theme.pro(12, .regular)
+            sub.textColor = color
+            sub.text = defaultSubtitle
+            sub.accessibilityLabel = nil
+        }
+    }
+
+    /// The subtitle as shown (tests).
+    var subtitleText: String? { sub.attributedText?.string ?? sub.text }
 
     public init(games: [AnyGame], subtitle: String = "Pick a game to play together") {
         picker = GamePickerView(games: games)
         super.init(frame: .zero)
         name.text = "Game Room"
         name.font = Theme.pro(17, .bold)
+        defaultSubtitle = subtitle
         sub.text = subtitle
         sub.font = Theme.pro(12, .regular)
         let title = UIStackView(arrangedSubviews: [name, sub])
         title.axis = .vertical
         title.spacing = 1
-        for v in [avatarButton, title, picker, toggle] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [avatarButton, title, picker, toggle, faces] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         applyColors()
         themeObserver = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.applyColors()
@@ -401,6 +452,9 @@ public final class GameDrawerView: UIView {
             title.trailingAnchor.constraint(lessThanOrEqualTo: toggle.leadingAnchor, constant: -12),
             toggle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             toggle.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            faces.trailingAnchor.constraint(equalTo: toggle.leadingAnchor, constant: -10),
+            faces.centerYAnchor.constraint(equalTo: toggle.centerYAnchor),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: faces.leadingAnchor, constant: -10),
             picker.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 6),
             picker.leadingAnchor.constraint(equalTo: leadingAnchor),
             picker.trailingAnchor.constraint(equalTo: trailingAnchor),

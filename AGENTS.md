@@ -10,6 +10,8 @@ Rules of the road:
   (`final class …: NSObject, GamePlugin`) and a `GameStage`. Do not edit Core/Engine/UI/Lab/
   MessagesExtension to add a game, and never add games to any list (discovery is automatic).
 - Prefix every type with the game name (one module for all games).
+- A party game (one phone passed around, nothing sent) = a folder with a `PartyGamePlugin` and its own UIKit
+  screens; no GameRules (see "Party game" in `docs/ADDING_A_GAME.md`; example `Shared/Games/SpinTheBottle/`).
 - Rules: inputs not outcomes; `SeededRandom` + `DetMath` only; quantized Int move fields;
   `validate` bounds everything; bump `rulesVersion` when replays would change.
 - Look: follow `docs/DESIGN.md` ("Dusk & calm": flat, layered, Apple-like motion; no glossy 3D or cartoon style).

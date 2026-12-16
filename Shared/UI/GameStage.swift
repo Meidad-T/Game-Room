@@ -89,6 +89,16 @@ open class GameStage<R: GameRules>: SKScene {
     /// `isInputEnabled` changed (show/hide aim guides, "your turn" hints...).
     open func inputEnabledChanged() {}
 
+    /// May Messages' resize / collapse pan (iOS 17+, a vertical pan anywhere on the expanded card) take a touch that
+    /// BEGAN at `point`? Scene coordinates (y up), the same space as `touch.location(in: self)`.
+    /// Default: yes while input is off (replays, waiting, results) or when it began in the top strip
+    /// (`point.y >= messagesResizeEdge`, the safe area / grabber above `playArea`); no anywhere else, so drags on the
+    /// board and the controls never collapse the game. Swipes on the HUD or the Send / Result card always reach
+    /// Messages (separate views). Override to give Messages more (e.g. your own header when `hidesHUD`).
+    open func allowsMessagesResize(at point: CGPoint) -> Bool {
+        !isInputEnabled || point.y >= messagesResizeEdge
+    }
+
     // MARK: For subclasses
 
     /// Hand a move made by the local player to the host. Ignored if input is disabled or the move is illegal.

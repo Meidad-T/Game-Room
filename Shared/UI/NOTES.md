@@ -55,12 +55,46 @@
   Game lanes still calling `UI*FeedbackGenerator` directly (CupPong, ColorContest, Darts, EightBall — 6 calls)
   should switch to the stage helpers so the switch silences them too.
 
+## Messages resize gesture (wave5/touch)
+- iOS 17+ Messages resizes/collapses an expanded app with a vertical pan that can start anywhere on the card. Apple's
+  guidance for manual touch handling: override `UIView.gestureRecognizerShouldBegin(_:)` and return NO when the app owns
+  the touch. `GameSKView` (the host's SKView) does that: foreign recognizers ask `GameStage.allowsMessagesResize(at:)`
+  with the touch's START point. Default: allow while input is off (replays, waiting, results) or from the top strip
+  (`messagesResizeEdge`, above `playArea`); block elsewhere. HUD / Send / Result card are sibling views -> always allowed.
+  Color Contest also allows its own header. DEBUG logs `GAMEROOM-TOUCH ... allow|BLOCK` to confirm on a device.
+- `isModalInPresentation` in MessagesViewController stays but does nothing for this (the card is a sheet in Messages).
+
+## Records + friend faces (records lane)
+- `RecordViews.swift`: `DrawerRivalry.make(book:chat:remotes:)` (1:1 = my record vs the friend across chats + their
+  face; group = my record in this chat + up to 3 faces; nil on a first visit) and `DrawerFacesView` (30 pt disc /
+  24 pt overlapping discs, avatar → initial → person glyph). `GameDrawerView.setRivalry(_:)` sets the faces (left of
+  the theme toggle) and the subtitle — record FIRST ("5–3 vs Dana", "7–4 in this chat", "Pick a game to play with
+  Dana") so tail truncation never cuts the numbers. Containers call it every time the drawer shows.
+- Result card eyebrow = `GameHostViewController.resultEyebrow()`: "5–3 vs Dana" (this game, this match included,
+  same one-line slot) or "Match over" (spectator / no single opponent / not counted).
+- HUD names + avatars use `session.displayProfile(for:)` (pre-filled open seat in a 1:1 chat).
+- `RecordDemo` (DEBUG) fills a separate demo book for review screens.
+
 ## Lab review flags (DEBUG)
 `-uiBubbles YES` bubble gallery · `-uiPass YES` pass screen · `-uiDrawer YES` iMessage drawer preview ·
 `-labReplay YES` per-player stores (replays like two phones) · `-uiHoldTurn/-uiHoldResult YES` keep the Send /
 result card · `-uiHoldBanner YES` keep the replay banner · `-uiWarn YES` show the warning badge ·
 `-fourHover <col>` Four in a Row hover preview · `-labFrame WxH` host in a centered WxH rect (small phones) ·
-`-labTopInset N` extra top safe area (Messages expanded header). Unit test `BubbleArtTests` writes `re/shots/bubbles_test.png`.
+`-labTopInset N` extra top safe area (Messages expanded header) · `-uiRivalry YES|group|new|long` with `-uiDrawer`:
+drawer header with rivalry data; with `-game`: Player 1 starts with a history vs Player 2 (result card eyebrow,
+pre-filled seat). Unit test `BubbleArtTests` writes `re/shots/bubbles_test.png`.
+
+## Live bubbles + spoiler-free template (FLOW lane)
+- `BubbleRenderer` = `backdrop` + `iconTile` helpers (shared with `LiveBubbleView`) + `alternate` (the spoiler-free
+  template: neutral "Tap to watch" / "Match over" pill, no score). `content(...)` is kept as a shim to `alternate`.
+- `LiveBubbleView` (`LiveBubbleView.swift`): fixed 3:2 card (`LiveBubbleRenderer.fittingSize`: width min(max, 300)),
+  states from `LiveBubbleState`; won = gold crown + "You win", lost = calm X + "You lost", draw neutral; avatar of the
+  relevant seat. Drawn in the user's look (`Theme.withMode(Theme.userMode)`).
+- Lab: `-uiLiveBubbles YES` = every state x Dusk/Daylight on light/dark chat backdrops (`Lab/LabLiveBubbles.swift`);
+  `-uiBubbles YES` now shows the spoiler-free template.
+- Settings: "Live bubbles" switch (Messages section), `LiveBubbleSettings.isEnabled`, key `gr.liveBubbles`, default on.
+- Unverified on device: tap-to-expand from a transcript bubble (handoff fallback `LiveBubbleHandoff`), compose-field
+  copy, MSSession collapsing with live layouts, notification text (`summaryText`). DEBUG logs: "GameRoom flow:".
 
 ## Constants
 HUD: chips 52 pt, radius 20, coveredHeight 92 (+34 with warning). Panel radius 28, buttons 52 pt, ~167 pt tall. Picker tile

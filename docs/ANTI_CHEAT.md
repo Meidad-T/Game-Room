@@ -18,6 +18,19 @@ github.com/donato-fiore/GameSeagull). What it does and how Game Room answers eac
 | Playing someone else's seat / forging your moves | | Turn order checked on every move; a message from someone else containing new moves for YOUR seat is rejected. |
 | Injected tweak libraries | Substrate/libhooker/ElleKit/TweakInject/Frida | `DeviceIntegrity` scans loaded images; the flag travels with the turn and the friend sees "⚠︎ Friend's device looks modified". |
 
+Local records (`RecordBook`) only count matches that opened cleanly (verified signature + full replay, no
+"Older move" / forged / errored opens, never as a spectator), each match id once. The friend-face cache is
+display-only: `GameSession.displayProfile(for:)` may show a friend's last profile on an unclaimed seat, but each
+player still stamps only their own seat into the packet. Records are per device and not shared — editing them
+fools only yourself.
+
+Party games (one phone, `PartyGamePlugin`) send nothing, so none of this applies to them; their randomness is
+for fairness at the table, not for verification.
+
 Honest limits: without a server, a fully reverse-engineered client can still play "perfect"
 inputs (aimbots) or hide from detection. What it can no longer do is *claim results its inputs
 didn't earn*, change shared conditions, or redo turns.
+
+Live bubbles and watched counts (`LiveBubbleSummary`, `MatchStore.watchedMoveCount`, the wire field `c`) are
+display-only: they never feed rules, replay, the fingerprint or `known`. A transcript bubble shows only data this
+phone verified (full replay) or produced itself, and applies the same "no new moves for my seat" rule as opening.

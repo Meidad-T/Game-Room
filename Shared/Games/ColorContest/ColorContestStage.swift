@@ -140,6 +140,11 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private enum Screen { case blank, gallery, chosen, submitting, timeUp, analysis, reveal, sealed, waiting, final }
 
     override var hidesHUD: Bool { true }
+    /// Our header plays the score bar's part: a swipe that starts on it may resize / collapse the card, like the HUD
+    /// in other games. The sheet's buttons keep their touches during a turn (default policy).
+    override func allowsMessagesResize(at point: CGPoint) -> Bool {
+        super.allowsMessagesResize(at: point) || point.y >= headerBottom
+    }
 
     private let background = SKSpriteNode()
     private let ambient = SKSpriteNode()

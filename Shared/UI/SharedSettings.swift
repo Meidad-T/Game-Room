@@ -1,20 +1,6 @@
 import UIKit
 
-/// Settings shared by the home-screen app and the Messages extension: the App Group defaults
-/// (`group.com.meidadtroper.gameroom`) when the group container exists — both processes then read the same
-/// values — otherwise this process's standard defaults (simulator builds without signing, the Lab).
-public enum SharedDefaults {
-    public static let appGroup = "group.com.meidadtroper.gameroom"
-
-    public static let store: UserDefaults = {
-        if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) != nil,
-           let group = UserDefaults(suiteName: appGroup) { return group }
-        return .standard
-    }()
-
-    /// True when `store` is the shared App Group (the app and Messages see the same settings).
-    public static var isShared: Bool { store !== UserDefaults.standard }
-}
+// `SharedDefaults` (the App Group store) lives in Shared/Core/SharedDefaults.swift.
 
 /// Every haptic in Game Room's chrome goes through here so the Settings switch silences them all.
 /// Games: use `GameStage.haptic(_:)` / `hapticNotify(_:)` / `hapticSelection()` (they route through here too).

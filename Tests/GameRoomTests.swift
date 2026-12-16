@@ -12,7 +12,7 @@ final class GameContractTests: XCTestCase {
     }
 
     func testEveryGameHonorsTheContract() {
-        for game in GameCatalog.all {
+        for game in GameCatalog.matchGames {
             let report = game.selfTest()
             print("GAMEROOM-SELFTEST:", report)
             XCTAssertTrue(report.passed, "\(report)")
@@ -98,13 +98,11 @@ final class CoreTests: XCTestCase {
 final class BubbleArtTests: XCTestCase {
     @MainActor func testBubbleRendersForEveryGame() throws {
         var images: [UIImage] = []
-        for game in GameCatalog.all {
+        for game in GameCatalog.matchGames {
             for finished in [false, true] {
-                let board = Scoreboard(lines: [.init(score: finished ? "4" : "2"), .init(score: finished ? "3" : "1")],
-                                       status: finished ? nil : "Round 2")
-                let c = BubbleRenderer.content(descriptor: game.descriptor, board: board,
-                                               phase: finished ? .finished(.win(0)) : .turn(1),
-                                               iconDrawer: { game.drawIcon(in: $0, rect: $1) })
+                // The spoiler-free template every viewer sees (live bubbles: LiveBubbleTests).
+                let c = BubbleRenderer.alternate(descriptor: game.descriptor, finished: finished, senderName: "Dana",
+                                                 iconDrawer: { game.drawIcon(in: $0, rect: $1) })
                 let img = try XCTUnwrap(c.image, game.id)
                 XCTAssertEqual(img.size, BubbleRenderer.size, game.id)
                 XCTAssertEqual(c.caption, game.descriptor.name)

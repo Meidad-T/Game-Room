@@ -115,7 +115,8 @@ final class AppHowToView: UIView {
 
     private func buildGameBubble() {
         let games = GameCatalog.visible
-        pickIndex = games.firstIndex { $0.id == "four-in-a-row" } ?? 0
+        // Same index as the film's drawer icons; never a party game (they make no bubble).
+        pickIndex = games.firstIndex { $0.id == "four-in-a-row" } ?? games.firstIndex { $0.kind == .match } ?? 0
         let w: CGFloat = 124, imgH = w / BubbleRenderer.size.width * BubbleRenderer.size.height, capH: CGFloat = 28
         gameBubble.bounds = CGRect(x: 0, y: 0, width: w, height: imgH + capH)
         gameBubble.layer.cornerRadius = 14

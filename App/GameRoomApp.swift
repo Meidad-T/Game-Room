@@ -9,6 +9,7 @@ import UIKit
 ///   -appHowStep N               freeze the how-to illustration on step N (0 chat, 1 + menu, 2 drawer, 3 sent)
 ///   -appScroll N                scroll the welcome screen down N points
 ///   -themeMode daylight         force a look for this launch; -avatarCode / -avatarName set my profile
+///   -appRecords demo            show sample records + rivals (a separate demo book, never the real one)
 @main
 final class GameRoomAppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
@@ -38,6 +39,7 @@ final class GameRoomSceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Messages may have changed the look or my avatar meanwhile (shared App Group).
         Theme.reloadStoredMode()
         ProfileStore.shared.reloadFromStore()
+        RecordBook.shared.reloadFromStore()   // records Messages counted meanwhile
     }
 }
 

@@ -3,6 +3,8 @@ import SpriteKit
 
 /// Categories shown as sections in the game picker.
 public enum GameCategory: String, CaseIterable, Codable {
+    /// Newly added games (shown first in the picker).
+    case new = "New"
     case sports = "Sports"
     case board = "Board"
     case cards = "Cards"
@@ -30,11 +32,16 @@ public struct GameDescriptor {
     public var sortKey: Int
     /// Hidden games are only listed in the Lab (work in progress).
     public var isHidden: Bool
+    /// Score-attack games where knowing the friend's score up front is part of the fun: the live bubble shows the
+    /// score (and "You win" / "You lost") without waiting for the replay to be watched. Default false = spoiler-free.
+    public var revealsScoresInBubble: Bool
 
     public init(id: String, name: String, tagline: String, category: GameCategory, seats: Int = 2,
-                rulesVersion: Int = 1, accent: UInt32, sortKey: Int = 100, isHidden: Bool = false) {
+                rulesVersion: Int = 1, accent: UInt32, sortKey: Int = 100, isHidden: Bool = false,
+                revealsScoresInBubble: Bool = false) {
         self.id = id; self.name = name; self.tagline = tagline; self.category = category; self.seats = seats
         self.rulesVersion = rulesVersion; self.accent = accent; self.sortKey = sortKey; self.isHidden = isHidden
+        self.revealsScoresInBubble = revealsScoresInBubble
     }
 }
 

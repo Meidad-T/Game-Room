@@ -5,6 +5,26 @@ import ObjectiveC
 public final class AnyGame {
     public let descriptor: GameDescriptor
     public var id: String { descriptor.id }
+    /// `.party` = a one-phone `PartyGamePlugin` (see PartyGamePlugin.swift); match games keep the default.
+    public private(set) var kind: GameKind = .match
+    /// Party games only: builds the game's screen (`makePartyScreen`).
+    private(set) var partyScreen: (@MainActor (PartyContext) -> UIViewController)?
+
+    /// A one-phone party game: no rules, bubbles or messages. `makeHost` still answers safely (the party screen,
+    /// closing through the transport) and `selfTest` returns a FAILING report, so a loop that forgot
+    /// `GameCatalog.matchGames` fails loudly in tests instead of crashing.
+    public init<P: PartyGamePlugin>(party plugin: P.Type) {
+        descriptor = P.descriptor
+        kind = .party
+        partyScreen = { P.makeViewController(context: $0) }
+        _host = { _, transport, _, _ in P.makeViewController(context: PartyContext(close: { [weak transport] in transport?.closeGame() })) }
+        _icon = { ctx, rect in P.drawIcon(in: ctx, rect: rect) }
+        _selfTest = { _ in
+            var report = SelfTestReport(gameID: P.descriptor.id)
+            report.failures = ["\(P.descriptor.id) is a party game (no GameRules): iterate GameCatalog.matchGames"]
+            return report
+        }
+    }
 
     private let _host: @MainActor (MatchLaunch, MatchTransport, MatchStore, HostOptions) -> UIViewController
     private let _icon: @MainActor (CGContext, CGRect) -> Void
@@ -23,6 +43,7 @@ public final class AnyGame {
         }
         _icon = { ctx, rect in P.drawIcon(in: ctx, rect: rect) }
         _selfTest = { config in SelfTest.run(P.Rules.self, descriptor: P.descriptor, config: config) }
+        _liveSummary = { url in try LiveBubbleSummary.verified(P.Rules.self, url: url, descriptor: P.descriptor) }
     }
 
     /// Full-screen game UI for a new or received match.
@@ -35,6 +56,14 @@ public final class AnyGame {
 
     /// Plays bot-vs-bot matches and checks the game contract (used by unit tests + Lab).
     public func selfTest(_ config: SelfTestConfig = SelfTestConfig()) -> SelfTestReport { _selfTest(config) }
+
+    /// Live bubbles: fully verifies a message URL of this game (replays every move) and summarizes its final state.
+    /// Not main-actor bound: transcript bubbles call it on a background queue. Games without rules throw.
+    private var _liveSummary: ((URL) throws -> LiveBubbleSummary)?
+    public func liveSummary(for url: URL) throws -> LiveBubbleSummary {
+        guard let f = _liveSummary else { throw MatchError.unknownGame(id) }
+        return try f(url)
+    }
 }
 
 /// How the host should open a match.

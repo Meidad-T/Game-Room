@@ -9,7 +9,8 @@ import SpriteKit
 ///  - **Direction of the whole flick.** Thumbs curve at the end of a flick; the aim uses the overall stroke.
 ///  - **Fires early.** Once the finger has clearly flicked (`autoReleaseDistance`), the throw happens without
 ///    waiting for lift-off — it feels instant, and it beats Messages' own swipe gesture.
-///  - **Survives stolen touches.** In expanded mode Messages may cancel our touches to run its own sheet gesture.
+///  - **Survives stolen touches.** In expanded mode Messages may cancel our touches to run its own sheet gesture
+///    (much rarer since `GameSKView` refuses Messages' resize pan while the stage owns the touch, but keep the fallback).
 ///    `cancel` still returns the flick if the finger was clearly flicking at that moment.
 ///
 /// Usage in a stage (scene coordinates, y up):

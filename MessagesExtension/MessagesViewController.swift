@@ -18,6 +18,10 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
     private var avatarPending = false
     /// We expanded only for the builder: collapse back to the drawer when it closes.
     private var expandedForAvatar = false
+    /// Transcript style (a live bubble in the chat): the bubble this instance draws. Never a game or the picker.
+    private var transcript: TranscriptBubbleController?
+    /// Last opened bubble URL (willBecomeActive + didSelect can both deliver the same tap).
+    private var lastOpen: (url: String, at: Date)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -30,6 +34,15 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     override func willBecomeActive(with conversation: MSConversation) {
         super.willBecomeActive(with: conversation)
+        flowLog("willBecomeActive", conversation.selectedMessage, conversation)
+        // A live bubble in the transcript: draw it, nothing else (no game, no picker, no profile reload storm).
+        if presentationStyle == .transcript {
+            background.removeFromSuperview()
+            transcript = transcript ?? TranscriptBubbleController(owner: self)
+            transcript?.show(conversation.selectedMessage, conversation: conversation)
+            return
+        }
+        LiveBubbleDarwin.startBroadcasting()
         // The home-screen app may have changed the look or my avatar since we last ran (shared App Group).
         Theme.reloadStoredMode()
         ProfileStore.shared.reloadFromStore()
@@ -40,6 +53,10 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         if let message = conversation.selectedMessage, message.url != nil {
             selectedHandled = true
             open(message)
+        } else if let handoff = LiveBubbleHandoff.take() {
+            // Expanded from a live bubble without a selected message (fallback): open that bubble's match.
+            selectedHandled = true
+            open(url: handoff.url, message: nil, handoffPending: handoff.isPending)
         } else {
             showPicker()
         }
@@ -47,6 +64,7 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     override func didSelect(_ message: MSMessage, conversation: MSConversation) {
         super.didSelect(message, conversation: conversation)
+        flowLog("didSelect", message, conversation)
         selectedHandled = true
         open(message)
     }
@@ -57,6 +75,8 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
             expandedForAvatar = false
             dismiss(animated: false)
         }
+        // A party game's own sheet (Players) must not float over the drawer.
+        if presentationStyle == .compact, host != nil, presentedViewController != nil { dismiss(animated: false) }
         if presentationStyle == .compact, host != nil { showPicker() }
     }
 
@@ -73,19 +93,39 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
             // Messages expanded us for a tapped bubble without telling us first: open that match.
             selectedHandled = true
             open(message)
+        } else if presentationStyle == .expanded, host == nil, let handoff = LiveBubbleHandoff.take() {
+            selectedHandled = true
+            open(url: handoff.url, message: nil, handoffPending: handoff.isPending)
         }
     }
 
     override func didStartSending(_ message: MSMessage, conversation: MSConversation) {
         super.didStartSending(message, conversation: conversation)
+        flowLog("didStartSending", message, conversation)
         // Only now is the turn really out: clear the unsent-turn lock for this match.
         if let url = message.url { MatchStore.shared.confirmSent(url) }
+    }
+
+    override func didCancelSending(_ message: MSMessage, conversation: MSConversation) {
+        super.didCancelSending(message, conversation: conversation)
+        flowLog("didCancelSending", message, conversation)
+    }
+
+    override func willResignActive(with conversation: MSConversation) {
+        super.willResignActive(with: conversation)
+        flowLog("willResignActive", conversation.selectedMessage, conversation)
+    }
+
+    /// Live bubbles have one fixed 3:2 size for every state (Messages can't be asked to re-measure later).
+    override func contentSizeThatFits(_ size: CGSize) -> CGSize {
+        presentationStyle == .transcript ? LiveBubbleRenderer.fittingSize(size) : super.contentSizeThatFits(size)
     }
 
     // MARK: Screens
 
     private func showPicker() {
         removeHost()
+        defer { refreshDrawerRivalry() }
         errorView?.removeFromSuperview(); errorView = nil
         isModalInPresentation = false
         guard picker == nil else { return }
@@ -104,6 +144,13 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         ])
         picker = p
         header = drawer
+    }
+
+    /// Drawer header: my record with the people in this chat + their faces. Runs every time the drawer shows,
+    /// also when it's reused after Messages switched chats.
+    private func refreshDrawerRivalry() {
+        (header as? GameDrawerView)?.setRivalry(DrawerRivalry.make(book: MatchStore.shared.records, chat: chatKey,
+                                                                   remotes: remotePlayerIDs))
     }
 
     @objc private func openAvatarBuilder() {
@@ -142,6 +189,7 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
     }
 
     private func pick(_ game: AnyGame) {
+        if game.isLocalOnly { launch(game, .new()); return }   // party game: one phone, no turns to resume
         // An unsent turn of this game in this chat must be finished first (no rerolling a bad turn).
         if let p = MatchStore.shared.unsentTurn(game: game.id, conversation: conversationKey) {
             launch(game, .resume(p))
@@ -152,12 +200,20 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     private func open(_ message: MSMessage) {
         guard let url = message.url else { return }
-        guard let id = MatchPacket.gameID(in: url), let game = GameCatalog.game(id: id) else {
+        open(url: url, message: message)
+    }
+
+    private func open(url: URL, message: MSMessage?, handoffPending: Bool = false) {
+        guard let id = MatchPacket.gameID(in: url), let game = GameCatalog.game(id: id), game.kind == .match else {
             showError("This game needs a newer version of Game Room.")
             return
         }
-        if let s = message.session, let matchID = matchID(url) { sessions[matchID] = s }
-        launch(game, .open(url))
+        LiveBubbleHandoff.clear()
+        if host != nil, let last = lastOpen, last.url == url.absoluteString, Date().timeIntervalSince(last.at) < 2 { return }
+        lastOpen = (url.absoluteString, Date())
+        if let s = message?.session, let matchID = matchID(url) { sessions[matchID] = s }
+        openedMessageSenderID = message.flatMap { remoteSenderID(of: $0) }
+        launch(game, flowLaunch(for: message, url: url, handoffPending: handoffPending))
     }
 
     private func launch(_ game: AnyGame, _ launch: MatchLaunch) {
@@ -174,7 +230,8 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         isModalInPresentation = true
         removePicker()
         removeHost()
-        let vc = game.makeHost(launch, transport: self)
+        let vc = game.isLocalOnly ? game.makePartyScreen(PartyContext(close: { [weak self] in self?.closeGame() }))
+                                  : game.makeHost(launch, transport: self)
         addChild(vc)
         vc.view.frame = view.bounds
         vc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -215,7 +272,22 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
     // MARK: MatchTransport
 
     var localPlayerID: String { activeConversation?.localParticipantIdentifier.uuidString ?? "local" }
-    var conversationKey: String { localPlayerID }
+    /// One key per chat. (The local participant id is the same in EVERY chat on a device, so keying unsent turns
+    /// by it resumed — and sent — chat A's unsent turn in chat B.) Old pending turns saved under the old key just
+    /// stop matching in the picker; tapping their bubble still restores them (`GameSession` finds them by match id).
+    var conversationKey: String { chatKey }
+    /// Hash of my id + this chat's sorted remote ids (stable on this device, separates 1:1 and group chats).
+    var chatKey: String { RecordBook.chatKey(local: localPlayerID, remotes: remotePlayerIDs) }
+    /// This device's ids for the others in the chat — per contact, the same in a 1:1 chat and in a group.
+    var remotePlayerIDs: [String] { activeConversation?.remoteParticipantIdentifiers.map(\.uuidString) ?? [] }
+    /// Who sent the bubble being opened (remote id; nil when it's mine). Set in `open(_:)`.
+    private(set) var openedMessageSenderID: String?
+
+    private func remoteSenderID(of message: MSMessage) -> String? {
+        let id = message.senderParticipantIdentifier.uuidString
+        return id == localPlayerID || !remotePlayerIDs.contains(id) ? nil : id
+    }
+
     var sendTitle: String { "Send" }
 
     func displayName(seat: Seat, playerID: String, isLocal: Bool) -> String { isLocal ? "You" : "Friend" }
@@ -231,8 +303,9 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         layout.trailingCaption = turn.bubble.trailingCaption
         let message = MSMessage(session: session)
         message.url = turn.url
-        message.layout = layout
+        message.layout = flowLayout(layout, for: turn)
         message.summaryText = turn.bubble.summary
+        message.accessibilityLabel = turn.bubble.accessibilityLabel
         conversation.insert(message) { error in
             if let error { NSLog("GameRoom insert failed: \(error)") }
         }
@@ -242,7 +315,7 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
     func closeGame() { requestPresentationStyle(.compact) }
 
     func startNewMatch(gameID: String) {
-        guard let game = GameCatalog.game(id: gameID) else { return }
+        guard let game = GameCatalog.game(id: gameID), game.kind == .match else { return }
         present(game, .new())
     }
 }

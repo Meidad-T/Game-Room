@@ -220,3 +220,11 @@ No rules / physics / Move / rulesVersion / test changes. DONE:
 - Verified: aim / shoot (touch path submits `Move(dx: -792, dy: 9969, p: 771, s: -70)`) / place / eight / popups /
   `-eight-ballLayout imsg` / autoplay; tests pass. Shots: re/shots/eightball_dusk.jpg (before: eb_before_*.jpg).
 - Next ideas: potted ball flying into its tray slot; sounds.
+
+## Wave 5 — iMessage collapse fix (no control changes)
+- Dragging the power bar DOWN collapsed the expanded card (Messages' iOS 17 resize pan). Fixed in the shared host:
+  `GameSKView.gestureRecognizerShouldBegin` refuses Messages' pan for touches that start below the top strip while it's
+  our turn (`GameStage.allowsMessagesResize(at:)` default). Power / FINE / spin / table / ball-in-hand drags keep their
+  touch; swiping from the top strip, the HUD or the Messages grabber still minimizes. `touchesCancelled` safety stays.
+- Needs a device check (Lab has no Messages): look for `GAMEROOM-TOUCH ... BLOCK` in the console while pulling power.
+  Fallback if it ever doesn't hold: power slides UP + FINE nudge buttons (plan in the wave-5 controls report).

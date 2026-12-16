@@ -1,7 +1,7 @@
 import UIKit
 
-/// The home-screen app's only screen: welcome + how to start a game in Messages (animated), my avatar, the games
-/// in the pack, Settings (gear, top right). Rebuilt in place when the look changes (inside the window cross-fade).
+/// The home-screen app's only screen: welcome + how to start a game in Messages (animated), my avatar, my record
+/// + rivals, the games in the pack, Settings (gear, top right). Rebuilt in place when the look changes (inside the window cross-fade).
 final class AppHomeViewController: UIViewController {
     private let background = RoomBackgroundView()
     private let scroll = UIScrollView()
@@ -181,6 +181,11 @@ final class AppHomeViewController: UIViewController {
         stack.addArrangedSubview(card)
         stack.setCustomSpacing(30, after: card)
 
+        // My record + rivals (RecordBook, written by Messages; refreshes itself)
+        let records = AppRecordsSection()
+        stack.addArrangedSubview(records)
+        stack.setCustomSpacing(30, after: records)
+
         // Games in the pack
         let gamesHeader = AppUI.eyebrow("In the box")
         stack.addArrangedSubview(gamesHeader)
@@ -189,7 +194,7 @@ final class AppHomeViewController: UIViewController {
         stack.setCustomSpacing(22, after: stack.arrangedSubviews.last!)
 
         let foot = UILabel()
-        foot.text = "No accounts, no servers. Your avatar and name travel only inside the games you send."
+        foot.text = "No accounts, no servers. Your avatar and name travel only inside the games you send. Your record stays on this device."
         foot.numberOfLines = 0
         foot.textAlignment = .center
         foot.font = Theme.pro(12, .regular)

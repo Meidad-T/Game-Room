@@ -1,6 +1,6 @@
 import UIKit
 
-/// Settings sheet: Look (Dusk / Daylight, picked from two little previews), Haptics, About.
+/// Settings sheet: Look (Dusk / Daylight, picked from two little previews), Haptics, Live bubbles, About.
 /// The look and haptics live in `SharedDefaults`, so Game Room in Messages follows them.
 /// Rebuilds itself when the look changes (it's the one place you change it from here).
 final class AppSettingsViewController: UIViewController {
@@ -110,6 +110,18 @@ final class AppSettingsViewController: UIViewController {
         let feel = card(rows: [row(symbol: "hand.tap.fill", tint: Theme.pick(Theme.Dusk.coral, Theme.Day.coral),
                                    title: "Haptics", detail: "Taps, throws and wins you can feel", accessory: hapticsSwitch)])
         add(feel, gap: 28, to: s)
+
+        // Messages
+        add(AppUI.eyebrow("Messages"), gap: 10, to: s)
+        let liveSwitch = UISwitch()
+        liveSwitch.isOn = LiveBubbleSettings.isEnabled
+        liveSwitch.onTintColor = hapticsSwitch.onTintColor
+        liveSwitch.addTarget(self, action: #selector(liveBubblesChanged(_:)), for: .valueChanged)
+        liveSwitch.accessibilityLabel = "Live bubbles"
+        let messages = card(rows: [row(symbol: "bubble.left.fill", tint: Theme.pick(UIColor(hex: 0x8E8CF0), UIColor(hex: 0x7C7FE8)),
+                                       title: "Live bubbles", detail: "Each phone shows its own result — You win / You lost",
+                                       accessory: liveSwitch)])
+        add(messages, gap: 28, to: s)
 
         // About
         add(AppUI.eyebrow("About"), gap: 10, to: s)
@@ -236,6 +248,11 @@ final class AppSettingsViewController: UIViewController {
 
     @objc private func hapticsChanged(_ s: UISwitch) {
         Haptics.isEnabled = s.isOn
+        Haptics.impact(.light)
+    }
+
+    @objc private func liveBubblesChanged(_ s: UISwitch) {
+        LiveBubbleSettings.isEnabled = s.isOn
         Haptics.impact(.light)
     }
 

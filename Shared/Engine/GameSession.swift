@@ -5,8 +5,17 @@ import UIKit
 public protocol MatchTransport: AnyObject {
     /// Stable id of the local player in this conversation (MSConversation.localParticipantIdentifier).
     var localPlayerID: String { get }
-    /// Identifies the conversation, used to find unsent turns.
+    /// Identifies the conversation (one key per chat), used to find unsent turns.
     var conversationKey: String { get }
+    /// Identifies the chat for records and the friend cache. Default: `conversationKey`.
+    var chatKey: String { get }
+    /// This device's ids for the other people in the chat (`remoteParticipantIdentifiers`). Default: [] (unknown).
+    var remotePlayerIDs: [String] { get }
+    /// Remote id of whoever sent the message being opened (`senderParticipantIdentifier`). Default: nil (me / unknown).
+    var openedMessageSenderID: String? { get }
+    /// Whether finished matches count toward this device's record and teach the friend cache. Default: true
+    /// (the Lab: Player 1 only — both players share one device).
+    var countsRecords: Bool { get }
     /// Label for a player in the HUD ("You", "Friend", "Player 2"...).
     func displayName(seat: Seat, playerID: String, isLocal: Bool) -> String
     /// Title of the hand-over button ("Send", "Pass to Player 2").
@@ -34,6 +43,8 @@ public struct OutgoingTurn {
     public let moveCount: Int
     public let isFinished: Bool
     public let bubble: BubbleContent
+    /// The sender's own live-bubble summary of this packet (also cached in the MatchStore by tag).
+    public var summary: LiveBubbleSummary? = nil
 }
 
 /// Text + art for the message bubble.
@@ -43,6 +54,8 @@ public struct BubbleContent {
     public var subcaption: String?
     public var trailingCaption: String?
     public var summary: String
+    /// `MSMessage.accessibilityLabel` (shared with every viewer: spoiler-free).
+    public var accessibilityLabel: String? = nil
 }
 
 /// Why a match is read-only on this device.
@@ -128,10 +141,17 @@ final class GameSession<R: GameRules> {
             let record = decoded.record
             let n = record.moves.count
             let local = transport.localPlayerID
+            // Our unsent turn vs. this record: may advance `known` over our own verified moves, or catch a forgery.
+            if Self.pendingContradicts(record, local: local, descriptor: descriptor, store: store) {
+                return GameSession(descriptor: descriptor, transport: transport, store: store, record: record,
+                                   states: decoded.states, baseCount: n, replayFrom: n, problem: .error(.forgedSeat))
+            }
             let known = store.knownMoveCount(match: record.matchID)
 
-            // Someone else's message must never contain new moves for OUR seat.
-            if let mySeat = record.players.firstIndex(of: local), decoded.info.senderID != local, known > 0, known < n {
+            // Someone else's message must never contain new moves for OUR seat. The packet's sender id is forgeable,
+            // so Messages' own sender (a remote participant) also counts as "someone else", whatever the packet says.
+            let fromSomeoneElse = decoded.info.senderID != local || transport.openedMessageSenderID != nil
+            if let mySeat = record.players.firstIndex(of: local), fromSomeoneElse, known > 0, known < n {
                 if record.moves[known..<n].contains(where: { $0.s == mySeat }) {
                     return GameSession(descriptor: descriptor, transport: transport, store: store, record: record,
                                        states: decoded.states, baseCount: n, replayFrom: n, problem: .error(.forgedSeat))
@@ -145,6 +165,7 @@ final class GameSession<R: GameRules> {
                    mine.record.moves.count >= n,
                    mine.record.moves.prefix(n).map({ R.wireCompacted($0.m) }) == record.moves.map({ R.wireCompacted($0.m) }) {
                     store.noteSeen(match: record.matchID, moveCount: n)
+                    Self.noteVerifiedOpen(url, decoded, local: local, store: store, watched: n)
                     return GameSession(descriptor: descriptor, transport: transport, store: store, record: mine.record,
                                        states: mine.states, baseCount: n, replayFrom: mine.states.count - 1, problem: nil)
                 } else if p.baseCount < n {
@@ -159,13 +180,14 @@ final class GameSession<R: GameRules> {
 
             store.noteSeen(match: record.matchID, moveCount: n)
             // Replay what we haven't watched yet (capped so long turns don't drag on).
-            let from = min(n, max(known, n - 16))
+            let from = Self.replayStart(record, store: store, known: known, local: local)
             let s = GameSession(descriptor: descriptor, transport: transport, store: store, record: record,
                                 states: decoded.states, baseCount: n, replayFrom: from, problem: nil)
+            Self.noteVerifiedOpen(url, decoded, local: local, store: store)
             s.senderLooksModified = decoded.info.senderIntegrityFlags != 0 && decoded.info.senderID != local
-            if case .finished(let result) = s.phase {
-                store.recordFinish(game: descriptor.id, match: record.matchID, result: result, localSeat: s.localSeat)
-            }
+            s.noteFriends(packetSender: decoded.info.senderID)
+            // A friend's final move counts toward records once it has been watched (`noteWatchedAll`), not here:
+            // the drawer / Records header would reveal the winner before the opening replay.
             return s
         }
     }
@@ -225,19 +247,26 @@ final class GameSession<R: GameRules> {
     func outgoingTurn(names: [String], iconDrawer: @escaping (CGContext, CGRect) -> Void) -> OutgoingTurn? {
         if hasUnsentMoves, let seat = localSeat { stampLocalProfile(seat) }
         guard let url = try? MatchCodec.encode(record, finalState: current, senderID: transport.localPlayerID, compactBefore: baseCount) else { return nil }
-        let board = R.scoreboard(of: current)
-        let bubble = BubbleRenderer.content(descriptor: descriptor, board: board, phase: phase, iconDrawer: iconDrawer)
-        return OutgoingTurn(url: url, gameID: descriptor.id, matchID: record.matchID, moveCount: record.moves.count,
-                            isFinished: phase.isFinished, bubble: bubble)
+        // Spoiler-free: every viewer (and notifications) sees this; each phone's live bubble shows its own result.
+        let bubble = BubbleRenderer.alternate(descriptor: descriptor, finished: phase.isFinished,
+                                              senderName: PlayerProfile(wire: transport.localProfileCode).name,
+                                              iconDrawer: iconDrawer)
+        var turn = OutgoingTurn(url: url, gameID: descriptor.id, matchID: record.matchID, moveCount: record.moves.count,
+                                isFinished: phase.isFinished, bubble: bubble)
+        turn.summary = cacheOwnSummary(url)
+        return turn
     }
 
     /// Call once the turn has been handed to the conversation.
     /// The pending turn stays saved until the container confirms the message really went out
     /// (`MatchStore.confirmSent`), so deleting it from the compose field doesn't lose (or re-roll) the turn.
     func markDelivered() {
+        // These moves were seen live on this phone: opening my own bubble never replays them (replay-bug.md).
+        store.noteSeen(match: record.matchID, moveCount: record.moves.count)
+        store.noteWatched(match: record.matchID, moveCount: record.moves.count)
         baseCount = record.moves.count
         if case .finished(let result) = phase {
-            store.recordFinish(game: descriptor.id, match: record.matchID, result: result, localSeat: localSeat)
+            countFinish(result)
         }
     }
 

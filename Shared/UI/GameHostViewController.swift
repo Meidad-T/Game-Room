@@ -21,7 +21,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
     private let session: GameSession<R>
     private let transport: MatchTransport
     private let options: HostOptions
-    private let skView = SKView()
+    private let skView = GameSKView()
     private let stage: GameStage<R>
     private let hud = ScoreHUDView()
     private let banner = ReplayBanner()
@@ -53,6 +53,8 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
         skView.preferredFramesPerSecond = 120
         skView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(skView)
+        // In-game drags keep their touch: Messages' resize pan only gets it if the stage allows (see GameSKView).
+        skView.allowsForeignGesture = { [weak self] p in self?.stage.allowsMessagesResize(fromViewPoint: p) ?? true }
 
         hud.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(hud)
@@ -87,7 +89,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
             let id = seat < session.record.players.count ? session.record.players[seat] : ""
             let isLocal = seat == session.localSeat
             // A friend's chosen Game Room name beats the generic label ("Friend"); we stay "You".
-            if !isLocal, let name = PlayerProfile(wire: session.profile(for: seat)).name { return name }
+            if !isLocal, let name = PlayerProfile(wire: session.displayProfile(for: seat)).name { return name }
             return transport.displayName(seat: seat, playerID: id, isLocal: isLocal)
         }
         hud.configure(names: names, localSeat: session.localSeat,
@@ -130,7 +132,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
     /// A seat's circular avatar (their Game Room profile), nil if they have none.
     private func avatarImage(seat: Seat, diameter: CGFloat) -> UIImage? {
         guard seat >= 0, seat < P.descriptor.seats, diameter > 0 else { return nil }
-        return AvatarRenderer.image(code: session.profile(for: seat), diameter: diameter)
+        return AvatarRenderer.image(code: session.displayProfile(for: seat), diameter: diameter)
     }
 
     // MARK: Flow
@@ -145,6 +147,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
             showBanner()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.replay(index: from) }
         } else {
+            session.noteWatchedAll()   // nothing to replay: this phone has seen every move
             settle()
         }
     }
@@ -161,6 +164,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
         guard index < session.states.count - 1 else {
             stage.speed = 1
             hideBanner()
+            session.noteWatchedAll()   // replay finished (or skipped): the bubble may show the result now
             settle()
             return
         }
@@ -236,11 +240,11 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
             let (title, style) = resultTitle(result)
             let (score, items) = scoreLine()
             if session.hasUnsentMoves && !delivered {
-                showPanel(title, score, style: style, eyebrow: "Match over", scores: items,
+                showPanel(title, score, style: style, eyebrow: resultEyebrow(), scores: items,
                           primary: (transport.sendTitle, deliver))
                 autoSendIfNeeded()
             } else {
-                showPanel(title, score, style: style, eyebrow: "Match over", scores: items, primary: ("Rematch", rematch),
+                showPanel(title, score, style: style, eyebrow: resultEyebrow(), scores: items, primary: ("Rematch", rematch),
                           secondary: ("Close", close))
             }
             celebrateIfWon(result)
@@ -278,6 +282,13 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
             if session.localSeat == nil { return ("\(names[s]) wins", .normal) }
             return ("\(names[s]) wins", .lose)
         }
+    }
+
+    /// Result card eyebrow: my record in this game against this opponent, this match included ("5–3 vs Dana"),
+    /// in the same one-line slot (the card doesn't grow). Spectators / no opponent / not counted: "Match over".
+    private func resultEyebrow() -> String {
+        guard let line = session.recordLine(), line.opponentSeat < names.count else { return "Match over" }
+        return "\(line.record.short) vs \(names[line.opponentSeat])"
     }
 
     /// Plain fallback (status) or per-seat score items for the card's seat-colored score line.
