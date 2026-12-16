@@ -10,8 +10,11 @@ enum TimeTapArt {
     static let redSideLight = UIColor(hex: 0xC81F30)
     static let redSideDark = UIColor(hex: 0x8C1222)
     static let redLabel = UIColor(hex: 0xC41A2B)
-    /// Digit colors on the dark display.
+    /// Digit colors on the dark display: the TARGET is marquee gold (`amber`), the running clock a cool white, so the
+    /// two numbers never read as the same thing.
     static let amber = UIColor(hex: 0xFFC25A)
+    static let clock = UIColor(hex: 0xF2F4FF)
+    static let go = UIColor(hex: 0x7FE3AE)
     static let early = UIColor(hex: 0x7CC6FF)
     static let late = UIColor(hex: 0xFF8A6B)
     static let perfect = UIColor(hex: 0xFFD27A)
@@ -362,6 +365,8 @@ final class TimeTapSevenSeg: SKNode {
     private let dotAfter: Int?
     private(set) var totalWidth: CGFloat = 0
     var litColor: UIColor = TimeTapArt.amber { didSet { recolor() } }
+    /// Hide the ghost segments of blank leading slots (the target: "9.83" stays clean and centered).
+    var hidesBlankLead = false { didSet { recolor() } }
     private var lit: [[Bool]] = []
 
     init(slots: Int, height h: CGFloat, dotAfter: Int?) {
@@ -473,11 +478,13 @@ final class TimeTapSevenSeg: SKNode {
     }
 
     private func recolor() {
+        var leading = hidesBlankLead
         for i in 0..<segs.count {
+            if leading, lit[i].contains(true) { leading = false }
             for k in 0..<7 {
                 let s = segs[i][k]
                 s.color = lit[i][k] ? litColor : UIColor.white
-                s.alpha = lit[i][k] ? 1 : 0.06
+                s.alpha = lit[i][k] ? 1 : (leading ? 0 : 0.06)
             }
         }
         dot.color = litColor

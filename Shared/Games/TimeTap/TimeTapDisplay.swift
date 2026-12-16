@@ -1,30 +1,70 @@
 import SpriteKit
 import UIKit
 
-/// The game-show display above the button: a marquee frame with warm bulbs around a dark inset screen.
-/// Words are SF Pro labels; numbers are the glowing 7-segment digits (`TimeTapSevenSeg`).
+/// The game-show display above the button: a marquee frame with warm bulbs around a dark inset screen in two tiers:
+/// - top "STOP AT": the round's target in big gold 7-segment digits (shown whenever a round is on screen);
+/// - bottom "TIME": the clock (cool white digits), "READY?", the 3·2·1 countdown, "GO!" and the result line.
+/// The auto intro first uses the whole screen ("STOP THE TIMER AT", the target pops in big at the center), then the
+/// target glides up into its tier (`introSettle`). Words are SF Pro labels; numbers are `TimeTapSevenSeg` digits.
 final class TimeTapDisplay: SKNode {
+    /// The target digits are built at the intro pop size and shown at 1 / popScale in their tier (crisp both ways).
+    static let popScale: CGFloat = 1.4
+
+    static func margin(width w: CGFloat) -> CGFloat { max(12, min(16, w * 0.045)) }
+    static func targetHeight(clock hc: CGFloat) -> CGFloat { max(40, (hc * 0.78).rounded()) }
+    /// Display height for a width and a clock digit height: top tier (target) + bottom tier (clock + result) + frame.
+    static func height(width w: CGFloat, clockHeight hc: CGFloat) -> CGFloat {
+        targetHeight(clock: hc) + 34 + hc + 60 + 2 * margin(width: w)
+    }
+
     let size: CGSize
+    let clockHeight: CGFloat
+    let targetHeight: CGFloat
+    // Top tier ("STOP AT").
+    let targetCaption = SKLabelNode()
+    let target: TimeTapSevenSeg
+    private let targetUnit = SKLabelNode()
+    private let tierGlow = SKSpriteNode()
+    private let divider = SKSpriteNode()
+    // Bottom tier ("TIME").
     let caption = SKLabelNode()
     let corner = SKLabelNode()
     let sub = SKLabelNode()
-    let sub2 = SKLabelNode()
     let unit = SKLabelNode()
     let digits: TimeTapSevenSeg
     let bigDigit: TimeTapSevenSeg
     let word = SKLabelNode()
+    // Intro (whole screen).
+    let headline = SKLabelNode()
+    let introLine = SKLabelNode()
+    let introLine2 = SKLabelNode()
+
     private var bulbs: [SKSpriteNode] = []
     private let screenRect: CGRect
+    private let targetHome: CGPoint
+    private let targetPop: CGPoint
+    private let headlineY: CGFloat
+    /// What `unit` currently shows (the running clock calls `setTime` every frame; labels re-rasterize on every set).
+    private var unitKey: String?
 
-    init(size: CGSize) {
-        self.size = size
-        let m = max(12, min(16, size.width * 0.045))
-        screenRect = CGRect(x: -size.width / 2 + m, y: -size.height / 2 + m, width: size.width - m * 2, height: size.height - m * 2)
-        let sh = screenRect.height
-        digits = TimeTapSevenSeg(slots: 4, height: min(sh * 0.36, screenRect.width * 0.19), dotAfter: 1)
-        bigDigit = TimeTapSevenSeg(slots: 1, height: sh * 0.46, dotAfter: nil)
+    init(width w: CGFloat, clockHeight hc: CGFloat) {
+        let m = Self.margin(width: w)
+        let h = Self.height(width: w, clockHeight: hc)
+        size = CGSize(width: w, height: h)
+        clockHeight = hc
+        let ht = Self.targetHeight(clock: hc), hBig = ht * Self.popScale
+        targetHeight = ht
+        let screen = CGRect(x: -w / 2 + m, y: -h / 2 + m, width: w - m * 2, height: h - m * 2)
+        screenRect = screen
+        digits = TimeTapSevenSeg(slots: 4, height: hc, dotAfter: 1)
+        bigDigit = TimeTapSevenSeg(slots: 1, height: hc * 1.04, dotAfter: nil)
+        target = TimeTapSevenSeg(slots: 4, height: hBig, dotAfter: 1)
+        let top = screen.maxY, tierH = ht + 34
+        targetHome = CGPoint(x: -ht * 0.14, y: top - 25 - ht / 2)
+        targetPop = CGPoint(x: -hBig * 0.14, y: screen.midY - 2)
+        headlineY = top - 26
         super.init()
-        let frame = SKSpriteNode(texture: Self.frameTexture(size: size, screen: screenRect))
+        let frame = SKSpriteNode(texture: Self.frameTexture(size: size, screen: screen))
         frame.size = size
         addChild(frame)
         // Bulbs along the frame band.
@@ -50,29 +90,62 @@ final class TimeTapDisplay: SKNode {
             addChild(b)
             bulbs.append(b)
         }
-        for l in [caption, corner, sub, sub2, unit, word] {
+        // Top tier: a soft gold wash behind the target + a hairline under it.
+        let gw = screen.width * 0.86
+        tierGlow.texture = GameArt.texture("timetap-tierglow-\(Int(gw))", size: CGSize(width: gw, height: gw)) { ctx, r in
+            FlatArt.glow(ctx, center: CGPoint(x: r.midX, y: r.midY), radius: r.width / 2, color: TimeTapArt.amber, strength: 0.16)
+        }
+        tierGlow.size = CGSize(width: gw, height: tierH * 1.1)
+        tierGlow.position = CGPoint(x: 0, y: top - tierH / 2)
+        tierGlow.zPosition = 1.5
+        addChild(tierGlow)
+        divider.color = UIColor(white: 1, alpha: 0.12)
+        divider.size = CGSize(width: screen.width - 28, height: 1)
+        divider.position = CGPoint(x: 0, y: top - tierH)
+        divider.zPosition = 2
+        addChild(divider)
+        for l in [targetCaption, caption, corner, sub, unit, word, headline, introLine, introLine2] {
             l.fontName = Theme.skFontName(.bold)
             l.verticalAlignmentMode = .center
             l.zPosition = 3
             addChild(l)
         }
-        let top = screenRect.maxY - 15
+        targetCaption.horizontalAlignmentMode = .left
+        targetCaption.position = CGPoint(x: screen.minX + 14, y: top - 15)
+        targetCaption.attributedText = Self.small("Stop at", color: TimeTapArt.amber.withAlphaComponent(0.9))
+        target.position = targetHome
+        target.zPosition = 4
+        target.litColor = TimeTapArt.amber
+        target.hidesBlankLead = true
+        addChild(target)
+        targetUnit.fontName = Theme.skFontName(.bold)
+        targetUnit.verticalAlignmentMode = .center
+        targetUnit.horizontalAlignmentMode = .left
+        targetUnit.position = CGPoint(x: target.totalWidth / 2 + hBig * 0.12, y: -hBig * 0.32)
+        targetUnit.attributedText = Self.text("s", size: max(12, hBig * 0.3), color: TimeTapArt.amber.withAlphaComponent(0.75))
+        target.addChild(targetUnit)
+
+        let bTop = top - tierH
         caption.horizontalAlignmentMode = .left
-        caption.position = CGPoint(x: screenRect.minX + 14, y: top)
+        caption.position = CGPoint(x: screen.minX + 14, y: bTop - 15)
         corner.horizontalAlignmentMode = .right
-        corner.position = CGPoint(x: screenRect.maxX - 14, y: top)
-        digits.position = CGPoint(x: -digits.height * 0.12, y: screenRect.midY + sh * 0.12)
+        corner.position = CGPoint(x: screen.maxX - 14, y: bTop - 15)
+        digits.position = CGPoint(x: -hc * 0.14, y: bTop - 25 - hc / 2)
         digits.zPosition = 2
         addChild(digits)
         unit.horizontalAlignmentMode = .left
-        unit.position = CGPoint(x: digits.position.x + digits.totalWidth / 2 + 7, y: digits.position.y - digits.height * 0.32)
-        bigDigit.position = CGPoint(x: 0, y: screenRect.midY + sh * 0.08)
+        unit.position = CGPoint(x: digits.position.x + digits.totalWidth / 2 + hc * 0.12, y: digits.position.y - hc * 0.32)
+        // Countdown digits and words sit centered in the tier under its caption (no result line below them).
+        bigDigit.position = CGPoint(x: 0, y: (bTop - 22 + screen.minY) / 2)
         bigDigit.zPosition = 2
         addChild(bigDigit)
         word.position = bigDigit.position
-        sub.position = CGPoint(x: 0, y: screenRect.minY + sh * 0.2)
-        sub2.position = CGPoint(x: 0, y: screenRect.minY + sh * 0.13)
+        sub.position = CGPoint(x: 0, y: digits.position.y - hc / 2 - 17)
+        headline.position = CGPoint(x: 0, y: headlineY)
+        introLine.position = CGPoint(x: 0, y: screen.minY + 30)
+        introLine2.position = CGPoint(x: 0, y: screen.minY + 13)
         clear()
+        setTarget(nil)
         setChase(fast: false)
     }
 
@@ -128,12 +201,166 @@ final class TimeTapDisplay: SKNode {
         }
     }
 
+    /// Static screens: both tiers shown, the bottom tier empty, intro words gone (the target is set by `setTarget`).
     func clear() {
-        for l in [caption, corner, sub, sub2, unit, word] { l.text = nil; l.attributedText = nil }
+        for l in [caption, corner, sub, unit, word, headline, introLine, introLine2] {
+            l.removeAllActions()
+            l.text = nil
+            l.attributedText = nil
+        }
+        for l in [caption, corner, sub, unit] { l.alpha = 1 }
+        for l in [word, headline, introLine, introLine2] { l.alpha = 0; l.setScale(1) }
         unitKey = nil
+        digits.removeAllActions()
         digits.alpha = 0
+        bigDigit.removeAllActions()
         bigDigit.alpha = 0
+        showTiers(true)
+    }
+
+    private func fade(_ n: SKNode, _ a: CGFloat, _ d: TimeInterval) {
+        n.removeAction(forKey: "fade")
+        if d <= 0 { n.alpha = a } else { n.run(.fadeAlpha(to: a, duration: d), withKey: "fade") }
+    }
+
+    /// The tier frame (captions, gold wash, hairline). The target digits are separate (`setTarget`).
+    func showTiers(_ on: Bool, duration d: TimeInterval = 0) {
+        for n in [tierGlow, divider, targetCaption, caption, corner] as [SKNode] { fade(n, on ? 1 : 0, d) }
+    }
+
+    /// Where the target sits for a value at a scale: centered on its lit digits + unit (a blank tens slot is hidden).
+    private func targetSpot(_ base: CGPoint, value v: Int, scale k: CGFloat) -> CGPoint {
+        CGPoint(x: base.x - (v < 1000 ? (target.digitWidth + target.gap) / 2 * k : 0), y: base.y)
+    }
+
+    private var targetValue = 0
+
+    /// The target (hundredths) in its "STOP AT" slot; nil hides it.
+    func setTarget(_ v: Int?) {
+        target.removeAllActions()
+        target.setScale(1 / Self.popScale)
+        target.alpha = v == nil ? 0 : 1
+        if let v { targetValue = v; target.setHundredths(v) }
+        target.position = targetSpot(targetHome, value: targetValue, scale: 1 / Self.popScale)
+    }
+
+    // MARK: Intro (auto: STOP THE TIMER AT -> pop -> READY? -> 3 · 2 · 1 -> GO!)
+    // `pace` scales durations (1 normal, 1/3 after a skip tap).
+
+    /// The screen goes dark (the bulbs keep chasing).
+    func introBegin(pace: Double) {
+        let d = 0.22 * pace
+        showTiers(false, duration: d)
+        for n in [target, digits, unit, sub, bigDigit, word, headline, introLine, introLine2] as [SKNode] { fade(n, 0, d) }
+    }
+
+    /// A short centered beat ("YOUR TURN") before the title.
+    func introBeat(_ t: String, color: UIColor, pace: Double, reduceMotion: Bool) {
+        headline.removeAllActions()
+        headline.attributedText = NSAttributedString(string: t, attributes: [
+            .font: UIFont.systemFont(ofSize: min(30, clockHeight * 0.5), weight: .heavy), .foregroundColor: color, .kern: 2.4])
+        headline.position = CGPoint(x: 0, y: screenRect.midY)
+        pop(headline, from: 0.7, pace: pace, reduceMotion: reduceMotion)
+    }
+
+    /// "STOP THE TIMER AT" slides in at the top; the round's rule (+ the friend's result) fade in at the bottom.
+    func introTitle(rule: NSAttributedString?, line2: NSAttributedString?, pace: Double, reduceMotion: Bool) {
+        let d = 0.35 * pace
+        let title = NSAttributedString(string: "STOP THE TIMER AT", attributes: [
+            .font: UIFont.systemFont(ofSize: 16, weight: .heavy), .foregroundColor: UIColor.white, .kern: 2.6])
+        let y = headlineY
+        let enter = SKAction.run { [weak headline] in
+            guard let headline else { return }
+            headline.attributedText = title
+            headline.setScale(1)
+            headline.position = CGPoint(x: 0, y: reduceMotion ? y : y - 12)
+        }
+        let slide = SKAction.move(to: CGPoint(x: 0, y: y), duration: d)
+        slide.timingMode = .easeOut
+        headline.removeAllActions()
+        headline.run(.sequence([headline.alpha > 0.01 ? .fadeOut(withDuration: 0.15 * pace) : .wait(forDuration: 0), enter,
+                                .group([.fadeIn(withDuration: d), reduceMotion ? .wait(forDuration: 0) : slide])]))
+        for (l, t) in [(introLine, rule), (introLine2, line2)] {
+            l.removeAllActions()
+            l.attributedText = t
+            l.alpha = 0
+            l.run(.sequence([.wait(forDuration: 0.2 * pace), .fadeIn(withDuration: d)]))
+        }
+    }
+
+    /// The target pops in big at the center (0.4 -> ~1.08 -> 1) and the bulbs flash.
+    func introPop(_ v: Int, reduceMotion: Bool) {
+        target.removeAllActions()
+        targetValue = v
+        target.setHundredths(v)
+        target.position = targetSpot(targetPop, value: v, scale: 1)
+        if reduceMotion {
+            target.setScale(1)
+            target.alpha = 0
+            target.run(.fadeIn(withDuration: 0.25))
+        } else {
+            target.alpha = 1
+            target.setScale(0.4)
+            target.run(Motion.springScale(to: 1, duration: 0.6, damping: 0.55))
+            flashBulbs()
+        }
+    }
+
+    /// The target glides up into its "STOP AT" slot, the tiers come back and "READY?" pops in the clock tier.
+    func introSettle(pace: Double, reduceMotion: Bool) {
+        for l in [headline, introLine, introLine2] {
+            l.removeAllActions()
+            l.run(.fadeOut(withDuration: 0.2 * pace))
+        }
+        showTiers(true, duration: 0.3 * pace)
+        sub.attributedText = nil
+        for n in [sub, unit] as [SKNode] { fade(n, 1, 0) }
+        target.removeAllActions()
+        let homeScale = 1 / Self.popScale, home = targetSpot(targetHome, value: targetValue, scale: homeScale)
+        if reduceMotion {
+            target.run(.sequence([.fadeOut(withDuration: 0.15 * pace),
+                                  .run { [weak target] in target?.position = home; target?.setScale(homeScale) },
+                                  .fadeIn(withDuration: 0.2 * pace)]))
+        } else {
+            let shrink = SKAction.scale(to: homeScale, duration: 0.42 * pace)
+            shrink.timingMode = .easeInEaseOut
+            target.run(.group([Motion.springMove(to: home, duration: 0.5 * pace, damping: 0.8), shrink]))
+        }
+        setWord("READY?", color: .white, pace: pace, reduceMotion: reduceMotion, delay: 0.18 * pace)
+    }
+
+    private func pop(_ n: SKNode, from s: CGFloat, pace: Double, reduceMotion: Bool, delay: TimeInterval = 0) {
+        n.removeAllActions()
+        n.alpha = 0
+        let show: SKAction = reduceMotion
+            ? .fadeIn(withDuration: 0.2 * pace)
+            : .group([.fadeIn(withDuration: 0.12 * pace),
+                      .sequence([.scale(to: s, duration: 0), Motion.springScale(to: 1, duration: 0.45 * pace, damping: 0.55)])])
+        n.run(delay > 0 ? .sequence([.wait(forDuration: delay), show]) : show)
+    }
+
+    /// Big single countdown digit (3, 2, 1): a springy pop.
+    func setCount(_ n: Int, pace: Double = 1, reduceMotion: Bool = false) {
+        digits.alpha = 0
+        unit.attributedText = nil
+        unitKey = nil
+        word.removeAllActions()
         word.alpha = 0
+        bigDigit.litColor = TimeTapArt.clock
+        bigDigit.setText("\(n)")
+        pop(bigDigit, from: 0.45, pace: pace, reduceMotion: reduceMotion)
+    }
+
+    /// A big word in the clock tier ("READY?", "GO!").
+    func setWord(_ t: String, color: UIColor, pace: Double = 1, reduceMotion: Bool = false, delay: TimeInterval = 0) {
+        digits.alpha = 0
+        bigDigit.removeAllActions()
+        bigDigit.alpha = 0
+        unit.attributedText = nil
+        unitKey = nil
+        word.attributedText = NSAttributedString(string: t, attributes: [
+            .font: UIFont.systemFont(ofSize: bigDigit.height * 0.8, weight: .heavy), .foregroundColor: color, .kern: 2])
+        pop(word, from: 0.6, pace: pace, reduceMotion: reduceMotion, delay: delay)
     }
 
     // MARK: Text helpers
@@ -149,19 +376,16 @@ final class TimeTapDisplay: SKNode {
                                                       .foregroundColor: color, .kern: kern])
     }
 
-    func setCaption(_ t: String?, corner c: String? = nil) {
+    /// Clock tier captions (top-left / top-right).
+    func setCaption(_ t: String?, corner c: NSAttributedString? = nil) {
         caption.attributedText = t.map { Self.small($0) }
-        corner.attributedText = c.map { Self.small($0, color: UIColor(white: 1, alpha: 0.5)) }
+        corner.attributedText = c
     }
 
-    func setSub(_ t: NSAttributedString?, _ t2: NSAttributedString? = nil) {
-        sub.attributedText = t
-        sub2.attributedText = t2
-        sub.position.y = screenRect.minY + screenRect.height * (t2 == nil ? 0.2 : 0.3)
-    }
+    func setSub(_ t: NSAttributedString?) { sub.attributedText = t }
 
-    /// Shows a time on the digits (hundredths), or ghost/dashes when `value` is nil.
-    func setTime(_ value: Int?, color: UIColor = TimeTapArt.amber, unitText: String? = "s", dashes: Bool = false) {
+    /// Shows a time on the clock digits (hundredths), or ghost/dashes when `value` is nil.
+    func setTime(_ value: Int?, color: UIColor = TimeTapArt.clock, unitText: String? = "s", dashes: Bool = false) {
         digits.litColor = color
         if let value { digits.setHundredths(value) } else if dashes { digits.setDashes() } else { digits.setHundredths(nil) }
         digits.alpha = 1
@@ -174,36 +398,6 @@ final class TimeTapDisplay: SKNode {
         }
     }
 
-    /// What `unit` currently shows (the running clock calls `setTime` every frame; labels re-rasterize on every set).
-    private var unitKey: String?
-
-    /// Big single countdown digit (3, 2, 1).
-    func setCount(_ n: Int) {
-        digits.alpha = 0
-        unit.attributedText = nil
-        unitKey = nil
-        word.alpha = 0
-        bigDigit.litColor = TimeTapArt.amber
-        bigDigit.setText("\(n)")
-        bigDigit.alpha = 1
-        bigDigit.removeAllActions()
-        bigDigit.setScale(1.25)
-        bigDigit.run(Motion.springScale(to: 1, duration: 0.4, damping: 0.6))
-    }
-
-    /// A big word in the middle of the screen ("GO!").
-    func setWord(_ t: String, color: UIColor) {
-        digits.alpha = 0
-        bigDigit.alpha = 0
-        unit.attributedText = nil
-        unitKey = nil
-        word.attributedText = NSAttributedString(string: t, attributes: [
-            .font: UIFont.systemFont(ofSize: bigDigit.height * 0.85, weight: .heavy), .foregroundColor: color, .kern: 2])
-        word.alpha = 1
-        word.removeAllActions()
-        word.setScale(0.7)
-        word.run(Motion.springScale(to: 1, duration: 0.45, damping: 0.55))
-    }
-
     var digitsCenter: CGPoint { CGPoint(x: position.x + digits.position.x, y: position.y + digits.position.y) }
+    var targetCenter: CGPoint { CGPoint(x: position.x + target.position.x, y: position.y + target.position.y) }
 }
