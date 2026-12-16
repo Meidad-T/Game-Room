@@ -61,11 +61,19 @@ enum SelfTest {
 
         if !GameCatalog.isValidID(descriptor.id) { fail("invalid id") }
 
+        let live = descriptor.live
+        let range = descriptor.seatRange
         for k in 0..<config.matches {
             let seed = MatchSeed(config.firstSeed &+ UInt64(k) &* 0x9E37_79B9)
-            let players = (0..<descriptor.seats).map { "p\($0)" }
+            // Live games: every seat count min...max in turn (classic: exactly `seats`).
+            let seatCount = range.lowerBound + k % (range.upperBound - range.lowerBound + 1)
+            let players = (0..<seatCount).map { "p\($0)" }
             var record = MatchRecord<R>(gameID: descriptor.id, rulesVersion: descriptor.rulesVersion,
                                         matchID: "test-\(k)", seed: seed, players: players, options: [:], moves: [])
+            // Live: timestamps (own stream, so classic games' bot sequences are unchanged) + random timeout claims.
+            var clock = SeededRandom(seed: seed, stream: 0x71_3E)
+            var now = 1_700_000_000_000 + Int(clock.next() % 1_000_000)
+            if live != nil { record.startTime = now }
             let setup = record.setup
             var state = R.newMatch(setup)
             if R.newMatch(setup) != state { fail("newMatch is not deterministic (seed \(seed))"); break }
@@ -75,10 +83,21 @@ enum SelfTest {
             var lastSeat: Seat? = nil
 
             while case .turn(let seat) = R.phase(of: state) {
-                if seat < 0 || seat >= descriptor.seats { fail("phase returned seat \(seat)"); break }
+                if seat < 0 || seat >= seatCount { fail("phase returned seat \(seat)"); break }
                 if let l = lastSeat, l != seat { sawTurnChange = true }
                 lastSeat = seat
-                let move = R.botMove(for: seat, in: state, rng: &rng)
+                var move = R.botMove(for: seat, in: state, rng: &rng)
+                if let live {
+                    // ~1 in 9 actions: the seat is idle and a random other seat claims its timeout.
+                    let claimant = (seat + 1 + Int(clock.next() % UInt64(max(1, seatCount - 1)))) % seatCount
+                    if seatCount > 1, clock.next() % 9 == 0, let t = R.timeoutMove(for: seat, claimedBy: claimant),
+                       R.validate(t, by: seat, in: state) == .ok {
+                        move = t
+                        now += live.turnMs + Int(clock.next() % 4000)
+                    } else {
+                        now += 300 + Int(clock.next() % 9000)
+                    }
+                }
                 if k < 2 && moves % 5 == 0 { fuzz(R.self, move, seat: seat, state: state, fail: fail) }
                 if case .illegal(let why) = R.validate(move, by: seat, in: state) {
                     fail("bot made an illegal move at #\(moves) (seed \(seed)): \(why)"); break
@@ -91,6 +110,7 @@ enum SelfTest {
                     if back != next { fail("State changes after a JSON round trip at #\(moves)"); break }
                 } else { fail("State is not JSON-codable at #\(moves)"); break }
                 record.moves.append(SeatedMove(seat: seat, move: move))
+                if live != nil { record.times.append(now) }
                 state = next
                 moves += 1
                 if moves > config.maxMoves { fail("match did not finish within \(config.maxMoves) moves (seed \(seed))"); break }
@@ -100,6 +120,8 @@ enum SelfTest {
                     do {
                         let url = try MatchCodec.encode(record, finalState: state, senderID: players[seat])
                         report.longestURL = max(report.longestURL, url.absoluteString.count)
+                        // Live chains are re-verified on a sample of turns (+ the end) to keep long N-seat matches fast.
+                        if live != nil, record.moves.count % 5 != 0, !R.phase(of: state).isFinished { continue }
                         let packet = try MatchPacket.open(url)
                         let decoded = try MatchCodec.decode(packet, as: R.self, descriptor: descriptor)
                         if decoded.states.last != state { fail("replayed state differs from live state at #\(moves)") }
@@ -124,9 +146,16 @@ enum SelfTest {
             if !record.moves.isEmpty {
                 // 1) a move by the wrong seat must not replay.
                 var wrongSeat = record
-                wrongSeat.moves[0].s = (wrongSeat.moves[0].s + 1) % descriptor.seats
-                if descriptor.seats > 1, (try? MatchEngine.replay(wrongSeat)) != nil {
+                wrongSeat.moves[0].s = (wrongSeat.moves[0].s + 1) % seatCount
+                if seatCount > 1, (try? MatchEngine.replay(wrongSeat, live: live)) != nil {
                     fail("a move made by the wrong seat replayed without error")
+                }
+                // 1b) live: a timeout claimed before the turn ran out must not replay.
+                if let live, let i = record.moves.indices.first(where: { R.isTimeout(record.moves[$0].m) }) {
+                    var early = record
+                    let prev = i == 0 ? (early.startTime ?? 0) : early.times[i - 1]
+                    early.times[i] = prev + live.turnMs - 1
+                    if (try? MatchEngine.replay(early, live: live)) != nil { fail("a timeout claimed too early replayed without error") }
                 }
                 // 2) an edited URL must be rejected by the signature.
                 if let url = try? MatchCodec.encode(record, finalState: state, senderID: "p0"),

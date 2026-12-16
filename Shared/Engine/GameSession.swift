@@ -26,6 +26,11 @@ public protocol MatchTransport: AnyObject {
     func closeGame()
     /// Start a new match of `gameID` (rematch).
     func startNewMatch(gameID: String)
+    /// LIVE games: send `turn` right away (no compose field) — after every local move, lobby join and start.
+    /// `completion(false)` = it could only be staged (the user must tap Send). Default: `deliver` + true.
+    func deliverNow(_ turn: OutgoingTurn, completion: @escaping (Bool) -> Void)
+    /// This device's clock (LIVE turn clocks and entry timestamps). Default: `Date()`. Tests inject skewed clocks.
+    var now: Date { get }
     /// The local player's profile (`PlayerProfile` wire string), written into their seat of every turn they send.
     /// Default: `ProfileStore.shared.wireProfile`.
     var localProfileCode: String { get }
@@ -33,6 +38,20 @@ public protocol MatchTransport: AnyObject {
 
 extension MatchTransport {
     public var localProfileCode: String { ProfileStore.shared.wireProfile }
+    public func deliverNow(_ turn: OutgoingTurn, completion: @escaping (Bool) -> Void) {
+        deliver(turn)
+        completion(true)
+    }
+    public var now: Date { Date() }
+}
+
+/// A container screen that can take LIVE packets for the match it shows (Messages `didReceive`).
+@MainActor
+public protocol LiveReceiving: AnyObject {
+    /// The match on screen (lobby or game), nil if none.
+    var liveMatchID: String? { get }
+    /// A packet for that match arrived from another device while it is open.
+    func receiveLive(_ url: URL)
 }
 
 /// A finished turn, ready to become an iMessage.
@@ -45,6 +64,10 @@ public struct OutgoingTurn {
     public let bubble: BubbleContent
     /// The sender's own live-bubble summary of this packet (also cached in the MatchStore by tag).
     public var summary: LiveBubbleSummary? = nil
+    /// LIVE: player id whose turn it is after this packet (nil when finished / a lobby). Lets the Lab pass the phone.
+    public var activePlayerID: String? = nil
+    /// LIVE: a lobby packet (join / cancel), not a match yet.
+    public var isLobby = false
 }
 
 /// Text + art for the message bubble.
@@ -74,14 +97,15 @@ final class GameSession<R: GameRules> {
     let transport: MatchTransport
     let store: MatchStore
 
-    private(set) var record: MatchRecord<R>
-    private(set) var states: [R.State]
+    // Setters are used by this file and GameSession+Live.swift only.
+    var record: MatchRecord<R>
+    var states: [R.State]
     /// Moves already delivered to the conversation (everything after this is local + unsent).
-    private(set) var baseCount: Int
+    var baseCount: Int
     /// First state index the opening replay should animate from.
-    private(set) var replayFrom: Int
-    private(set) var problem: SessionProblem?
-    private(set) var senderLooksModified = false
+    var replayFrom: Int
+    var problem: SessionProblem?
+    var senderLooksModified = false
 
     var current: R.State { states[states.count - 1] }
     var phase: MatchPhase { R.phase(of: current) }
@@ -102,7 +126,7 @@ final class GameSession<R: GameRules> {
 
     // MARK: Creation
 
-    private init(descriptor: GameDescriptor, transport: MatchTransport, store: MatchStore,
+    init(descriptor: GameDescriptor, transport: MatchTransport, store: MatchStore,
                  record: MatchRecord<R>, states: [R.State], baseCount: Int, replayFrom: Int, problem: SessionProblem?) {
         self.descriptor = descriptor; self.transport = transport; self.store = store
         self.record = record; self.states = states; self.baseCount = baseCount
@@ -132,6 +156,9 @@ final class GameSession<R: GameRules> {
                 store.clearPending(match: pending.matchID)
                 return failed(error, descriptor, transport, store)
             }
+
+        case .open(let url) where descriptor.live != nil:
+            return makeLive(url, descriptor: descriptor, transport: transport, store: store)
 
         case .open(let url):
             let decoded: (record: MatchRecord<R>, states: [R.State], info: PacketInfo)
@@ -192,7 +219,7 @@ final class GameSession<R: GameRules> {
         }
     }
 
-    private static func failed(_ error: Error, _ d: GameDescriptor, _ t: MatchTransport, _ st: MatchStore) -> GameSession<R> {
+    static func failed(_ error: Error, _ d: GameDescriptor, _ t: MatchTransport, _ st: MatchStore) -> GameSession<R> {
         let rec = MatchRecord<R>(gameID: d.id, rulesVersion: d.rulesVersion, matchID: "invalid", seed: MatchSeed(1),
                                  players: Array(repeating: "", count: d.seats), options: [:], moves: [])
         let problem: SessionProblem = (error as? MatchError).map { .error($0) } ?? .unreadable("\(error)")
@@ -200,15 +227,13 @@ final class GameSession<R: GameRules> {
                            states: [R.newMatch(rec.setup)], baseCount: 0, replayFrom: 0, problem: problem)
     }
 
-    static func newMatchID() -> String {
-        let a = UInt64.random(in: 0...UInt64.max), b = UInt32.random(in: 0...UInt32.max)
-        return String(a, radix: 36) + String(b, radix: 36)
-    }
+    static func newMatchID() -> String { MatchIDs.make() }
 
     // MARK: Playing
 
     /// Applies a local move. Returns the before/after states, or nil if the move isn't allowed now.
     func submit(_ move: R.Move) -> (before: R.State, after: R.State, seat: Seat)? {
+        if descriptor.live != nil { return submitLive(move)?.steps.last.map { ($0.before, $0.after, $0.seat) } }
         guard isLocalTurn, let seat = localSeat else { return nil }
         let before = current
         guard R.validate(move, by: seat, in: before) == .ok else { return nil }
@@ -222,14 +247,14 @@ final class GameSession<R: GameRules> {
     }
 
     /// Saved after EVERY local move, before it animates.
-    private func persistPending() {
+    func persistPending() {
         guard let url = try? MatchCodec.encode(record, finalState: current, senderID: transport.localPlayerID, compactBefore: baseCount) else { return }
         store.savePending(.init(matchID: record.matchID, gameID: descriptor.id, conversation: transport.conversationKey,
                                 baseCount: baseCount, url: url.absoluteString, savedAt: Date()))
     }
 
     /// Writes the local player's current profile into their seat (display-only; other seats keep what arrived).
-    private func stampLocalProfile(_ seat: Seat) {
+    func stampLocalProfile(_ seat: Seat) {
         guard seat >= 0, seat < record.players.count else { return }
         if record.profiles.count != record.players.count {
             record.profiles = MatchRecord<R>.sanitizedProfiles(record.profiles, seats: record.players.count)
@@ -246,7 +271,9 @@ final class GameSession<R: GameRules> {
 
     func outgoingTurn(names: [String], iconDrawer: @escaping (CGContext, CGRect) -> Void) -> OutgoingTurn? {
         if hasUnsentMoves, let seat = localSeat { stampLocalProfile(seat) }
-        guard let url = try? MatchCodec.encode(record, finalState: current, senderID: transport.localPlayerID, compactBefore: baseCount) else { return nil }
+        // Live chains go to devices that may have missed earlier packets: never compact them.
+        let compact = descriptor.live == nil ? baseCount : 0
+        guard let url = try? MatchCodec.encode(record, finalState: current, senderID: transport.localPlayerID, compactBefore: compact) else { return nil }
         // Spoiler-free: every viewer (and notifications) sees this; each phone's live bubble shows its own result.
         let bubble = BubbleRenderer.alternate(descriptor: descriptor, finished: phase.isFinished,
                                               senderName: PlayerProfile(wire: transport.localProfileCode).name,
@@ -254,6 +281,7 @@ final class GameSession<R: GameRules> {
         var turn = OutgoingTurn(url: url, gameID: descriptor.id, matchID: record.matchID, moveCount: record.moves.count,
                                 isFinished: phase.isFinished, bubble: bubble)
         turn.summary = cacheOwnSummary(url)
+        if descriptor.live != nil, let s = phase.activeSeat, s < record.players.count { turn.activePlayerID = record.players[s] }
         return turn
     }
 
@@ -274,5 +302,13 @@ final class GameSession<R: GameRules> {
         guard let seat = localSeat, isLocalTurn else { return nil }
         var rng = SeededRandom(seed: record.seed, stream: 0xB07_0000 &+ UInt64(record.moves.count))
         return R.botMove(for: seat, in: current, rng: &rng)
+    }
+}
+
+/// Fresh random match ids (not part of any rules: ids only name a match).
+enum MatchIDs {
+    static func make() -> String {
+        let a = UInt64.random(in: 0...UInt64.max), b = UInt32.random(in: 0...UInt32.max)
+        return String(a, radix: 36) + String(b, radix: 36)
     }
 }

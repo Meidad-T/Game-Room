@@ -13,6 +13,21 @@ public enum GameCategory: String, CaseIterable, Codable {
     case party = "Party"
 }
 
+/// LIVE group play (docs/specs/LIVE_PLAY.md): a lobby before the match, `minSeats...seats` players, every move sent
+/// automatically, live receive, per-entry timestamps, timeout claims and fork choice. nil on classic 2-seat games.
+public struct LivePlay: Equatable {
+    /// Fewest players the host may start with (`GameDescriptor.seats` = the most).
+    public var minSeats: Int
+    /// Seconds per ACTION: every entry resets the clock of the seat that acts next.
+    public var turnSeconds: Int
+    public init(minSeats: Int = 2, turnSeconds: Int = 25) {
+        self.minSeats = max(1, minSeats)
+        self.turnSeconds = max(1, turnSeconds)
+    }
+    /// `turnSeconds` in milliseconds (entry timestamps are epoch ms).
+    public var turnMs: Int { turnSeconds * 1000 }
+}
+
 /// Static facts about a game.
 public struct GameDescriptor {
     /// Stable id, lowercase letters/digits/dashes. NEVER change it after release (it is inside every
@@ -35,13 +50,22 @@ public struct GameDescriptor {
     /// Score-attack games where knowing the friend's score up front is part of the fun: the live bubble shows the
     /// score (and "You win" / "You lost") without waiting for the replay to be watched. Default false = spoiler-free.
     public var revealsScoresInBubble: Bool
+    /// Live group play (lobby, auto-send, timeouts; docs/specs/LIVE_PLAY.md). nil = classic turn-based (unchanged).
+    /// With it, `seats` is the MOST players and a match has `live.minSeats...seats` of them.
+    public var live: LivePlay?
 
     public init(id: String, name: String, tagline: String, category: GameCategory, seats: Int = 2,
                 rulesVersion: Int = 1, accent: UInt32, sortKey: Int = 100, isHidden: Bool = false,
-                revealsScoresInBubble: Bool = false) {
+                revealsScoresInBubble: Bool = false, live: LivePlay? = nil) {
         self.id = id; self.name = name; self.tagline = tagline; self.category = category; self.seats = seats
         self.rulesVersion = rulesVersion; self.accent = accent; self.sortKey = sortKey; self.isHidden = isHidden
-        self.revealsScoresInBubble = revealsScoresInBubble
+        self.revealsScoresInBubble = revealsScoresInBubble; self.live = live
+    }
+
+    /// Player counts a match of this game may have: `live.minSeats...seats` for live games, exactly `seats` otherwise.
+    public var seatRange: ClosedRange<Int> {
+        guard let live else { return seats...seats }
+        return min(live.minSeats, seats)...seats
     }
 }
 

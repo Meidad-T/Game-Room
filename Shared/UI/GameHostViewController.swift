@@ -3,7 +3,7 @@ import SpriteKit
 
 /// The full-screen game screen, shared by every game: SpriteKit stage + HUD + replay banner + panels.
 /// Owns the turn flow so games never deal with messages, sending, replays or results.
-final class GameHostViewController<P: GamePlugin>: UIViewController {
+final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceiving {
     typealias R = P.Rules
 
     /// Owner token of the Dusk scene override (games without a Daylight look). Cleared when this host goes away.
@@ -15,6 +15,8 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        liveTimer?.invalidate()
+        liveTimer = nil
         if let t = themeOverrideToken { Theme.clearSceneOverride(owner: ObjectIdentifier(t)) }
     }
 
@@ -33,6 +35,17 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
     private var names: [String] = []
     private var delivered = false
     private var bannerTop: NSLayoutConstraint!
+    // Live play (docs/specs/LIVE_PLAY.md): turn clock, claim preview, packets waiting for an animation to end.
+    private var isLive: Bool { P.descriptor.live != nil }
+    private var liveTimer: Timer?
+    private var liveQueue: [URL] = []
+    private var lastTurnKey = ""
+    /// A due timeout claim shown on the stage (post-timeout state) but not committed until the local player acts.
+    private var claimPreview: LiveChain<R>.Claim?
+    /// An opening or live replay is running (its moves animate one by one, with gaps where `busy` is false).
+    private var inReplay = false
+    private let liveToastView = LiveToastView()
+    private let sendChip = LiveToastView()
 
     init(launch: MatchLaunch, transport: MatchTransport, store: MatchStore, options: HostOptions) {
         self.transport = transport
@@ -85,15 +98,17 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
             { let c = panel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14); c.priority = .defaultLow; return c }(),
         ])
 
-        names = (0..<P.descriptor.seats).map { seat in
+        let seatCount = isLive ? session.record.players.count : P.descriptor.seats
+        names = (0..<seatCount).map { seat in
             let id = seat < session.record.players.count ? session.record.players[seat] : ""
             let isLocal = seat == session.localSeat
             // A friend's chosen Game Room name beats the generic label ("Friend"); we stay "You".
             if !isLocal, let name = PlayerProfile(wire: session.displayProfile(for: seat)).name { return name }
+            if isLive, !isLocal { return "Player \(seat + 1)" }   // N seats: "Friend" alone wouldn't tell them apart
             return transport.displayName(seat: seat, playerID: id, isLocal: isLocal)
         }
         hud.configure(names: names, localSeat: session.localSeat,
-                      avatars: (0..<P.descriptor.seats).map { avatarImage(seat: $0, diameter: ScoreHUDView.avatarDiameter) })
+                      avatars: (0..<seatCount).map { avatarImage(seat: $0, diameter: ScoreHUDView.avatarDiameter) })
         var modified = session.senderLooksModified
         #if DEBUG
         modified = modified || UserDefaults.standard.bool(forKey: "uiWarn")   // Lab review flag
@@ -108,6 +123,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
         stage.hostViewController = self
         stage.avatarProvider = { [weak self] seat, diameter in self?.avatarImage(seat: seat, diameter: diameter) }
         stage.submitHandler = { [weak self] move in self?.localMove(move) }
+        if isLive { setUpLiveChrome() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -131,7 +147,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
 
     /// A seat's circular avatar (their Game Room profile), nil if they have none.
     private func avatarImage(seat: Seat, diameter: CGFloat) -> UIImage? {
-        guard seat >= 0, seat < P.descriptor.seats, diameter > 0 else { return nil }
+        guard seat >= 0, seat < max(P.descriptor.seats, session.record.players.count), diameter > 0 else { return nil }
         return AvatarRenderer.image(code: session.displayProfile(for: seat), diameter: diameter)
     }
 
@@ -161,6 +177,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
 
     /// Animates move `index` (states[index] -> states[index + 1]) and continues.
     private func replay(index: Int) {
+        inReplay = index < session.states.count - 1
         guard index < session.states.count - 1 else {
             stage.speed = 1
             hideBanner()
@@ -201,6 +218,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
     }
 
     private func localMove(_ move: R.Move) {
+        if isLive { liveLocalMove(move); return }
         guard !busy, session.isLocalTurn else { return }
         guard let result = session.submit(move) else { return }
         busy = true
@@ -234,6 +252,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
             }
             return
         }
+        if isLive { liveSettle(); return }
 
         if case .finished(let result) = phase {
             stage.setInputEnabled(false)
@@ -318,7 +337,14 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
     private func autoMoveIfNeeded() {
         guard options.autoplay == .localSeat else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + options.autoDelay) { [weak self] in
-            guard let self, !self.busy, self.session.isLocalTurn, let move = self.session.botMove() else { return }
+            guard let self, !self.busy else { return }
+            if self.isLive {
+                if self.claimPreview?.endsMatch == true { self.claimFinish(); return }
+                guard self.session.isLocalTurn || self.claimPreview != nil, let move = self.session.liveBotMove() else { return }
+                self.localMove(move)
+                return
+            }
+            guard self.session.isLocalTurn, let move = self.session.botMove() else { return }
             self.localMove(move)
         }
     }
@@ -404,5 +430,285 @@ final class GameHostViewController<P: GamePlugin>: UIViewController {
         if UserDefaults.standard.bool(forKey: "uiHoldBanner") { return }   // Lab review flag
         #endif
         UIMotion.exit(banner)
+    }
+
+    // MARK: Live play (docs/specs/LIVE_PLAY.md)
+
+    var liveMatchID: String? { session.record.matchID == "invalid" ? nil : session.record.matchID }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if isLive { startLiveTimer() }
+    }
+
+    private func startLiveTimer() {
+        guard liveTimer == nil else { return }
+        liveTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
+            MainActor.assumeIsolated { self.liveTick() }
+        }
+    }
+
+    private func setUpLiveChrome() {
+        for v in [liveToastView, sendChip] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            v.alpha = 0
+            view.addSubview(v)
+        }
+        sendChip.setText("Tap Send to share your move", symbol: "arrow.up.circle.fill")
+        NSLayoutConstraint.activate([
+            liveToastView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            liveToastView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            liveToastView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
+            sendChip.topAnchor.constraint(equalTo: liveToastView.bottomAnchor, constant: 8),
+            sendChip.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            sendChip.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
+        ])
+        startLiveTimer()
+    }
+
+    /// Settle for live games: no Send card (every move already went out), the table stays visible.
+    private func liveSettle() {
+        let phase = session.phase
+        pushLiveTurn()
+        if case .finished(let result) = phase {
+            stage.setInputEnabled(false)
+            let (title, style) = resultTitle(result)
+            let (score, items) = scoreLine()
+            showPanel(title, score, style: style, eyebrow: resultEyebrow(), scores: items, primary: ("Rematch", rematch),
+                      secondary: ("Close", close))
+            celebrateIfWon(result)
+            processLiveQueue()
+            return
+        }
+        if session.localSeat == nil {
+            stage.setInputEnabled(false)
+            showPanel("This game started without you", "You can watch it live.", style: .normal,
+                      eyebrow: P.descriptor.name, primary: ("Close", close))
+        } else if claimPreview?.endsMatch != true {
+            hidePanel()
+        }
+        let canAct = session.isLocalTurn || (claimPreview != nil && claimPreview?.endsMatch == false)
+        stage.setInputEnabled(canAct && !busy)
+        if canAct || claimPreview?.endsMatch == true { autoMoveIfNeeded() }
+        processLiveQueue()
+        liveTick()
+    }
+
+    /// Every half second: the turn clock for the stage, and a due claim for the local seat.
+    private func liveTick() {
+        guard isLive, session.problem == nil, started, !inReplay else { return }
+        pushLiveTurn()
+        guard !busy, claimPreview == nil, session.localSeat != nil, !session.isLocalTurn, !session.phase.isFinished,
+              let claim = session.canClaim() else { return }
+        claimPreview = claim
+        let who = Self.list(claim.skipped.map { names[$0] })
+        let info = LiveClaimInfo(skipped: claim.skipped, endsMatch: claim.endsMatch)
+        if claim.endsMatch {
+            stage.liveClaim = info
+            stage.liveClaimChanged(info)
+            showPanel("\(who) ran out of time", "Claim the turn to finish the game.", style: .normal,
+                      eyebrow: P.descriptor.name, primary: ("Continue", claimFinish))
+            autoMoveIfNeeded()
+            return
+        }
+        // Preview the timeouts on the stage (not committed): my first action sends [timeouts..., move].
+        busy = true
+        stage.setInputEnabled(false)
+        var before = session.current
+        let steps = claim.entries.enumerated().map { j, e -> (R.Move, Seat, R.State, R.State) in
+            defer { before = claim.states[j] }
+            return (e.m, e.s, before, claim.states[j])
+        }
+        animateSteps(steps, isReplay: true) { [weak self] in
+            guard let self else { return }
+            self.busy = false
+            guard self.claimPreview != nil else { self.settle(); return }
+            if let me = self.session.localSeat, let live = P.descriptor.live {
+                let deadline = Date().addingTimeInterval(TimeInterval(live.turnSeconds))
+                self.lastTurnKey = "claim"
+                self.stage.liveTurnSeat = me
+                self.stage.liveDeadline = deadline
+                self.stage.liveTurnChanged(seat: me, deadline: deadline)
+            }
+            self.stage.liveClaim = info
+            self.stage.liveClaimChanged(info)
+            self.toast("\(who) ran out of time — your turn")
+            self.liveSettle()
+        }
+    }
+
+    private func pushLiveTurn() {
+        guard claimPreview == nil || lastTurnKey != "claim" else { return }
+        let t = session.liveTurn()
+        let key = "\(t?.seat ?? -1)|\(t.map { Int($0.deadline.timeIntervalSince1970 * 1000) } ?? 0)"
+        guard key != lastTurnKey else { return }
+        lastTurnKey = key
+        stage.liveTurnSeat = t?.seat
+        stage.liveDeadline = t?.deadline
+        stage.liveTurnChanged(seat: t?.seat, deadline: t?.deadline)
+    }
+
+    private func cancelClaimPreview() {
+        guard claimPreview != nil else { return }
+        claimPreview = nil
+        lastTurnKey = ""
+        stage.liveClaim = nil
+        stage.liveClaimChanged(nil)
+        hidePanel()
+    }
+
+    private func liveLocalMove(_ move: R.Move) {
+        guard !busy, session.isLocalTurn || (claimPreview != nil && claimPreview?.endsMatch == false) else { return }
+        let previewed = claimPreview != nil
+        guard let result = session.submitLive(move) else { return }
+        if previewed { cancelClaimPreview() }
+        liveDeliver()
+        busy = true
+        stage.setInputEnabled(false)
+        hidePanel()
+        // A previewed claim is already on the stage: animate only my move.
+        let steps = (previewed ? Array(result.steps.suffix(1)) : result.steps).map { ($0.move, $0.seat, $0.before, $0.after) }
+        animateSteps(steps, isReplay: false) { [weak self] in
+            guard let self else { return }
+            self.busy = false
+            self.settle()
+        }
+    }
+
+    /// The claim that ends the match by itself ("Continue").
+    private func claimFinish() {
+        guard !busy, claimPreview?.endsMatch == true, let result = session.submitClaim() else { return }
+        cancelClaimPreview()
+        liveDeliver()
+        busy = true
+        animateSteps(result.steps.map { ($0.move, $0.seat, $0.before, $0.after) }, isReplay: true) { [weak self] in
+            guard let self else { return }
+            self.busy = false
+            self.settle()
+        }
+    }
+
+    /// Auto-send (no Send card): the whole chain goes out right after every local entry.
+    private func liveDeliver() {
+        guard let turn = session.outgoingTurn(names: names, iconDrawer: { P.drawIcon(in: $0, rect: $1) }) else { return }
+        session.markDelivered()
+        transport.deliverNow(turn) { [weak self] ok in self?.setChip(self?.sendChip, visible: !ok) }
+    }
+
+    private func animateSteps(_ steps: [(R.Move, Seat, R.State, R.State)], isReplay: Bool, completion: @escaping () -> Void) {
+        guard let first = steps.first else { completion(); return }
+        runAnimation(first.0, seat: first.1, before: first.2, after: first.3, isReplay: isReplay) { [weak self] in
+            guard let self else { return }
+            self.hud.update(R.scoreboard(of: first.3), active: R.phase(of: first.3).activeSeat)
+            self.animateSteps(Array(steps.dropFirst()), isReplay: isReplay, completion: completion)
+        }
+    }
+
+    /// A packet for this match from another device (Messages `didReceive`, Lab bots).
+    func receiveLive(_ url: URL) {
+        guard isLive else { return }
+        liveQueue.append(url)
+        if !busy, !inReplay, started { processLiveQueue() }
+    }
+
+    private func processLiveQueue() {
+        guard !busy, !inReplay, started, !liveQueue.isEmpty else { return }
+        let url = liveQueue.removeFirst()
+        switch session.integrate(url) {
+        case .ignored:
+            processLiveQueue()
+        case .rejected(let e):
+            if e.isTamper { toast("A move couldn't be verified") }
+            processLiveQueue()
+        case .extended(let from):
+            cancelClaimPreview()
+            stage.setInputEnabled(false)
+            showState(at: from)
+            replay(index: from)
+        case .adopted(_, let by):
+            cancelClaimPreview()
+            showState(at: session.states.count - 1)
+            if by != session.localSeat, by < names.count { toast("\(names[by]) was first") }
+            settle()
+        }
+    }
+
+    private func toast(_ text: String) {
+        stage.liveToast(text)
+        guard !stage.drawsLiveToasts else { return }
+        liveToastView.setText(text, symbol: nil)
+        setChip(liveToastView, visible: true)
+        let token = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { [weak self] in
+            guard let self, self.liveToastView.text == token else { return }
+            self.setChip(self.liveToastView, visible: false)
+        }
+    }
+
+    private func setChip(_ chip: LiveToastView?, visible: Bool) {
+        guard let chip, (chip.alpha > 0.5) != visible else { return }
+        if visible {
+            chip.alpha = 0
+            chip.transform = CGAffineTransform(translationX: 0, y: -8).scaledBy(x: 0.96, y: 0.96)
+            UIMotion.spring(0.5, damping: 0.8, { chip.alpha = 1; chip.transform = .identity })
+        } else {
+            UIMotion.spring(0.25, damping: 1, { chip.alpha = 0 })
+        }
+    }
+
+    private static func list(_ names: [String]) -> String {
+        switch names.count {
+        case 0: return "Someone"
+        case 1: return names[0]
+        case 2: return "\(names[0]) and \(names[1])"
+        default: return names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+        }
+    }
+}
+
+/// Small glass capsule for live messages ("Dana was first") and the "Tap Send" fallback hint.
+final class LiveToastView: UIView {
+    private let glass = GlassView()
+    private let label = UILabel()
+    private let icon = UIImageView()
+    private(set) var text = ""
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        glass.isCapsule = true
+        glass.tintAlpha = 0.4
+        label.font = Theme.pro(14, .semibold)
+        label.textColor = Theme.P.text
+        label.numberOfLines = 1
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.75
+        icon.tintColor = Theme.P.mint
+        icon.contentMode = .scaleAspectFit
+        let row = UIStackView(arrangedSubviews: [icon, label])
+        row.spacing = 7
+        row.alignment = .center
+        for v in [glass, row] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
+        addSubview(glass)
+        glass.content.addSubview(row)
+        NSLayoutConstraint.activate([
+            glass.topAnchor.constraint(equalTo: topAnchor), glass.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.topAnchor.constraint(equalTo: glass.content.topAnchor, constant: 9),
+            row.bottomAnchor.constraint(equalTo: glass.content.bottomAnchor, constant: -9),
+            row.leadingAnchor.constraint(equalTo: glass.content.leadingAnchor, constant: 16),
+            row.trailingAnchor.constraint(equalTo: glass.content.trailingAnchor, constant: -16),
+            icon.widthAnchor.constraint(equalToConstant: 17), icon.heightAnchor.constraint(equalToConstant: 17),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setText(_ text: String, symbol: String?) {
+        self.text = text
+        label.text = text
+        icon.image = symbol.flatMap { UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(weight: .semibold)) }
+        icon.isHidden = symbol == nil
     }
 }
