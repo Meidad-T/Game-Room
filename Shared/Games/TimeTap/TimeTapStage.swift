@@ -69,7 +69,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
             return min(area.width * 0.62, 270, avail / 0.74)
         }
         var bw = buttonWidth()
-        if bw < 160 { dh = 128; bw = buttonWidth() }
+        if bw < 160 { dh = 138; bw = buttonWidth() }
         bw = max(96, bw)
         let gap = min(46, max(22, (area.height - (bannerH + 10 + dh + bw * 0.74 + hintH)) * 0.18))
         let group = bannerH + 10 + dh + gap + bw * 0.74 + hintH

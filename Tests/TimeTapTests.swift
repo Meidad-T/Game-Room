@@ -128,6 +128,12 @@ final class TimeTapTests: XCTestCase {
         }
     }
 
+    @MainActor func testIconRenders() {
+        let img = GameArt.image(size: CGSize(width: 60, height: 60)) { ctx, r in TimeTapGame.drawIcon(in: ctx, rect: r) }
+        XCTAssertEqual(img.size, CGSize(width: 60, height: 60))
+        XCTAssertNotNil(img.pngData())
+    }
+
     func testDescriptor() {
         let d = TimeTapGame.descriptor
         XCTAssertEqual(d.id, "time-tap")

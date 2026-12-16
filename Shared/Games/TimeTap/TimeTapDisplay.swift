@@ -21,8 +21,8 @@ final class TimeTapDisplay: SKNode {
         let m = max(12, min(16, size.width * 0.045))
         screenRect = CGRect(x: -size.width / 2 + m, y: -size.height / 2 + m, width: size.width - m * 2, height: size.height - m * 2)
         let sh = screenRect.height
-        digits = TimeTapSevenSeg(slots: 4, height: min(sh * 0.42, screenRect.width * 0.2), dotAfter: 1)
-        bigDigit = TimeTapSevenSeg(slots: 1, height: sh * 0.56, dotAfter: nil)
+        digits = TimeTapSevenSeg(slots: 4, height: min(sh * 0.36, screenRect.width * 0.19), dotAfter: 1)
+        bigDigit = TimeTapSevenSeg(slots: 1, height: sh * 0.46, dotAfter: nil)
         super.init()
         let frame = SKSpriteNode(texture: Self.frameTexture(size: size, screen: screenRect))
         frame.size = size
@@ -61,17 +61,17 @@ final class TimeTapDisplay: SKNode {
         caption.position = CGPoint(x: screenRect.minX + 14, y: top)
         corner.horizontalAlignmentMode = .right
         corner.position = CGPoint(x: screenRect.maxX - 14, y: top)
-        digits.position = CGPoint(x: -digits.height * 0.12, y: screenRect.midY + sh * 0.05)
+        digits.position = CGPoint(x: -digits.height * 0.12, y: screenRect.midY + sh * 0.12)
         digits.zPosition = 2
         addChild(digits)
         unit.horizontalAlignmentMode = .left
         unit.position = CGPoint(x: digits.position.x + digits.totalWidth / 2 + 7, y: digits.position.y - digits.height * 0.32)
-        bigDigit.position = CGPoint(x: 0, y: screenRect.midY - sh * 0.02)
+        bigDigit.position = CGPoint(x: 0, y: screenRect.midY + sh * 0.08)
         bigDigit.zPosition = 2
         addChild(bigDigit)
         word.position = bigDigit.position
-        sub.position = CGPoint(x: 0, y: screenRect.minY + 22)
-        sub2.position = CGPoint(x: 0, y: screenRect.minY + 14)
+        sub.position = CGPoint(x: 0, y: screenRect.minY + sh * 0.2)
+        sub2.position = CGPoint(x: 0, y: screenRect.minY + sh * 0.13)
         clear()
         setChase(fast: false)
     }
@@ -130,6 +130,7 @@ final class TimeTapDisplay: SKNode {
 
     func clear() {
         for l in [caption, corner, sub, sub2, unit, word] { l.text = nil; l.attributedText = nil }
+        unitKey = nil
         digits.alpha = 0
         bigDigit.alpha = 0
         word.alpha = 0
@@ -156,7 +157,7 @@ final class TimeTapDisplay: SKNode {
     func setSub(_ t: NSAttributedString?, _ t2: NSAttributedString? = nil) {
         sub.attributedText = t
         sub2.attributedText = t2
-        sub.position.y = screenRect.minY + (t2 == nil ? 22 : 36)
+        sub.position.y = screenRect.minY + screenRect.height * (t2 == nil ? 0.2 : 0.3)
     }
 
     /// Shows a time on the digits (hundredths), or ghost/dashes when `value` is nil.
@@ -166,13 +167,21 @@ final class TimeTapDisplay: SKNode {
         digits.alpha = 1
         bigDigit.alpha = 0
         word.alpha = 0
-        unit.attributedText = unitText.map { Self.text($0, size: max(12, digits.height * 0.3), color: color.withAlphaComponent(0.75)) }
+        let key = "\(unitText ?? "")|\(color.hashValue)"
+        if key != unitKey {
+            unitKey = key
+            unit.attributedText = unitText.map { Self.text($0, size: max(12, digits.height * 0.3), color: color.withAlphaComponent(0.75)) }
+        }
     }
+
+    /// What `unit` currently shows (the running clock calls `setTime` every frame; labels re-rasterize on every set).
+    private var unitKey: String?
 
     /// Big single countdown digit (3, 2, 1).
     func setCount(_ n: Int) {
         digits.alpha = 0
         unit.attributedText = nil
+        unitKey = nil
         word.alpha = 0
         bigDigit.litColor = TimeTapArt.amber
         bigDigit.setText("\(n)")
@@ -187,6 +196,7 @@ final class TimeTapDisplay: SKNode {
         digits.alpha = 0
         bigDigit.alpha = 0
         unit.attributedText = nil
+        unitKey = nil
         word.attributedText = NSAttributedString(string: t, attributes: [
             .font: UIFont.systemFont(ofSize: bigDigit.height * 0.85, weight: .heavy), .foregroundColor: color, .kern: 2])
         word.alpha = 1
