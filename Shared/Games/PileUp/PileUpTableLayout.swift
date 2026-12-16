@@ -97,7 +97,7 @@ struct PileUpTableLayout {
         seatPoints = pts
         arcBottom = topY - chipD / 2 - 40 - (k <= 2 ? depth * 0.3 : depth)
         // My hand.
-        handW = min(76, max(56, (W * 0.165).rounded()))
+        handW = min(80, max(56, (W * (tall ? 0.18 : 0.165)).rounded()))
         handH = (handW * 1.42).rounded()
         handY = area.minY + 16 + handH / 2 + (tall ? 18 : 4)
         timerY = handY + handH / 2 + handH * 0.12 + 16
@@ -105,7 +105,7 @@ struct PileUpTableLayout {
         // The center: deck + discard between the arc and the hand.
         let spanTop = arcBottom - 30, spanBottom = doneY + 26
         let room = max(120, spanTop - spanBottom)
-        pileW = min(92, max(54, min((W * 0.2).rounded(), (room - 70) / 2)))
+        pileW = min(96, max(54, min((W * (tall ? 0.22 : 0.2)).rounded(), (room - 70) / 2)))
         pileH = (pileW * 1.42).rounded()
         let cy = (spanTop + spanBottom) / 2 + pileH * 0.08
         center = CGPoint(x: area.midX, y: cy)
@@ -138,7 +138,7 @@ struct PileUpTableLayout {
         guard n > 0 else { return Fan(points: [], rotations: [], scrollMax: 0) }
         let margin: CGFloat = 12
         let avail = area.width - margin * 2
-        let maxStep = handW * 0.7, minStep = handW * 0.42
+        let maxStep = handW * 0.64, minStep = handW * 0.42
         var step = n > 1 ? min(maxStep, (avail - handW) / CGFloat(n - 1)) : 0
         var scroll: CGFloat = 0
         if n > 1 && step < minStep {

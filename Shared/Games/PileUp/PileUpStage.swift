@@ -489,7 +489,7 @@ final class PileUpStage: GameStage<PileUpRules> {
         guard let s = displayed else { return }
         var fraction: CGFloat?
         if let d = deadline, turnSeat != nil, s.winner == nil {
-            fraction = CGFloat(max(0, min(1, d.timeIntervalSinceNow / 25)))
+            fraction = CGFloat(max(0, min(1, d.timeIntervalSinceNow / Double(PileUpGame.descriptor.live?.turnSeconds ?? 25))))
         }
         #if DEBUG
         if demo != nil, fraction == nil { fraction = 0.62 }

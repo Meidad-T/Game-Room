@@ -42,10 +42,10 @@ id `pile-up`, category `.new`, `seats: 8`, `live: LivePlay(minSeats: 2, turnSeco
   `liveToast` and are drawn in the toast slot between the arc and the piles).
 - Layout (`PileUpTableLayout`): opponents left -> right in play order after me (the next seat is on the left, so
   play goes clockwise and the arrows turn clockwise; mirrored on Reverse). Chip size from the row width (44 pt for
-  7 opponents on 375 pt). Hand card width = 16.5 % of the width (56–76 pt), pile cards 20 % (54–92 pt, smaller when
+  7 opponents on 375 pt). Hand card width = 16.5 % of the width (18 % on tall screens, 56–80 pt), pile cards 20 % (22 % tall, 54–96 pt, smaller when
   the center is short). Center = between the arc and the Done capsule; status line under the arrow ellipse, toasts
   above it.
-- Hand: sorted by color, then kind/value, wilds last. Fan step 0.7 w down to 0.42 w, then a flat scrolling row
+- Hand: sorted by color, then kind/value, wilds last. Fan step 0.64 w down to 0.42 w, then a flat scrolling row
   (horizontal pan in the hand zone; `allowsMessagesResize` returns false there while the hand scrolls). When my turn
   starts, a wide hand scrolls to its first playable card. Playable = lifted, others dimmed (only on my turn).
 - Taps only: card -> play (wild -> color picker -> ONE play move with the color); deck -> draw / take the stack
