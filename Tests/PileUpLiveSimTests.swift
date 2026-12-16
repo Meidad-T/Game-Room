@@ -62,7 +62,8 @@ enum PileUpStackDealRules: PileUpDealtRules {
     }
 }
 
-/// Every seat (up to the 7 Dumps) gets a Dump and a run of one color; a run of 6 = a whole hand dumped (win mid-Dump).
+/// Every seat (up to the 7 Dumps) gets a Dump and a run of one color (its Reverse and Skip first, so they are often
+/// dumped before the last card); a run of 6 = a whole hand dumped (win mid-Dump).
 enum PileUpDumpDealRules: PileUpDealtRules {
     static func deal(seed: MatchSeed, seats n: Int) -> (hands: [[Int]], rest: [Int]) {
         var pool = PileUpPool(seed: seed, stream: 0xD0AA)
@@ -70,7 +71,9 @@ enum PileUpDumpDealRules: PileUpDealtRules {
         let hands = (0..<n).map { _ -> [Int] in
             let dump = pool.take(1) { $0.kind == .dump }
             let color = Int(rng.next() % 4), run = [2, 3, 4, 6][Int(rng.next() % 4)]
-            let same = pool.take(min(run, PileUpCards.handSize - dump.count)) { !$0.isWild && $0.color == color }
+            var same = pool.take(run >= 3 ? 1 : 0) { $0.kind == .reverse && $0.color == color }
+            same += pool.take(run >= 3 ? 1 : 0) { $0.kind == .skip && $0.color == color }
+            same += pool.take(min(run, PileUpCards.handSize - dump.count) - same.count) { !$0.isWild && $0.color == color }
             return dump + same + pool.take(PileUpCards.handSize - dump.count - same.count) { $0.kind != .dump }
         }
         return (hands, pool.ids)
@@ -91,7 +94,7 @@ private var puSimCounter = 0
 struct PUSimStats {
     var matches = 0, moves = 0, maxMoves = 0, forks = 0, claims = 0, timeouts = 0, kicks = 0, maxStack = 0
     var dumps = 0, dumpDone = 0, dumpAuto = 0, midDumpWins = 0, lastStanding = 0, capped = 0
-    var forgeries = 0, catchUps = 0, probes = 0, recoveries = 0
+    var forgeries = 0, catchUps = 0, probes = 0, recoveries = 0, midDumpTimeouts = 0, aroundTable = 0
     var maxURL: [Int: Int] = [:]
 
     mutating func add(_ o: PUSimStats) {
@@ -99,14 +102,14 @@ struct PUSimStats {
         claims += o.claims; timeouts += o.timeouts; kicks += o.kicks; maxStack = max(maxStack, o.maxStack)
         dumps += o.dumps; dumpDone += o.dumpDone; dumpAuto += o.dumpAuto; midDumpWins += o.midDumpWins
         lastStanding += o.lastStanding; capped += o.capped; forgeries += o.forgeries; catchUps += o.catchUps
-        probes += o.probes; recoveries += o.recoveries
+        probes += o.probes; recoveries += o.recoveries; midDumpTimeouts += o.midDumpTimeouts; aroundTable += o.aroundTable
         for (k, v) in o.maxURL { maxURL[k] = max(maxURL[k] ?? 0, v) }
     }
 
     var line: String {
         let urls = maxURL.keys.sorted().map { "\($0)p \(maxURL[$0]!)" }.joined(separator: ", ")
         return "matches \(matches), moves avg \(matches > 0 ? moves / matches : 0) max \(maxMoves), forks adopted \(forks), "
-            + "claims \(claims) (timeouts \(timeouts)), kicks \(kicks), strike resets \(recoveries), max stack \(maxStack), "
+            + "claims \(claims) (timeouts \(timeouts), mid-Dump \(midDumpTimeouts)), kicks \(kicks), strike resets \(recoveries), max stack \(maxStack) (stacks longer than the table \(aroundTable)), "
             + "dumps \(dumps) (Done \(dumpDone), auto-end \(dumpAuto), mid-Dump wins \(midDumpWins)), "
             + "last-standing wins \(lastStanding), capped \(capped), forgeries rejected \(forgeries), catch-ups \(catchUps), "
             + "spectator/removed probes \(probes), max packet chars [\(urls)]"
@@ -593,6 +596,8 @@ struct PUGen: RandomNumberGenerator {
             }
             if before.dump != nil, after.winner != nil, e.m.kind == .play { st.midDumpWins += 1 }
             if !R.isTimeout(e.m), before.strikes[e.s] > 0 { st.recoveries += 1 }
+            if R.isTimeout(e.m), before.dump != nil { st.midDumpTimeouts += 1 }
+            if after.stackCards > after.activeSeats.count, before.stackCards <= before.activeSeats.count { st.aroundTable += 1 }
         }
         Self.totals.add(st)
         for d in net.devices { d.store.reset() }
@@ -664,17 +669,18 @@ struct PUGen: RandomNumberGenerator {
             }
         }
         report("stacks", s)
-        XCTAssertGreaterThanOrEqual(s.maxStack, 20, "a stack went around the table")
+        XCTAssertGreaterThanOrEqual(s.maxStack, 20)
+        XCTAssertGreaterThan(s.aroundTable, 0, "a stack went all the way around the table")
     }
 
     /// Dumps everywhere: Done tapped early (or at once), auto-ends, the last card's effect, wins mid-Dump, and
     /// timeouts mid-Dump (2 seats included).
     func testDumpSequencesDoneAutoEndAndWinsMidDump() throws {
         let s = try measured {
-            for (k, players) in [2, 2, 3, 4, 6].enumerated() {
+            for (k, players) in [2, 2, 2, 3, 4, 6].enumerated() {
                 try simulate(PileUpDumpDealRules.self, dumpDeal, players: players, seed: UInt64(9_000 + k), drop: 12) { net in
                     net.doneRate = 35
-                    net.devices[k % players].policy = .flaky(20)
+                    net.devices[k % players].policy = .flaky(players == 2 ? 30 : 20)
                 }
             }
         }
@@ -683,6 +689,7 @@ struct PUGen: RandomNumberGenerator {
         XCTAssertGreaterThan(s.dumpDone, 0, "Done tapped")
         XCTAssertGreaterThan(s.dumpAuto, 0, "Dump ended by itself")
         XCTAssertGreaterThan(s.midDumpWins, 0, "a seat ran out of cards mid-Dump")
+        XCTAssertGreaterThan(s.midDumpTimeouts, 0, "a seat timed out mid-Dump")
     }
 
     /// Idle players: timed out, kicked after 3 strikes; when only one active seat is left it wins (by a claim).

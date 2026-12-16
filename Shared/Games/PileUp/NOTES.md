@@ -67,3 +67,11 @@ id `pile-up`, category `.new`, `seats: 8`, `live: LivePlay(minSeats: 2, turnSeco
 ## Ideas / not done
 - Strike dots are hidden while a seat shows the LAST CARD badge (one row under the name).
 - No sound yet.
+
+## Live simulation (`Tests/PileUpLiveSimTests.swift`)
+- Full matches over the real live core: N devices (own MatchStores/transports, ±2 s clocks), 10-20 % drops, 30-2500 ms
+  delays, bubble-tap catch-ups, flaky / idle / late bots, racing lobby joins (spectators), forged packets aimed at the
+  seat to act, rigged deals (`PileUpStackDealRules`, `PileUpDumpDealRules`) for long stacks and Dumps.
+- Found + fixed: with two active seats, a timeout mid-Dump after a dumped Skip / Reverse gave the turn straight back
+  to the idle seat, so no claim was possible and the match hung. A timeout now always passes the turn (the stray
+  "skipped" event is dropped); the SelfTest contract checks this for every live game.
