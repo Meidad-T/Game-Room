@@ -2,17 +2,20 @@ import SpriteKit
 import UIKit
 
 /// TimeTap: a game-show stage at dusk (or a pastel studio by day). The big red push button is the hero; the marquee
-/// display above it shows the target, the 3-2-1 countdown, the running clock and the result.
+/// display above it shows the target ("STOP AT", big gold digits, always visible in a round) over the clock tier
+/// ("TIME": intro words, the 3-2-1 countdown, the running clock and the result).
 ///
-/// Flow of a round (local player): ready ("Tap the button to start") -> countdown 3·2·1 -> GO (round committed: the
-/// start is persisted, see `storeStart`) -> running (clock visible / fades halfway / blind) -> press -> `submit`.
+/// Flow of a round (local player): an automatic animated intro ~0.4 s after the round becomes playable ("STOP THE TIMER
+/// AT" -> the target pops in -> "READY?" -> 3·2·1; taps make it run 3x faster) -> GO (round committed: the start is
+/// persisted, see `storeStart`) -> running (clock visible / fades halfway / blind) -> press -> `submit`.
 /// `animate` then shows the result; a friend's (or bot's) round plays as a short reveal (<= 2 s).
 ///
-/// DEBUG Lab flags: `-timeTapDemo target|countdown|running|blind|result|perfect|reveal|final`, `-timeTapFreeze YES`.
+/// DEBUG Lab flags: `-timeTapDemo intro|pop|ready|countdown|running|blind|result|perfect|reveal|final`,
+/// `-timeTapFreeze YES`.
 final class TimeTapStage: GameStage<TimeTapRules> {
     typealias R = TimeTapRules
 
-    private enum Mode { case idle, ready, countdown, running, pressed, interrupted, result, reveal, final }
+    private enum Mode { case idle, intro, running, pressed, interrupted, result, reveal, final }
     private var mode: Mode = .idle
 
     private let background = SKSpriteNode()
@@ -25,14 +28,32 @@ final class TimeTapStage: GameStage<TimeTapRules> {
     private let table = SKNode()
     private var displayBottom: CGFloat = 0
 
-    /// Live round: the step being played (countdown / running / just pressed).
+    /// Live round: the step being played (intro / running / just pressed).
     private var liveStep: Int?
     private var goTime: TimeInterval = 0
     private var interruptedStep: Int?
     private var lastRendered = Int.min
 
+    /// Intro timeline: waits run on `introClock` (speed 1, or 3 after a skip tap); the target pop's minimum hold runs on
+    /// `introHold` (always speed 1). `introID` invalidates callbacks of a cancelled intro.
+    private enum IntroStage: Int { case yourTurn, title, pop, ready, three, two, one, go }
+    private let introClock = SKNode()
+    private let introHold = SKNode()
+    private var introID = 0
+    private var introFast = false
+    /// Uptime of the last tap that sped up the intro (a press right after GO that continues it is ignored).
+    private var lastSkipTap: TimeInterval = -10
+    /// A friend's round was just revealed: the next intro opens with a short "YOUR TURN" beat.
+    private var justRevealed = false
+    #if DEBUG
+    private var introFreeze: IntroStage?
+    #endif
+
     private static let bannerTitles = ["ROUND 1 · WARM-UP", "ROUND 2 · FADE", "ROUND 3 · BLIND"]
     private static let countStep: TimeInterval = 0.62
+    private static let rules = ["The clock runs the whole time", "The clock fades out halfway",
+                                "Blind round: no clock, count in your head"]
+    private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
 
     // MARK: Setup / layout
 
@@ -55,6 +76,8 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         addChild(table)
         fx.zPosition = 30
         addChild(fx)
+        addChild(introClock)
+        addChild(introHold)
     }
 
     override func layoutStage() {
@@ -62,14 +85,16 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         guard area.width > 40, area.height > 120 else { return }
         let top = area.maxY - 6
         let bannerH: CGFloat = 26, hintH: CGFloat = 34
+        // Display: two tiers (big target over the clock); the clock digits ~19% of the screen width, the target 78%.
         let dw = min(area.width - 32, 360)
-        var dh = min(max(dw * 0.48, 138), 172)
+        var hc = min(max((dw - 2 * TimeTapDisplay.margin(width: dw)) * 0.19, 52), 64)
+        var dh = TimeTapDisplay.height(width: dw, clockHeight: hc)
         func buttonWidth() -> CGFloat {
             let avail = area.height - (bannerH + 10) - dh - 22 - hintH - 8
             return min(area.width * 0.62, 270, avail / 0.74)
         }
         var bw = buttonWidth()
-        if bw < 160 { dh = 138; bw = buttonWidth() }
+        if bw < 170 { hc = 52; dh = TimeTapDisplay.height(width: dw, clockHeight: hc); bw = buttonWidth() }
         bw = max(96, bw)
         let gap = min(46, max(22, (area.height - (bannerH + 10 + dh + bw * 0.74 + hintH)) * 0.18))
         let group = bannerH + 10 + dh + gap + bw * 0.74 + hintH
@@ -87,7 +112,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         background.position = CGPoint(x: size.width / 2, y: size.height / 2)
 
         display?.removeFromParent()
-        let d = TimeTapDisplay(size: CGSize(width: dw, height: dh))
+        let d = TimeTapDisplay(width: dw, clockHeight: hc)
         d.position = CGPoint(x: area.midX, y: displayY)
         d.zPosition = 4
         addChild(d)
@@ -113,7 +138,8 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         guard let s = shownState else { return }
         switch mode {
         case .final: showFinal(s, animated: false)
-        case .countdown, .running, .pressed, .interrupted: renderLiveFrame(s)
+        case .intro: startIntro(s, beat: false)   // a relayout rebuilt the display: replay the intro (free before GO)
+        case .running, .pressed, .interrupted: renderLiveFrame(s)
         default: show(s)
         }
     }
@@ -121,42 +147,51 @@ final class TimeTapStage: GameStage<TimeTapRules> {
     // MARK: State
 
     override func show(_ state: R.State) {
-        guard let display, let button else { return }
         if state.result != nil { showFinal(state, animated: false); return }
-        if let live = liveStep, live == state.step, mode == .countdown || mode == .running || mode == .interrupted { return }
+        if let live = liveStep, live == state.step, mode == .intro || mode == .running || mode == .interrupted { return }
+        cancelIntro()
+        showStatic(state)
+        mode = .idle
+        updateHint()
+        if isInputEnabled { enterReady() }
+    }
+
+    /// The resting screen of a state: the last result (or the first target), no intro.
+    private func showStatic(_ state: R.State) {
+        guard let display, let button else { return }
         table.removeAllChildren()
         display.alpha = 1
         button.alpha = 1
         banner.alpha = 1
         setBanner(round: R.roundFor(step: state.step))
         if state.step > 0 { showResult(state, step: state.step - 1, animated: false) } else { showTarget(state) }
-        mode = .idle
-        updateHint()
-        if isInputEnabled { enterReady() }
     }
 
     override func inputEnabledChanged() {
-        if isInputEnabled { enterReady() } else { button?.setInviting(false); updateHint() }
+        if isInputEnabled { enterReady(); return }
+        button?.setInviting(false)
+        if mode == .intro, let s = shownState {
+            // Nothing is committed before GO: leaving during the intro just returns to the resting screen.
+            cancelIntro()
+            showStatic(s)
+        }
+        updateHint()
     }
 
     private func enterReady() {
-        guard let s = shownState, s.result == nil, isInputEnabled, mode == .idle || mode == .result || mode == .reveal || mode == .ready
+        guard let s = shownState, s.result == nil, isInputEnabled, mode == .idle || mode == .result || mode == .reveal
         else { return }
         if liveStep != s.step, Self.storedStart(Self.key(s, s.step)) != nil { interrupt(s); return }
-        mode = .ready
         setBanner(round: R.roundFor(step: s.step))
-        showTarget(s)
-        button?.setInviting(true)
-        updateHint()
+        startIntro(s, beat: justRevealed)
     }
 
     private func updateHint() {
         let text: String?
         switch mode {
-        case .ready: text = "Tap the button to start"
-        case .countdown: text = "Wait for GO…"
+        case .intro: text = introFast ? nil : "Tap anywhere to speed up"
         case .running:
-            if let s = shownState { text = "Tap at \(R.format(s.targets[R.roundFor(step: s.step)])) s" } else { text = nil }
+            if let s = shownState { text = "Tap the button at \(R.format(s.targets[R.roundFor(step: s.step)])) s" } else { text = nil }
         case .interrupted: text = "Round interrupted"
         default: text = nil
         }
@@ -192,26 +227,38 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         playerNames.indices.contains(seat) ? playerNames[seat] : "Player \(seat + 1)"
     }
 
-    private func targetText(_ s: R.State, round: Int) -> String { "TARGET \(R.format(s.targets[round])) S" }
+    /// "YOUR TIME · R1" / "ALEX'S TIME · R1" (long names shortened so the caption never meets the corner total).
+    private func timeCaption(_ seat: Seat, round: Int) -> String {
+        guard seat != localSeat else { return "YOUR TIME · R\(round + 1)" }
+        let n = name(seat)
+        return "\(n.count > 12 ? n.prefix(11) + "…" : n)'s time · R\(round + 1)"
+    }
+
+    private static func line(_ t: String, size: CGFloat = 13, color: UIColor = UIColor(white: 1, alpha: 0.82)) -> NSAttributedString {
+        TimeTapDisplay.text(t, size: size, weight: .semibold, color: color)
+    }
+
+    /// The other player's result in the round being played, if they already played it (the score to beat).
+    private func friendLine(_ s: R.State, round: Int) -> NSAttributedString? {
+        let other = 1 - R.seatFor(step: s.step)
+        guard let pts = R.points(s, seat: other, round: round) else { return nil }
+        let off = s.offset[other][round]
+        let txt = "\(name(other)): \(R.format(s.targets[round] + off)) · \(pts <= R.perfectPoints ? "perfect" : R.missText(off))"
+        return Self.line(txt, size: 12, color: color(for: other))
+    }
 
     // MARK: Screens
 
+    /// Before a round starts (step 0 / not my turn yet): the target in its slot, an empty clock and the round's rule.
     private func showTarget(_ s: R.State) {
         guard let display else { return }
         let round = R.roundFor(step: s.step)
         display.clear()
         display.setChase(fast: false)
-        display.setCaption("TARGET", corner: "ROUND \(round + 1) OF 3")
-        display.setTime(s.targets[round])
-        let rule = ["Stop the clock at exactly this time", "The clock fades out halfway", "Blind: no clock, count in your head"][round]
-        var line2: NSAttributedString?
-        let other = 1 - R.seatFor(step: s.step)
-        if let pts = R.points(s, seat: other, round: round) {
-            let off = s.offset[other][round]
-            let txt = "\(name(other)): \(R.format(s.targets[round] + off)) · \(pts <= R.perfectPoints ? "perfect" : R.missText(off))"
-            line2 = TimeTapDisplay.text(txt, size: 12, weight: .semibold, color: color(for: other))
-        }
-        display.setSub(TimeTapDisplay.text(rule, size: 13, weight: .semibold, color: UIColor(white: 1, alpha: 0.82)), line2)
+        display.setTarget(s.targets[round])
+        display.setCaption("TIME", corner: TimeTapDisplay.small("Round \(round + 1) of 3", color: UIColor(white: 1, alpha: 0.5)))
+        display.setTime(nil, unitText: nil)
+        display.setSub(Self.line(Self.rules[round]))
     }
 
     /// Result of `step` (already in `s`).
@@ -225,31 +272,30 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         let perfect = pts <= R.perfectPoints
         let tint = perfect ? TimeTapArt.perfect : (off < 0 ? TimeTapArt.early : TimeTapArt.late)
         let isMe = seat == localSeat
+        display.clear()
         display.setChase(fast: false)
-        display.setCaption(isMe ? "YOUR TIME · R\(round + 1)" : "\(name(seat))'s time · R\(round + 1)",
-                           corner: targetText(s, round: round))
+        display.setTarget(s.targets[round])
+        let detail = TimeTapDisplay.small("total \(R.format(R.total(s, seat: seat)))", color: UIColor(white: 1, alpha: 0.55))
+        display.setCaption(timeCaption(seat, round: round), corner: detail)
         let verdict: String
         if interruptedStep == step && isMe { verdict = "INTERRUPTED" } else if timedOut { verdict = "TIME OUT" }
         else if perfect { verdict = "PERFECT!" } else { verdict = "\(R.format(pts)) \(off < 0 ? "EARLY" : "LATE")" }
         let main = TimeTapDisplay.text(verdict, size: 17, weight: .heavy, color: tint, kern: 1.4)
-        let detail = TimeTapDisplay.text("+\(R.format(pts)) · total \(R.format(R.total(s, seat: seat)))", size: 12,
-                                         weight: .semibold, color: UIColor(white: 1, alpha: 0.7))
         guard animated else {
             display.setTime(shown, color: tint)
-            display.setSub(main, detail)
+            display.setSub(main)
             completion?()
             return
         }
-        display.setSub(nil, nil)
-        display.setTime(countFrom ?? shown, color: TimeTapArt.amber)
+        display.corner.alpha = 0
+        display.setTime(countFrom ?? shown, color: TimeTapArt.clock)
         let settle = SKAction.run { [weak self, weak display] in
             guard let self, let display else { return }
             display.setTime(shown, color: tint)
-            display.setSub(main, detail)
-            for l in [display.sub, display.sub2] {
-                l.setScale(0.85)
-                l.run(Motion.springScale(to: 1, duration: 0.4, damping: 0.6))
-            }
+            display.setSub(main)
+            display.sub.setScale(0.85)
+            display.sub.run(Motion.springScale(to: 1, duration: 0.4, damping: 0.6))
+            display.corner.run(.fadeIn(withDuration: 0.3))
             if perfect {
                 Motion.burst(at: display.digitsCenter, in: self.fx, colors: [TimeTapArt.perfect, Theme.P.gold, .white],
                              count: 34, radius: display.size.width * 0.5, dotSize: 3.4, zPosition: 0)
@@ -267,36 +313,99 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         }
     }
 
-    // MARK: Live round
+    // MARK: Intro (automatic, tap to speed up)
 
-    private func startCountdown(_ s: R.State, freezeAt: Int? = nil) {
-        guard let display else { return }
-        mode = .countdown
-        liveStep = s.step
-        button?.setInviting(false)
-        display.setChase(fast: true)
-        let round = R.roundFor(step: s.step)
-        display.setCaption("GET READY", corner: targetText(s, round: round))
-        display.setSub(TimeTapDisplay.text("Press at exactly \(R.format(s.targets[round])) s", size: 13, weight: .semibold,
-                                           color: UIColor(white: 1, alpha: 0.82)))
-        updateHint()
-        var seq: [SKAction] = []
-        for n in [3, 2, 1] {
-            seq.append(.run { [weak self] in self?.display?.setCount(n); self?.haptic(.light) })
-            if n == freezeAt { break }
-            seq.append(.wait(forDuration: Self.countStep))
-        }
-        if freezeAt == nil { seq.append(.run { [weak self] in self?.go(s) }) }
-        run(.sequence(seq), withKey: "countdown")
+    private var pace: Double { introFast ? 1.0 / 3 : 1 }
+
+    private func cancelIntro() {
+        introID += 1
+        introClock.removeAllActions()
+        introHold.removeAllActions()
+        introClock.speed = 1
+        introFast = false
+        if mode == .intro { mode = .idle; liveStep = nil }
     }
 
+    /// ~0.4 s after the round becomes playable: ("YOUR TURN") -> STOP THE TIMER AT -> target pop -> READY? -> 3·2·1 -> GO.
+    private func startIntro(_ s: R.State, beat: Bool) {
+        guard display != nil else { return }
+        cancelIntro()
+        justRevealed = false
+        mode = .intro
+        liveStep = s.step
+        lastSkipTap = -10
+        let id = introID
+        button?.setInviting(false)
+        display?.setChase(fast: true)
+        updateHint()
+        introClock.run(.wait(forDuration: 0.4)) { [weak self] in
+            guard let self, self.introID == id else { return }
+            self.display?.introBegin(pace: self.pace)
+            self.introClock.run(.wait(forDuration: 0.25)) { [weak self] in self?.runIntro(beat ? .yourTurn : .title, s, id: id) }
+        }
+    }
+
+    private func runIntro(_ st: IntroStage, _ s: R.State, id: Int) {
+        guard introID == id, mode == .intro, liveStep == s.step, let display else { return }
+        let round = R.roundFor(step: s.step), rm = reduceMotion, pace = self.pace
+        let wait: TimeInterval
+        switch st {
+        case .yourTurn:
+            display.introBeat("YOUR TURN", color: localSeat.map { color(for: $0) } ?? .white, pace: pace, reduceMotion: rm)
+            wait = 0.75
+        case .title:
+            display.introTitle(rule: Self.line(Self.rules[round]), line2: friendLine(s, round: round), pace: pace,
+                               reduceMotion: rm)
+            wait = 0.55
+        case .pop:
+            display.introPop(s.targets[round], reduceMotion: rm)
+            if !rm {
+                Motion.burst(at: display.targetCenter, in: fx, colors: [TimeTapArt.amber, Theme.P.gold, .white], count: 22,
+                             radius: display.size.width * 0.36, dotSize: 3, zPosition: 0)
+            }
+            haptic(.medium)
+            wait = 0.5   // after the fixed 0.45 s hold below
+        case .ready:
+            display.setCaption("TIME")
+            display.introSettle(pace: pace, reduceMotion: rm)
+            wait = 0.7
+        case .three, .two, .one:
+            display.setCount(st == .three ? 3 : (st == .two ? 2 : 1), pace: pace, reduceMotion: rm)
+            haptic(.light)
+            wait = Self.countStep
+        case .go:
+            go(s)
+            return
+        }
+        #if DEBUG
+        if st == introFreeze { return }
+        #endif
+        guard let next = IntroStage(rawValue: st.rawValue + 1) else { return }
+        let advance: () -> Void = { [weak self] in self?.runIntro(next, s, id: id) }
+        if st == .pop {
+            // The popped target stays up >= 0.45 s at normal speed, even after a skip tap.
+            introHold.run(.wait(forDuration: 0.45)) { [weak self] in
+                guard let self, self.introID == id else { return }
+                self.introClock.run(.wait(forDuration: wait), completion: advance)
+            }
+        } else {
+            introClock.run(.wait(forDuration: wait), completion: advance)
+        }
+    }
+
+    // MARK: Live round
+
     private func go(_ s: R.State) {
-        guard mode == .countdown, liveStep == s.step else { return }
+        guard mode == .intro, liveStep == s.step else { return }
+        introClock.removeAllActions()
+        introHold.removeAllActions()
+        introClock.speed = 1
+        introFast = false
         goTime = ProcessInfo.processInfo.systemUptime
         Self.storeStart(Self.key(s, s.step), Date().timeIntervalSince1970)   // the round is committed from here
         mode = .running
         lastRendered = Int.min
-        display?.setWord("GO!", color: TimeTapArt.perfect)
+        display?.setWord("GO!", color: TimeTapArt.go, reduceMotion: reduceMotion)
         haptic(.medium)
         renderLiveFrame(s)
         updateHint()
@@ -307,14 +416,12 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         guard let display, let step = liveStep else { return }
         let round = R.roundFor(step: step)
         switch mode {
-        case .countdown:
-            display.setCaption("GET READY", corner: targetText(s, round: round))
         case .running:
+            display.setTarget(s.targets[round])
+            display.setCaption("TIME")
             let vis = R.visibility(round: round)
-            display.setCaption(vis == .blind ? "BLIND" : "TIME", corner: targetText(s, round: round))
-            let sub = vis == .visible ? "Stop the clock at \(R.format(s.targets[round])) s"
-                : (vis == .fade ? "The clock fades halfway · keep counting" : "No clock · count in your head")
-            display.setSub(TimeTapDisplay.text(sub, size: 13, weight: .semibold, color: UIColor(white: 1, alpha: 0.82)))
+            display.setSub(vis == .visible ? nil
+                : Self.line(vis == .fade ? "The clock fades halfway · keep counting" : "Blind: no clock · count in your head"))
             display.setChase(fast: true)
         case .interrupted:
             showInterrupted(s)
@@ -359,7 +466,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         display?.digits.removeAllActions()
         // Stop the clock on the exact press time, this very frame (also in Fade / Blind rounds) — no count-up, no wait.
         display?.digits.alpha = 1
-        display?.setTime(p / 10, color: TimeTapArt.amber)
+        display?.setTime(p / 10, color: TimeTapArt.clock)
         if !timeout {
             button?.press()
             haptic(.heavy)
@@ -388,12 +495,12 @@ final class TimeTapStage: GameStage<TimeTapRules> {
 
     private func showInterrupted(_ s: R.State) {
         guard let display else { return }
+        display.clear()
         display.setChase(fast: false)
-        display.setCaption("ROUND INTERRUPTED", corner: targetText(s, round: R.roundFor(step: s.step)))
+        display.setTarget(s.targets[R.roundFor(step: s.step)])
+        display.setCaption("ROUND INTERRUPTED", corner: TimeTapDisplay.small("+5.00", color: TimeTapArt.late))
         display.setTime(nil, color: TimeTapArt.late, dashes: true)
-        display.setSub(TimeTapDisplay.text("This round started and was closed", size: 13, weight: .semibold,
-                                           color: UIColor(white: 1, alpha: 0.82)),
-                       TimeTapDisplay.text("It counts as a miss: +5.00", size: 12, weight: .semibold, color: TimeTapArt.late))
+        display.setSub(Self.line("Started, then closed: it counts as a miss", color: TimeTapArt.late))
     }
 
     // MARK: Animate
@@ -405,7 +512,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         }
         let step = move.r, round = R.roundFor(step: step)
         if seat == localSeat { Self.storeStart(Self.key(before, step), nil) }
-        removeAction(forKey: "countdown")
+        cancelIntro()
         table.removeAllChildren()
         display.alpha = 1; button.alpha = 1; banner.alpha = 1
         setBanner(round: round)
@@ -439,11 +546,12 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         // Friend's round (or a bot's): a short reveal, the clock races to their press.
         liveStep = nil
         mode = .reveal
+        justRevealed = seat != localSeat && after.result == nil
         updateHint()
+        display.clear()
         display.setChase(fast: true)
-        display.setCaption(seat == localSeat ? "YOUR TIME · R\(round + 1)" : "\(name(seat))'s time · R\(round + 1)",
-                           corner: targetText(after, round: round))
-        display.setSub(nil, nil)
+        display.setTarget(after.targets[round])
+        display.setCaption(timeCaption(seat, round: round))
         display.setTime(0)
         let dur = 0.9
         display.run(.sequence([
@@ -460,8 +568,8 @@ final class TimeTapStage: GameStage<TimeTapRules> {
     // MARK: Final table
 
     private func showFinal(_ s: R.State, animated: Bool) {
+        cancelIntro()
         mode = .final
-        removeAction(forKey: "countdown")
         button?.setInviting(false)
         updateHint()
         table.removeAllChildren()
@@ -579,17 +687,22 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         guard isInputEnabled, let t = touches.first, let s = shownState, let button else { return }
         let p = t.location(in: self)
         switch mode {
-        case .ready:
-            guard hitsButton(p) else { return }
-            button.press()
-            haptic(.medium)
-            startCountdown(s)
-        case .countdown:
-            if hitsButton(p) { button.wobble(); haptic(.light) }
+        case .intro:
+            // A tap anywhere makes the rest of the intro run 3x faster (the target pop still holds, see runIntro).
+            lastSkipTap = t.timestamp
+            if hitsButton(p) { button.wobble() }
+            guard !introFast else { return }
+            introFast = true
+            introClock.speed = 3
+            hapticSelection()
+            updateHint()
         case .running:
             // The whole stage under the display is the button while the clock runs (a near miss still counts).
             guard p.y < displayBottom else { return }
-            press(ms: Int(((t.timestamp - goTime) * 1000).rounded()), s, timeout: false)
+            let ms = Int(((t.timestamp - goTime) * 1000).rounded())
+            // A skip tap that ran into GO is not a press: ignore touches < 150 ms after GO if one came < 0.3 s before it.
+            if ms < 150, goTime - lastSkipTap < 0.3 { return }
+            press(ms: ms, s, timeout: false)
         default:
             break
         }
@@ -637,13 +750,15 @@ final class TimeTapStage: GameStage<TimeTapRules> {
                 return s
             }
             switch demo {
-            case "target":
-                self.mode = .idle
-                self.enterReady()
-            case "countdown":
-                self.startCountdown(s0, freezeAt: freeze ? 2 : nil)
+            case "intro", "pop", "ready", "countdown":
+                // Restart the auto intro; with -timeTapFreeze it holds on the title / pop / READY? / "2".
+                let stops: [String: IntroStage] = ["intro": .title, "pop": .pop, "ready": .ready, "countdown": .two]
+                self.introFreeze = freeze ? stops[demo] : nil
+                self.startIntro(s0, beat: false)
             case "running", "blind":
                 let s = demo == "blind" ? advance(s0, to: 4) : s0
+                self.cancelIntro()
+                self.display?.clear()
                 self.shownState = s
                 self.setBanner(round: R.roundFor(step: s.step))
                 self.liveStep = s.step
@@ -659,9 +774,11 @@ final class TimeTapStage: GameStage<TimeTapRules> {
                 let round = R.roundFor(step: s0.step)
                 let p = s0.targets[round] * 10 + (demo == "perfect" ? 4 : 30)
                 let s = R.apply(R.Move(r: s0.step, p: p), by: R.seatFor(step: s0.step), to: s0)
+                self.cancelIntro()
                 self.shownState = s
                 self.liveStep = s0.step
                 self.mode = .pressed
+                self.updateHint()
                 self.button?.press()
                 self.showResult(s, step: s0.step, animated: true, countFrom: nil)
             case "reveal":
