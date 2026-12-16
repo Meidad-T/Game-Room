@@ -620,8 +620,13 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
             let wl = self.text("WATCH REPLAY", 10, .bold, A.pal.text, kern: 1.1, at: CGPoint(x: 8, y: 0))
             pill.addChild(wl)
             let nextRound = min(R.roundCount, self.myNextRound(after) + 1)
-            let next = self.text(final ? "RESULTS ›" : w >= 300 ? "PLAY ROUND \(nextRound) ›" : "PLAY ›", 10.5, .heavy,
+            // The long hint only when it clears the pill with a 12 pt gap (small cards get "PLAY ›").
+            let room = (w / 2 - 14) - (pillPos.x + pillW / 2) - 12
+            var next = self.text(final ? "RESULTS ›" : "PLAY ROUND \(nextRound) ›", 10.5, .heavy,
                                  self.roundColor, kern: 1.2, at: CGPoint(x: w / 2 - 14, y: pillPos.y))
+            if !final, next.frame.width > room {
+                next = self.text("PLAY ›", 10.5, .heavy, self.roundColor, kern: 1.2, at: CGPoint(x: w / 2 - 14, y: pillPos.y))
+            }
             next.horizontalAlignmentMode = .right
             card.addChild(next)
             next.run(.repeatForever(.sequence([.fadeAlpha(to: 0.35, duration: 0.6), .fadeAlpha(to: 1, duration: 0.6)])))
