@@ -6,12 +6,13 @@ import UIKit
 /// ("TIME": intro words, the 3-2-1 countdown, the running clock and the result).
 ///
 /// Flow of a round (local player): an automatic animated intro ~0.4 s after the round becomes playable ("STOP THE TIMER
-/// AT" -> the target pops in -> "READY?" -> 3·2·1; taps make it run 3x faster) -> GO (round committed: the start is
-/// persisted, see `storeStart`) -> running (clock visible / fades halfway / blind) -> press -> `submit`.
-/// `animate` then shows the result; a friend's (or bot's) round plays as a short reveal (<= 2 s).
+/// AT" -> the target pops in -> "READY?"; taps make this part run 3x faster) -> 3 · 2 · 1 in REAL seconds -> GO
+/// (round committed: the start is persisted, see `storeStart`) -> running (clock visible in rounds 1-2, hidden in the
+/// tiebreaker) -> press -> `submit`. The tiebreaker (only after a tie) opens with IT'S A TIE! -> TIEBREAKER -> THE TIMER
+/// WILL BE HIDDEN. `animate` then shows the result; a friend's (or bot's) round plays as a short reveal (<= 2 s).
 ///
-/// DEBUG Lab flags: `-timeTapDemo intro|pop|ready|countdown|running|blind|result|perfect|reveal|final`,
-/// `-timeTapFreeze YES`.
+/// DEBUG Lab flags: `-timeTapDemo intro|pop|ready|countdown|tiebreak|running|running2|hidden|result|perfect|reveal|tie|
+/// final|finaltb`, `-timeTapFreeze YES`.
 final class TimeTapStage: GameStage<TimeTapRules> {
     typealias R = TimeTapRules
 
@@ -34,9 +35,11 @@ final class TimeTapStage: GameStage<TimeTapRules> {
     private var interruptedStep: Int?
     private var lastRendered = Int.min
 
-    /// Intro timeline: waits run on `introClock` (speed 1, or 3 after a skip tap); the target pop's minimum hold runs on
-    /// `introHold` (always speed 1). `introID` invalidates callbacks of a cancelled intro.
-    private enum IntroStage: Int { case yourTurn, title, pop, ready, three, two, one, go }
+    /// Intro timeline: waits run on `introClock` (speed 1, or 3 after a skip tap); the target pop's and the "timer will
+    /// be hidden" warning's minimum holds run on `introHold` (always speed 1). `introID` invalidates callbacks of a
+    /// cancelled intro. The tiebreaker opens with IT'S A TIE! -> TIEBREAKER -> THE TIMER WILL BE HIDDEN.
+    /// The countdown (three...go) runs in REAL seconds, driven by `update` from `countBase` (never sped up).
+    private enum IntroStage: Int { case yourTurn, tie, tiebreaker, hidden, title, pop, ready, three, two, one, go }
     private let introClock = SKNode()
     private let introHold = SKNode()
     private var introID = 0
@@ -45,14 +48,20 @@ final class TimeTapStage: GameStage<TimeTapRules> {
     private var lastSkipTap: TimeInterval = -10
     /// A friend's round was just revealed: the next intro opens with a short "YOUR TURN" beat.
     private var justRevealed = false
+    /// Uptime when "3" appeared: "2" at +1 s, "1" at +2 s, GO (t = 0) at exactly +3 s. nil = no countdown running.
+    private var countBase: TimeInterval?
+    /// The countdown number on screen (3, 2, 1).
+    private var countShown = 0
     #if DEBUG
     private var introFreeze: IntroStage?
     #endif
 
-    private static let bannerTitles = ["ROUND 1 · WARM-UP", "ROUND 2 · FADE", "ROUND 3 · BLIND"]
-    private static let countStep: TimeInterval = 0.62
-    private static let rules = ["The clock runs the whole time", "The clock fades out halfway",
-                                "Blind round: no clock, count in your head"]
+    private static let bannerTitles = ["ROUND 1", "ROUND 2", "TIEBREAKER"]
+    private static let tieBanner = "IT'S A TIE · TIEBREAKER NEXT"
+    /// One countdown beat = one real second (3 · 2 · 1 · GO sets the rhythm of the seconds).
+    private static let countStep: TimeInterval = 1.0
+    private static let rules = ["The clock runs the whole time", "The clock runs the whole time",
+                                "Timer hidden: count the seconds in your head"]
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
 
     // MARK: Setup / layout
@@ -163,7 +172,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         display.alpha = 1
         button.alpha = 1
         banner.alpha = 1
-        setBanner(round: R.roundFor(step: state.step))
+        setBanner(state)
         if state.step > 0 { showResult(state, step: state.step - 1, animated: false) } else { showTarget(state) }
     }
 
@@ -189,7 +198,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
     private func updateHint() {
         let text: String?
         switch mode {
-        case .intro: text = introFast ? nil : "Tap anywhere to speed up"
+        case .intro: text = countBase != nil ? "One beat = one second" : (introFast ? nil : "Tap anywhere to speed up")
         case .running:
             if let s = shownState { text = "Tap the button at \(R.format(s.targets[R.roundFor(step: s.step)])) s" } else { text = nil }
         case .interrupted: text = "Round interrupted"
@@ -204,10 +213,19 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         }
     }
 
+    /// The banner for a resting state: the round, or "IT'S A TIE · TIEBREAKER NEXT" right after a tied round 2.
+    private func setBanner(_ s: R.State) {
+        if s.result == nil, s.step == R.regularSteps { setBanner(text: Self.tieBanner, color: TimeTapArt.amber) }
+        else { setBanner(round: s.result == nil ? R.roundFor(step: s.step) : nil) }
+    }
+
     private func setBanner(round: Int?) {
-        let text = round.map { Self.bannerTitles[min(max($0, 0), 2)] } ?? "GAME OVER"
+        setBanner(text: round.map { Self.bannerTitles[min(max($0, 0), 2)] } ?? "GAME OVER", color: Theme.P.text)
+    }
+
+    private func setBanner(text: String, color: UIColor) {
         let attr = NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: 12, weight: .bold),
-                                                                 .foregroundColor: Theme.P.text, .kern: 1.8])
+                                                                 .foregroundColor: color, .kern: 1.8])
         bannerLabel.attributedText = attr
         let w = ceil(attr.size().width + 34)
         banner.texture = GameArt.texture("timetap-pill-\(Int(w))", size: CGSize(width: w, height: 26)) { ctx, r in
@@ -229,9 +247,10 @@ final class TimeTapStage: GameStage<TimeTapRules> {
 
     /// "YOUR TIME · R1" / "ALEX'S TIME · R1" (long names shortened so the caption never meets the corner total).
     private func timeCaption(_ seat: Seat, round: Int) -> String {
-        guard seat != localSeat else { return "YOUR TIME · R\(round + 1)" }
+        let r = round >= R.tiebreakerRound ? "TB" : "R\(round + 1)"
+        guard seat != localSeat else { return "YOUR TIME · \(r)" }
         let n = name(seat)
-        return "\(n.count > 12 ? n.prefix(11) + "…" : n)'s time · R\(round + 1)"
+        return "\(n.count > 12 ? n.prefix(11) + "…" : n)'s time · \(r)"
     }
 
     private static func line(_ t: String, size: CGFloat = 13, color: UIColor = UIColor(white: 1, alpha: 0.82)) -> NSAttributedString {
@@ -256,7 +275,9 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         display.clear()
         display.setChase(fast: false)
         display.setTarget(s.targets[round])
-        display.setCaption("TIME", corner: TimeTapDisplay.small("Round \(round + 1) of 3", color: UIColor(white: 1, alpha: 0.5)))
+        let corner = round >= R.tiebreakerRound ? TimeTapDisplay.small("Tiebreaker · hidden", color: TimeTapArt.late)
+            : TimeTapDisplay.small("Round \(round + 1) of \(R.regularRounds)", color: UIColor(white: 1, alpha: 0.5))
+        display.setCaption("TIME", corner: corner)
         display.setTime(nil, unitText: nil)
         display.setSub(Self.line(Self.rules[round]))
     }
@@ -323,10 +344,13 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         introHold.removeAllActions()
         introClock.speed = 1
         introFast = false
+        countBase = nil
         if mode == .intro { mode = .idle; liveStep = nil }
     }
 
     /// ~0.4 s after the round becomes playable: ("YOUR TURN") -> STOP THE TIMER AT -> target pop -> READY? -> 3·2·1 -> GO.
+    /// The tiebreaker opens with IT'S A TIE! (step 4) or YOUR TURN (step 5, after the friend's reveal) -> TIEBREAKER ->
+    /// THE TIMER WILL BE HIDDEN.
     private func startIntro(_ s: R.State, beat: Bool) {
         guard display != nil else { return }
         cancelIntro()
@@ -338,21 +362,54 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         button?.setInviting(false)
         display?.setChase(fast: true)
         updateHint()
+        let first: IntroStage
+        if R.roundFor(step: s.step) >= R.tiebreakerRound {
+            first = s.step == R.regularSteps ? .tie : (beat ? .yourTurn : .tiebreaker)
+        } else {
+            first = beat ? .yourTurn : .title
+        }
         introClock.run(.wait(forDuration: 0.4)) { [weak self] in
             guard let self, self.introID == id else { return }
             self.display?.introBegin(pace: self.pace)
-            self.introClock.run(.wait(forDuration: 0.25)) { [weak self] in self?.runIntro(beat ? .yourTurn : .title, s, id: id) }
+            self.introClock.run(.wait(forDuration: 0.25)) { [weak self] in self?.runIntro(first, s, id: id) }
+        }
+    }
+
+    private func nextStage(after st: IntroStage, round: Int) -> IntroStage? {
+        switch st {
+        case .yourTurn: return round >= R.tiebreakerRound ? .tiebreaker : .title
+        case .three, .two, .one, .go: return nil   // the countdown runs in `update` (real seconds)
+        default: return IntroStage(rawValue: st.rawValue + 1)
         }
     }
 
     private func runIntro(_ st: IntroStage, _ s: R.State, id: Int) {
         guard introID == id, mode == .intro, liveStep == s.step, let display else { return }
         let round = R.roundFor(step: s.step), rm = reduceMotion, pace = self.pace
-        let wait: TimeInterval
+        var wait: TimeInterval = 0
+        /// Minimum time at normal speed (on `introHold`), even after a skip tap.
+        var hold: TimeInterval = 0
         switch st {
         case .yourTurn:
             display.introBeat("YOUR TURN", color: localSeat.map { color(for: $0) } ?? .white, pace: pace, reduceMotion: rm)
             wait = 0.75
+        case .tie:
+            let tot = R.format(R.regularTotal(s, seat: 0))
+            display.introBeat("IT'S A TIE!", color: TimeTapArt.amber, line: Self.line("Both totals \(tot)"), pace: pace,
+                              reduceMotion: rm)
+            display.flashBulbs()
+            hapticNotify(.warning)
+            wait = 1.0
+        case .tiebreaker:
+            display.introBeat("TIEBREAKER", color: .white, line: Self.line("One more round decides it"), pace: pace,
+                              reduceMotion: rm)
+            haptic(.medium)
+            wait = 1.0
+        case .hidden:
+            display.introHidden(pace: pace, reduceMotion: rm)
+            haptic(.heavy)
+            hold = 1.5
+            wait = 0.15
         case .title:
             display.introTitle(rule: Self.line(Self.rules[round]), line2: friendLine(s, round: round), pace: pace,
                                reduceMotion: rm)
@@ -364,27 +421,33 @@ final class TimeTapStage: GameStage<TimeTapRules> {
                              radius: display.size.width * 0.36, dotSize: 3, zPosition: 0)
             }
             haptic(.medium)
-            wait = 0.5   // after the fixed 0.45 s hold below
+            hold = 0.45
+            wait = 0.5
         case .ready:
             display.setCaption("TIME")
             display.introSettle(pace: pace, reduceMotion: rm)
             wait = 0.7
-        case .three, .two, .one:
-            display.setCount(st == .three ? 3 : (st == .two ? 2 : 1), pace: pace, reduceMotion: rm)
-            haptic(.light)
-            wait = Self.countStep
-        case .go:
-            go(s)
+        case .three:
+            // From here on: real seconds, no speed-up (taps are ignored until GO).
+            introClock.removeAllActions()
+            introHold.removeAllActions()
+            introClock.speed = 1
+            introFast = false
+            countBase = ProcessInfo.processInfo.systemUptime
+            showCount(3)
+            updateHint()
+            return
+        case .two, .one, .go:
             return
         }
         #if DEBUG
         if st == introFreeze { return }
         #endif
-        guard let next = IntroStage(rawValue: st.rawValue + 1) else { return }
+        guard let next = nextStage(after: st, round: round) else { return }
         let advance: () -> Void = { [weak self] in self?.runIntro(next, s, id: id) }
-        if st == .pop {
-            // The popped target stays up >= 0.45 s at normal speed, even after a skip tap.
-            introHold.run(.wait(forDuration: 0.45)) { [weak self] in
+        if hold > 0 {
+            // The popped target / the hidden-timer warning stays up at normal speed, even after a skip tap.
+            introHold.run(.wait(forDuration: hold)) { [weak self] in
                 guard let self, self.introID == id else { return }
                 self.introClock.run(.wait(forDuration: wait), completion: advance)
             }
@@ -393,15 +456,45 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         }
     }
 
+    private func showCount(_ n: Int) {
+        countShown = n
+        display?.setCount(n, pace: 1, reduceMotion: reduceMotion)
+        haptic(.light)
+    }
+
+    /// The 3 · 2 · 1 · GO beats, exactly `countStep` (1 s) apart from `countBase` (frame-accurate, no drift).
+    private func tickCountdown() {
+        guard mode == .intro, let base = countBase, let s = shownState, liveStep == s.step else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let due = base + Double(4 - countShown) * Self.countStep   // the next beat: 2 at +1 s, 1 at +2 s, GO at +3 s
+        guard now >= due else { return }
+        if now - due > 0.25 {
+            // The scene was paused / stalled: keep the number up one more full second instead of jumping ahead.
+            countBase = now - Double(3 - countShown) * Self.countStep
+            return
+        }
+        if countShown <= 1 {
+            countBase = nil
+            go(s, at: due)
+            return
+        }
+        showCount(countShown - 1)
+        #if DEBUG
+        if introFreeze == .two, countShown == 2 { countBase = nil }
+        #endif
+    }
+
     // MARK: Live round
 
-    private func go(_ s: R.State) {
+    /// GO: the clock's t = 0 is the exact beat time `at` (uptime), one second after "1".
+    private func go(_ s: R.State, at time: TimeInterval) {
         guard mode == .intro, liveStep == s.step else { return }
         introClock.removeAllActions()
         introHold.removeAllActions()
         introClock.speed = 1
         introFast = false
-        goTime = ProcessInfo.processInfo.systemUptime
+        countBase = nil
+        goTime = time
         Self.storeStart(Self.key(s, s.step), Date().timeIntervalSince1970)   // the round is committed from here
         mode = .running
         lastRendered = Int.min
@@ -418,10 +511,13 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         switch mode {
         case .running:
             display.setTarget(s.targets[round])
-            display.setCaption("TIME")
-            let vis = R.visibility(round: round)
-            display.setSub(vis == .visible ? nil
-                : Self.line(vis == .fade ? "The clock fades halfway · keep counting" : "Blind: no clock · count in your head"))
+            if R.visibility(round: round) == .blind {
+                display.setCaption("TIME", corner: TimeTapDisplay.small("Timer hidden", color: TimeTapArt.late))
+                display.setSub(Self.line("Count the seconds in your head"))
+            } else {
+                display.setCaption("TIME")
+                display.setSub(nil)
+            }
             display.setChase(fast: true)
         case .interrupted:
             showInterrupted(s)
@@ -431,29 +527,15 @@ final class TimeTapStage: GameStage<TimeTapRules> {
     }
 
     override func update(_ currentTime: TimeInterval) {
+        if mode == .intro { tickCountdown(); return }
         guard mode == .running, let s = shownState, let step = liveStep, let display else { return }
         let ms = Int((ProcessInfo.processInfo.systemUptime - goTime) * 1000)
         let round = R.roundFor(step: step)
         let cap = R.capMs(s, round: round)
         if ms >= cap { press(ms: cap, s, timeout: true); return }
         guard ms >= 320 else { return }   // "GO!" stays up a moment
-        let target = s.targets[round] * 10
-        let value: Int
-        switch R.visibility(round: round) {
-        case .visible: value = ms / 10
-        case .fade: value = ms < target / 2 ? ms / 10 : -1
-        case .blind: value = -1
-        }
+        let value = R.visibility(round: round) == .blind ? -1 : ms / 10
         guard value != lastRendered else { return }
-        if value < 0, lastRendered >= 0 {
-            // Halfway fade: the digits dissolve into ghost segments.
-            lastRendered = value
-            display.digits.run(.sequence([.fadeAlpha(to: 0, duration: 0.3), .run { [weak display] in
-                display?.setTime(nil, dashes: true)
-                display?.digits.alpha = 0
-            }, .fadeAlpha(to: 1, duration: 0.3)]))
-            return
-        }
         lastRendered = value
         if value < 0 { display.setTime(nil, dashes: true) } else { display.setTime(value) }
     }
@@ -464,7 +546,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         let p = min(max(0, ms), cap)
         mode = .pressed
         display?.digits.removeAllActions()
-        // Stop the clock on the exact press time, this very frame (also in Fade / Blind rounds) — no count-up, no wait.
+        // Stop the clock on the exact press time, this very frame (also in the hidden tiebreaker) — no count-up, no wait.
         display?.digits.alpha = 1
         display?.setTime(p / 10, color: TimeTapArt.clock)
         if !timeout {
@@ -526,6 +608,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
                 }
             } else {
                 self.mode = .result
+                if after.step == R.regularSteps { self.announceTie() }   // tied after round 2: the tiebreaker is next
                 completion()
             }
         }
@@ -534,10 +617,8 @@ final class TimeTapStage: GameStage<TimeTapRules> {
             // My own live press: reveal the time (counted up when the clock was hidden).
             liveStep = nil
             mode = .result
-            let vis = R.visibility(round: round)
-            let hidden = interruptedStep == step || vis == .blind || (vis == .fade && lastRendered < 0)
             // The clock already stopped on the press (press(ms:)): only an interrupted round counts up.
-            showResult(after, step: step, animated: true, countFrom: interruptedStep == step && hidden ? 0 : nil) { [weak self] in
+            showResult(after, step: step, animated: true, countFrom: interruptedStep == step ? 0 : nil) { [weak self] in
                 self?.run(.wait(forDuration: 0.6), completion: finish)
             }
             updateHint()
@@ -565,6 +646,16 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         }
     }
 
+    /// Round 2 ended in a tie: the banner turns into "IT'S A TIE · TIEBREAKER NEXT" (gold) with a small pop.
+    private func announceTie() {
+        setBanner(text: Self.tieBanner, color: TimeTapArt.amber)
+        banner.removeAllActions()
+        banner.setScale(reduceMotion ? 1 : 0.8)
+        if !reduceMotion { banner.run(Motion.springScale(to: 1, duration: 0.45, damping: 0.55)) }
+        display?.flashBulbs()
+        hapticNotify(.warning)
+    }
+
     // MARK: Final table
 
     private func showFinal(_ s: R.State, animated: Bool) {
@@ -583,8 +674,9 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         let bottomY = min(area.minY + Self.panelZone + 40, topY - 230)
         let regionH = topY - bottomY
         let cw = min(area.width - 28, 360)
+        let rows = R.hasTiebreaker(s) ? R.rounds : R.regularRounds   // the tiebreaker row only when it was played
         let rh = min(42, max(28, (regionH - 70) / 5))
-        let ch = 60 + rh * 5 + 8
+        let ch = 60 + rh * CGFloat(rows + 2) + 8
         let card = SKSpriteNode(texture: GameArt.texture("timetap-card-\(Int(cw))x\(Int(ch))", size: CGSize(width: cw, height: ch)) { ctx, r in
             let p = UIBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 22)
             ctx.addPath(p.cgPath)
@@ -622,7 +714,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         let winner: Seat? = { if case .win(let w)? = s.result { return w } else { return nil } }()
         if let w = winner {
             // Winner's column: a soft tinted lane from the names down to the total.
-            let laneH = rh * 4 + 26
+            let laneH = rh * CGFloat(rows + 1) + 26
             let lane = SKShapeNode(rect: CGRect(x: -colW / 2, y: -laneH / 2, width: colW, height: laneH), cornerRadius: 14)
             lane.fillColor = color(for: w).withAlphaComponent(Theme.pick(0.2, 0.16))
             lane.strokeColor = color(for: w).withAlphaComponent(0.45)
@@ -634,9 +726,14 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         for seat in 0..<2 {
             label(name(seat), 14, .bold, color(for: seat), x: cols[seat], y: y)
         }
-        for round in 0..<R.rounds {
+        for round in 0..<rows {
             y -= rh
-            label("R\(round + 1)  \(R.format(s.targets[round])) s", 13, .semibold, dim, x: left, y: y, align: .left)
+            if round >= R.tiebreakerRound {
+                label("TIEBREAKER", 9, .bold, TimeTapArt.amber, x: left, y: y + 8, align: .left, kern: 1.2)
+                label("\(R.format(s.targets[round])) s · hidden", 12, .semibold, dim, x: left, y: y - 7, align: .left)
+            } else {
+                label("R\(round + 1)  \(R.format(s.targets[round])) s", 13, .semibold, dim, x: left, y: y, align: .left)
+            }
             let p0 = R.points(s, seat: 0, round: round) ?? 0, p1 = R.points(s, seat: 1, round: round) ?? 0
             for seat in 0..<2 {
                 let off = s.offset[seat][round], pts = seat == 0 ? p0 : p1
@@ -659,6 +756,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
             label(R.format(R.total(s, seat: seat)), 24, .heavy, won ? Theme.P.gold : text, x: cols[seat], y: y)
         }
         if winner == nil { label("DRAW", 10, .bold, dim, x: 0, y: y - 18, kern: 1.4) }
+        else if rows > R.regularRounds { label("DECIDED BY THE TIEBREAKER", 9, .bold, TimeTapArt.amber, x: 0, y: y - 27, kern: 1.2) }
         if animated {
             table.alpha = 0
             table.setScale(0.96)
@@ -688,6 +786,8 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         let p = t.location(in: self)
         switch mode {
         case .intro:
+            // The 3 · 2 · 1 countdown always runs in real seconds: taps do nothing there.
+            guard countBase == nil else { return }
             // A tap anywhere makes the rest of the intro run 3x faster (the target pop still holds, see runIntro).
             lastSkipTap = t.timestamp
             if hitsButton(p) { button.wobble() }
@@ -749,14 +849,29 @@ final class TimeTapStage: GameStage<TimeTapRules> {
                 }
                 return s
             }
+            /// Regular rounds played to a tie (0.40 each: +0.30 / -0.20 / -0.10 / +0.20), up to `step` (<= 4).
+            func tied(_ step: Int) -> R.State {
+                var s = s0
+                let offs = [300, -200, -100, 200]
+                while s.step < min(step, R.regularSteps) {
+                    let m = R.Move(r: s.step, p: s.targets[R.roundFor(step: s.step)] * 10 + offs[s.step])
+                    s = R.apply(m, by: R.seatFor(step: s.step), to: s)
+                }
+                return s
+            }
             switch demo {
-            case "intro", "pop", "ready", "countdown":
-                // Restart the auto intro; with -timeTapFreeze it holds on the title / pop / READY? / "2".
-                let stops: [String: IntroStage] = ["intro": .title, "pop": .pop, "ready": .ready, "countdown": .two]
+            case "intro", "pop", "ready", "countdown", "tiebreak":
+                // Restart the auto intro; with -timeTapFreeze it holds on the title / pop / READY? / "2" / the
+                // tiebreaker's "THE TIMER WILL BE HIDDEN".
+                let stops: [String: IntroStage] = ["intro": .title, "pop": .pop, "ready": .ready, "countdown": .two,
+                                                   "tiebreak": .hidden]
                 self.introFreeze = freeze ? stops[demo] : nil
-                self.startIntro(s0, beat: false)
-            case "running", "blind":
-                let s = demo == "blind" ? advance(s0, to: 4) : s0
+                let s = demo == "tiebreak" ? tied(R.regularSteps) : s0
+                self.shownState = s
+                self.setBanner(round: R.roundFor(step: s.step))
+                self.startIntro(s, beat: false)
+            case "running", "running2", "blind", "hidden":
+                let s = demo == "running2" ? advance(s0, to: 2) : (demo == "blind" || demo == "hidden" ? tied(4) : s0)
                 self.cancelIntro()
                 self.display?.clear()
                 self.shownState = s
@@ -765,10 +880,12 @@ final class TimeTapStage: GameStage<TimeTapRules> {
                 self.mode = .running
                 self.renderLiveFrame(s)
                 self.updateHint()
-                self.goTime = ProcessInfo.processInfo.systemUptime - (demo == "blind" ? 2.4 : 0.87)
+                let hidden = R.visibility(round: R.roundFor(step: s.step)) == .blind
+                let shown = demo == "running2" ? 143 : (hidden ? 240 : 87)
+                self.goTime = ProcessInfo.processInfo.systemUptime - Double(shown) / 100
                 if freeze {
                     self.mode = .pressed   // stop the update loop at this frame
-                    if demo == "blind" { self.display?.setTime(nil, dashes: true) } else { self.display?.setTime(87) }
+                    if hidden { self.display?.setTime(nil, dashes: true) } else { self.display?.setTime(shown) }
                 }
             case "result", "perfect":
                 let round = R.roundFor(step: s0.step)
@@ -793,8 +910,19 @@ final class TimeTapStage: GameStage<TimeTapRules> {
                     self.mode = .idle
                     self.enterReady()
                 }
-            case "final":
-                let s = advance(s0, to: R.steps)
+            case "tie":
+                // The friend's round 2 ends in a tie: reveal -> "IT'S A TIE · TIEBREAKER NEXT" -> the tiebreaker intro.
+                let before = tied(R.regularSteps - 1)
+                let move = R.Move(r: before.step, p: before.targets[1] * 10 + 200)
+                let after = R.apply(move, by: R.seatFor(step: before.step), to: before)
+                self.shownState = after
+                self.animate(move, by: R.seatFor(step: before.step), from: before, to: after, isReplay: true) { [weak self] in
+                    guard let self, !freeze else { return }
+                    self.mode = .idle
+                    self.enterReady()
+                }
+            case "final", "finaltb":
+                let s = advance(demo == "finaltb" ? tied(R.regularSteps) : s0, to: R.steps)
                 self.shownState = s
                 self.showFinal(s, animated: true)
             default:
