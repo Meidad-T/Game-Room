@@ -71,8 +71,10 @@ extension PileUpStage {
 
     func applyDemoExtras(_ mode: String, _ s: PileUpState) {
         if mode == "picker", picker == nil, isMyTurn(s) { openPicker(card: 112, cancellable: true, s: s) }
-        if mode == "dumpfill", let top = s.discard.last, let node = pileNodes[top], node.body.childNode(withName: "demoFill") == nil {
+        if mode == "dumpfill", let top = s.discard.last, let node = pileNodes[top] {
             node.show(.dump(filled: nil))
+        }
+        if mode == "dumpfill", let top = s.discard.last, let node = pileNodes[top], node.body.childNode(withName: "demoFill") == nil {
             let fill = PileUpDumpFill(cardWidth: node.cardWidth, color: 3)
             fill.name = "demoFill"
             fill.zPosition = 1

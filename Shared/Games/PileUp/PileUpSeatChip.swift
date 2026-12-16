@@ -34,10 +34,12 @@ final class PileUpSeatChip: SKNode {
         initial.zPosition = 1
         nameLabel.fontSize = d >= 48 ? 12 : 11
         nameLabel.verticalAlignmentMode = .center
-        nameLabel.position = CGPoint(x: 0, y: -d / 2 - 11)
-        count.position = CGPoint(x: d * 0.42, y: -d * 0.3)
+        nameLabel.zPosition = 1
+        nameLabel.position = CGPoint(x: 0, y: -d / 2 - 17)
+        count.position = CGPoint(x: 0, y: -d / 2 + 1)
         count.zPosition = 3
-        below.position = CGPoint(x: 0, y: -d / 2 - 25)
+        below.position = CGPoint(x: 0, y: -d / 2 - 31)
+        below.zPosition = 1
         timer.lineWidth = 3
         timer.lineCap = .round
         timer.zPosition = 2
@@ -71,7 +73,7 @@ final class PileUpSeatChip: SKNode {
             .font: UIFont.systemFont(ofSize: nameLabel.fontSize, weight: .semibold),
             .foregroundColor: isTurn && !removed ? p.text : p.textDim])
         // Count badge.
-        let bh: CGFloat = diameter >= 48 ? 20 : 18
+        let bh: CGFloat = diameter >= 48 ? 18 : 16
         if removed || isWinner {
             count.isHidden = true
         } else {

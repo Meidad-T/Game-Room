@@ -55,6 +55,7 @@ final class PileUpStage: GameStage<PileUpRules> {
     var toastShowing = false
     // Hand scrolling
     var handScroll: CGFloat = 0
+    private var handWasMine = false
     var scrollMax: CGFloat = 0
     private var touchStart: CGPoint?
     private var scrolling = false
@@ -65,6 +66,8 @@ final class PileUpStage: GameStage<PileUpRules> {
     /// The state on screen (the crafted one in a DEBUG demo).
     var displayed: PileUpState?
     var demoToastShown = false
+    /// The Dump on the pile while its fill animation runs (its face is left alone until it ends).
+    var fillingCard: Int?
     /// DEBUG Lab scene (`-pileUpDemo …`): the stage shows a crafted state and ignores the real one.
     var demo: String?
 
@@ -74,20 +77,23 @@ final class PileUpStage: GameStage<PileUpRules> {
         backgroundColor = PileUpArt.pal.room
         tableBG.anchorPoint = .zero
         tableBG.zPosition = -10
-        let layers: [(SKNode, CGFloat)] = [(tableBG, -10), (centerLayer, 0), (seatLayer, 5), (handLayer, 10),
-                                           (flyLayer, 20), (uiLayer, 30)]
+        // The host sets `ignoresSiblingOrder`: every node has an explicit z. Cards step by 10 (their insides use -1...3).
+        let layers: [(SKNode, CGFloat)] = [(tableBG, -10), (centerLayer, 0), (seatLayer, 200), (handLayer, 300),
+                                           (flyLayer, 2000), (uiLayer, 3000)]
         for (n, z) in layers { n.zPosition = z; addChild(n) }
         arrowsHolder.addChild(arrows)
         arrowsHolder.zPosition = -2
         colorRing.zPosition = -1
-        stackBadge.zPosition = 20
-        deckHint.zPosition = 20
+        stackBadge.zPosition = 100
+        deckHint.zPosition = 100
         for n in [arrowsHolder, colorRing, stackBadge, deckHint] as [SKNode] { centerLayer.addChild(n) }
         statusLabel.fontName = Theme.skFontName(.semibold)
         statusLabel.verticalAlignmentMode = .center
         statusLabel.zPosition = 1
         timerTrack.lineWidth = 0
         timerFill.lineWidth = 0
+        timerFill.zPosition = 1
+        doneButton.zPosition = 2
         doneButton.name = "done"
         for n in [statusLabel, timerTrack, timerFill, doneButton] as [SKNode] { uiLayer.addChild(n) }
         #if DEBUG
@@ -164,17 +170,17 @@ final class PileUpStage: GameStage<PileUpRules> {
         deckNodes = (0..<3).map { i in
             let n = PileUpCardNode(face: nil, faceUp: false, width: L.pileW)
             n.position = CGPoint(x: L.deck.x - CGFloat(i) * 1.5, y: L.deck.y + CGFloat(i) * 2.5)
-            n.zPosition = CGFloat(i)
+            n.zPosition = CGFloat(i) * 10
             n.name = "deck"
             centerLayer.addChild(n)
             return n
         }
         // Direction arrows: a flat ellipse around both piles, slowly turning in play direction.
-        let r = min(L.area.width * 0.44, L.pileW * 2.3)
+        let r = L.arrowsR
         arrows.texture = PileUpArt.directionArrows(radius: r, lineWidth: 3.5)
         arrows.size = arrows.texture?.size() ?? .zero
         arrowsHolder.position = L.center
-        arrowsHolder.yScale = min(0.62, (L.pileH * 1.5) / (r * 2))
+        arrowsHolder.yScale = L.arrowsRY / r
         shownDirection = 0
         shownColor = -1
         shownStack = 0
@@ -271,9 +277,9 @@ final class PileUpStage: GameStage<PileUpRules> {
             node.position = CGPoint(x: L.discard.x + pose.dx, y: L.discard.y + pose.dy)
             node.zRotation = pose.rot
             node.setScale(1)
-            node.zPosition = 10 + CGFloat(j)
+            node.zPosition = 40 + CGFloat(j) * 10
             let face = pileFace(id, top: depth == 0, in: s)
-            if node.face != face || !node.isFaceUp { node.show(face) }
+            if id != fillingCard, node.face != face || !node.isFaceUp { node.show(face) }
             node.setDimmed(false, animated: false)
             node.setLifted(false, animated: false)
         }
@@ -339,6 +345,16 @@ final class PileUpStage: GameStage<PileUpRules> {
         handScroll = min(max(0, handScroll), scrollMax)
         handLayer.position = CGPoint(x: -handScroll, y: 0)
         let mine = isMyTurn(s)
+        // A wide hand scrolls to the first playable card when my turn starts.
+        if mine && !handWasMine && scrollMax > 0,
+           let i = ids.firstIndex(where: { PileUpEngine.canPlay(PileUpCards.all[$0], in: s) }) {
+            let x = fan.points[i].x - handScroll
+            if x < L.area.minX + L.handW * 0.5 || x > L.area.maxX - L.handW * 0.5 {
+                handScroll = min(max(0, fan.points[i].x - L.area.midX), scrollMax)
+                if animated { handLayer.run(.moveTo(x: -handScroll, duration: 0.3)) } else { handLayer.position.x = -handScroll }
+            }
+        }
+        handWasMine = mine
         let set = Set(ids)
         for (id, node) in handNodes where !set.contains(id) {
             node.removeFromParent()
@@ -355,14 +371,14 @@ final class PileUpStage: GameStage<PileUpRules> {
                     node.zRotation = r
                     node.setScale(1)
                 }
-                node.zPosition = CGFloat(i)
+                node.zPosition = CGFloat(i) * 10
                 node.setLifted(playable, animated: animated)
                 node.setDimmed(mine && !playable, animated: animated)
             } else {
                 let incoming = incomingFromDeck.contains(id)
                 let node = PileUpCardNode(face: PileUpLook.face(id), faceUp: !incoming, width: L.handW)
                 node.cardID = id
-                node.zPosition = CGFloat(i)
+                node.zPosition = CGFloat(i) * 10
                 handLayer.addChild(node)
                 handNodes[id] = node
                 node.setLifted(playable, animated: false)
@@ -371,7 +387,7 @@ final class PileUpStage: GameStage<PileUpRules> {
                     let from = handLayer.convert(L.deck, from: self)
                     node.position = from
                     node.setScale(L.pileW / L.handW)
-                    node.zPosition = 200 + CGFloat(k)
+                    node.zPosition = 300 + CGFloat(k) * 10
                     let delay = stagger * Double(min(k, 8))
                     k += 1
                     node.isHidden = true
@@ -379,7 +395,7 @@ final class PileUpStage: GameStage<PileUpRules> {
                         guard let node else { return }
                         node.fly(to: p, rotation: r, scale: 1, duration: 0.5)
                         node.flip(to: PileUpLook.face(id), duration: 0.34)
-                    }, .wait(forDuration: 0.52), .run { [weak node] in node?.zPosition = CGFloat(i) }]))
+                    }, .wait(forDuration: 0.52), .run { [weak node] in node?.zPosition = CGFloat(i) * 10 }]))
                 } else {
                     node.position = p
                     node.zRotation = r
@@ -414,8 +430,10 @@ final class PileUpStage: GameStage<PileUpRules> {
         let color = PileUpArt.colorNames[min(3, max(0, s.dump?.color ?? s.color))]
         if isMyTurn(s) {
             strong = true
-            if let c = claim, !c.skipped.isEmpty {
-                text = "\(PileUpStage.list(c.skipped.map(name))) ran out of time — your turn"
+            if let c = claim, !c.skipped.isEmpty, s.dump == nil, s.pick == nil {
+                let who = PileUpStage.list(c.skipped.map(name))
+                text = s.stack > 0 ? "Your turn · stack +\(s.stackTop) or higher, or take \(s.stack)"
+                                   : "Your turn · \(who) \(c.skipped.count == 1 ? "was" : "were") skipped"
             } else if s.dump != nil {
                 text = "Dump \(color): tap your \(color) cards"
             } else if s.pick != nil {

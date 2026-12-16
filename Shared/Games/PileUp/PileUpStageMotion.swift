@@ -59,7 +59,7 @@ extension PileUpStage {
                 flyLayer.addChild(node)
                 node.flip(to: face, duration: 0.34)
             }
-            node.zPosition = 100
+            node.zPosition = 400
             node.fly(to: target, rotation: pose.rot, scale: L.pileW / node.cardWidth, duration: dur)
             flyers.append(node)
             phaseA = max(phaseA, dur)
@@ -75,7 +75,7 @@ extension PileUpStage {
                 guard let n = handNodes[id] else { continue }
                 handNodes[id] = nil
                 n.move(toParent: flyLayer)
-                n.zPosition = 90
+                n.zPosition = 200 + CGFloat(i) * 10
                 n.run(.sequence([.wait(forDuration: 0.03 * Double(min(i, 10))), .run { [weak n] in
                     n?.fly(to: L.deck, rotation: 0, scale: L.pileW / L.handW, duration: dur)
                     n?.flip(to: nil, faceUp: false, duration: 0.3)
@@ -127,7 +127,7 @@ extension PileUpStage {
     private func backFlyer(at p: CGPoint, width: CGFloat) -> PileUpCardNode {
         let n = PileUpCardNode(face: nil, faceUp: false, width: width)
         n.position = p
-        n.zPosition = 80
+        n.zPosition = 100 + CGFloat(flyers.count % 10) * 10
         flyLayer.addChild(n)
         flyers.append(n)
         return n
@@ -143,7 +143,10 @@ extension PileUpStage {
         if let top = after.discard.last, let node = pileNodes[top] {
             if let c = fillColor {
                 node.show(.dump(filled: nil))
-                PileUpDumpFill.play(on: node, color: c)
+                fillingCard = top
+                PileUpDumpFill.play(on: node, color: c) { [weak self] in
+                    if self?.fillingCard == top { self?.fillingCard = nil }
+                }
                 extra = PileUpDumpFill.duration + 0.05
             } else if landed {
                 node.pulse(0.05)

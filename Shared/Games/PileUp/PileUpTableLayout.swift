@@ -59,6 +59,9 @@ struct PileUpTableLayout {
     let doneY: CGFloat
     let statusY: CGFloat
     let toastY: CGFloat
+    /// Direction-arrow ellipse radii around the piles.
+    let arrowsR: CGFloat
+    let arrowsRY: CGFloat
     /// Felt oval for `PileUpArt.table` (UIKit coordinates).
     let felt: CGRect
 
@@ -92,7 +95,7 @@ struct PileUpTableLayout {
             pts[seat] = CGPoint(x: x, y: topY - depth * u * u)
         }
         seatPoints = pts
-        arcBottom = topY - chipD / 2 - 34 - (k <= 2 ? depth * 0.3 : depth)
+        arcBottom = topY - chipD / 2 - 40 - (k <= 2 ? depth * 0.3 : depth)
         // My hand.
         handW = min(76, max(56, (W * 0.165).rounded()))
         handH = (handW * 1.42).rounded()
@@ -102,14 +105,16 @@ struct PileUpTableLayout {
         // The center: deck + discard between the arc and the hand.
         let spanTop = arcBottom - 30, spanBottom = doneY + 26
         let room = max(120, spanTop - spanBottom)
-        pileW = min(92, max(54, min((W * 0.2).rounded(), (room - 60) / 1.42)))
+        pileW = min(92, max(54, min((W * 0.2).rounded(), (room - 70) / 2)))
         pileH = (pileW * 1.42).rounded()
-        let cy = (spanTop + spanBottom) / 2 + 8
+        let cy = (spanTop + spanBottom) / 2 + pileH * 0.08
         center = CGPoint(x: area.midX, y: cy)
         deck = CGPoint(x: area.midX - pileW * 0.86, y: cy)
         discard = CGPoint(x: area.midX + pileW * 0.86, y: cy)
-        statusY = cy - pileH / 2 - 30
-        toastY = cy + pileH / 2 + 30
+        arrowsR = min(W * 0.44, pileW * 2.3)
+        arrowsRY = pileH * 0.7
+        statusY = cy - arrowsRY - 14
+        toastY = min(arcBottom - 4, cy + arrowsRY + 22)
         // Felt: the opponents sit on its top edge, the hand overlaps its bottom edge.
         let feltTopY = topY + chipD * 0.1, feltBottomY = handY - handH * 0.1
         let fw = size.width * 1.4
