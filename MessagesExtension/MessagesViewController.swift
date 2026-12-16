@@ -99,6 +99,20 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         }
     }
 
+    /// LIVE: a message from another instance of this extension arrived while we're open in this chat. If it belongs
+    /// to the lobby / match on screen, the host integrates it (docs/specs/LIVE_PLAY.md §4); otherwise nothing.
+    override func didReceive(_ message: MSMessage, conversation: MSConversation) {
+        super.didReceive(message, conversation: conversation)
+        flowLog("didReceive", message, conversation)
+        guard let url = message.url, let live = host as? LiveReceiving, let id = live.liveMatchID,
+              let kind = LiveLobby.kind(of: url) else { return }
+        let matchID: String
+        switch kind { case .lobby(let i), .match(let i): matchID = i }
+        guard matchID == id else { return }
+        if let s = message.session { sessions[id] = s }
+        live.receiveLive(url)
+    }
+
     override func didStartSending(_ message: MSMessage, conversation: MSConversation) {
         super.didStartSending(message, conversation: conversation)
         flowLog("didStartSending", message, conversation)
@@ -292,8 +306,8 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     func displayName(seat: Seat, playerID: String, isLocal: Bool) -> String { isLocal ? "You" : "Friend" }
 
-    func deliver(_ turn: OutgoingTurn) {
-        guard let conversation = activeConversation else { return }
+    /// The message for a turn, in the match's session (one bubble per match that keeps updating).
+    private func makeMessage(_ turn: OutgoingTurn) -> MSMessage {
         let session = sessions[turn.matchID] ?? MSSession()
         sessions[turn.matchID] = session
         let layout = MSMessageTemplateLayout()
@@ -303,13 +317,38 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         layout.trailingCaption = turn.bubble.trailingCaption
         let message = MSMessage(session: session)
         message.url = turn.url
-        message.layout = flowLayout(layout, for: turn)
+        // Lobby packets always use the template (no verified summary exists for a lobby).
+        message.layout = turn.isLobby ? layout : flowLayout(layout, for: turn)
         message.summaryText = turn.bubble.summary
         message.accessibilityLabel = turn.bubble.accessibilityLabel
-        conversation.insert(message) { error in
+        return message
+    }
+
+    func deliver(_ turn: OutgoingTurn) {
+        guard let conversation = activeConversation else { return }
+        conversation.insert(makeMessage(turn)) { error in
             if let error { NSLog("GameRoom insert failed: \(error)") }
         }
         requestPresentationStyle(.compact)
+    }
+
+    /// LIVE: send without the compose field (every action is a tap, so Messages' "recent touch" rule holds). We stay
+    /// expanded. If Messages refuses, the message is staged in the field instead and the host shows "Tap Send".
+    func deliverNow(_ turn: OutgoingTurn, completion: @escaping (Bool) -> Void) {
+        guard let conversation = activeConversation else { completion(false); return }
+        let message = makeMessage(turn)
+        conversation.send(message) { error in
+            DispatchQueue.main.async {
+                if let error {
+                    NSLog("GameRoom send failed (\(error)); staging it instead")
+                    conversation.insert(message) { e in if let e { NSLog("GameRoom insert failed: \(e)") } }
+                    completion(false)
+                } else {
+                    MatchStore.shared.confirmSent(turn.url)
+                    completion(true)
+                }
+            }
+        }
     }
 
     func closeGame() { requestPresentationStyle(.compact) }

@@ -32,7 +32,7 @@ public final class AnyGame {
 
     public init<P: GamePlugin>(_ plugin: P.Type) {
         descriptor = P.descriptor
-        _host = { launch, transport, store, options in
+        let makeGame: @MainActor (MatchLaunch, MatchTransport, MatchStore, HostOptions) -> UIViewController = { launch, transport, store, options in
             // Set before the host builds any chrome: games without a Daylight look stay in Dusk.
             let token = NSObject()
             Theme.setSceneOverride(P.supportsDaylight ? nil : .dusk, owner: token)
@@ -40,6 +40,21 @@ public final class AnyGame {
             let vc = GameHostViewController<P>(launch: launch, transport: transport, store: store, options: options)
             vc.themeOverrideToken = token
             return vc
+        }
+        let start: @MainActor (LiveLobby, MatchTransport, MatchStore) -> OutgoingTurn? = { lobby, transport, store in
+            guard let s = GameSession<P.Rules>.startLive(lobby, descriptor: P.descriptor, transport: transport, store: store),
+                  let turn = s.outgoingTurn(names: [], iconDrawer: { P.drawIcon(in: $0, rect: $1) }) else { return nil }
+            s.markDelivered()
+            return turn
+        }
+        _liveStart = start
+        _liveBot = { id, profile, store in LiveBotDevice<P>(playerID: id, profile: profile, store: store) }
+        _host = { launch, transport, store, options in
+            // LIVE games: a container that shows the lobby first, then the game (docs/specs/LIVE_PLAY.md).
+            guard P.descriptor.live != nil else { return makeGame(launch, transport, store, options) }
+            return LiveHostViewController(descriptor: P.descriptor, launch: launch, transport: transport, store: store,
+                                          options: options, makeGame: makeGame, start: start,
+                                          icon: { P.drawIcon(in: $0, rect: $1) })
         }
         _icon = { ctx, rect in P.drawIcon(in: ctx, rect: rect) }
         _selfTest = { config in SelfTest.run(P.Rules.self, descriptor: P.descriptor, config: config) }
@@ -53,6 +68,25 @@ public final class AnyGame {
     }
 
     @MainActor public func drawIcon(in ctx: CGContext, rect: CGRect) { _icon(ctx, rect) }
+
+    /// A live game (lobby, auto-send, timeouts): `descriptor.live != nil`.
+    public var isLive: Bool { descriptor.live != nil }
+
+    private var _liveStart: (@MainActor (LiveLobby, MatchTransport, MatchStore) -> OutgoingTurn?)?
+    private var _liveBot: (@MainActor (String, String, MatchStore) -> LiveBotDriver)?
+
+    /// LIVE: the host starts `lobby` (players = lobby order, at most `seats`) — the start packet to send, saved as the
+    /// match's chain in `store`. nil if not allowed (not the host / too few players / already started / not live).
+    @MainActor public func liveStart(_ lobby: LiveLobby, transport: MatchTransport, store: MatchStore) -> OutgoingTurn? {
+        guard isLive else { return nil }
+        return _liveStart?(lobby, transport, store)
+    }
+
+    /// LIVE: a headless bot "device" for this game (Lab demos): joins lobbies, plays its seat, claims timeouts.
+    @MainActor public func makeLiveBot(playerID: String, profile: String, store: MatchStore) -> LiveBotDriver? {
+        guard isLive else { return nil }
+        return _liveBot?(playerID, profile, store)
+    }
 
     /// Plays bot-vs-bot matches and checks the game contract (used by unit tests + Lab).
     public func selfTest(_ config: SelfTestConfig = SelfTestConfig()) -> SelfTestReport { _selfTest(config) }

@@ -25,6 +25,11 @@ public struct MatchRecord<R: GameRules>: Equatable {
     /// Display-only profile per seat (`PlayerProfile` wire string: avatar code + optional name, "" = unknown).
     /// Each player stamps their own seat when they send; never used by rules, replay or verification.
     public var profiles: [String] = []
+    /// LIVE games: claimed time of every entry (epoch ms from the device that made it), parallel to `moves`,
+    /// non-decreasing, never before `startTime` (wire `t`, sent as deltas). Classic games: empty.
+    public var times: [Int] = []
+    /// LIVE games: when the host started the match (epoch ms, wire `st`). nil for classic games.
+    public var startTime: Int? = nil
 
     public var setup: MatchSetup { MatchSetup(seed: seed, seats: players.count, options: options) }
 
@@ -80,12 +85,24 @@ public enum MatchError: Error, Equatable, CustomStringConvertible {
 public enum MatchEngine {
     /// Rebuilds all states (`states[0]` = initial, `states[i]` = after move i).
     /// Throws if any move is out of turn or illegal.
-    public static func replay<R: GameRules>(_ record: MatchRecord<R>) throws -> [R.State] {
+    /// `live`: the game's live config — then every entry needs a timestamp and TIMEOUT entries are checked from the
+    /// claimed timestamps (docs/specs/LIVE_PLAY.md §3): `ts >= previous ts + turnSeconds`, claimant a seat != idle seat.
+    public static func replay<R: GameRules>(_ record: MatchRecord<R>, live: LivePlay? = nil) throws -> [R.State] {
         var states: [R.State] = [R.newMatch(record.setup)]
         states.reserveCapacity(record.moves.count + 1)
+        if live != nil {
+            guard let st = record.startTime, record.times.count == record.moves.count else { throw MatchError.badPacket("times") }
+            var prev = st
+            for t in record.times { guard t >= prev else { throw MatchError.badPacket("times") }; prev = t }
+        }
         for (i, entry) in record.moves.enumerated() {
             let state = states[states.count - 1]
             guard case .turn(let seat) = R.phase(of: state), seat == entry.s else { throw MatchError.outOfTurn(index: i) }
+            if let live, R.isTimeout(entry.m) {
+                if let why = LiveChain<R>.timeoutProblem(record, index: i, live: live) {
+                    throw MatchError.illegalMove(index: i, reason: why)
+                }
+            }
             if case .illegal(let why) = R.validate(entry.m, by: entry.s, in: state) {
                 throw MatchError.illegalMove(index: i, reason: why)
             }
@@ -120,6 +137,9 @@ struct WireMatch<Move: Codable & Equatable>: Codable {
                                   // older packets have none, older apps ignore it.
     var c: Int?                   // display-only sender client capability (LiveBubbles.capability; nil = older app).
                                   // Never part of replay or the fingerprint; older apps ignore it.
+    var t: [Int]? = nil           // LIVE: entry time deltas in ms (first from `st`), parallel to `m`. nil = classic.
+    var st: Int? = nil            // LIVE: start time, epoch ms. nil = classic (or a lobby packet).
+    var l: LiveLobby.Wire? = nil  // LIVE: the lobby (before the start; `p` and `m` are empty then).
 }
 
 /// What a decoded packet tells us besides the moves.
@@ -145,7 +165,9 @@ public enum MatchCodec {
             x: DeviceIntegrity.flags == 0 ? nil : DeviceIntegrity.flags,
             a: record.profiles.contains(where: { !$0.isEmpty })
                 ? MatchRecord<R>.sanitizedProfiles(record.profiles, seats: record.players.count) : nil,
-            c: LiveBubbles.capability)
+            c: LiveBubbles.capability,
+            t: record.startTime == nil ? nil : LiveChain<R>.deltas(record.times, start: record.startTime ?? 0),
+            st: record.startTime)
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
         let json = try enc.encode(wire)
@@ -163,12 +185,25 @@ public enum MatchCodec {
         guard wire.r == descriptor.rulesVersion else {
             throw MatchError.rulesVersionMismatch(theirs: wire.r, ours: descriptor.rulesVersion)
         }
-        guard wire.p.count == descriptor.seats else { throw MatchError.badPacket("seat count") }
+        var times: [Int] = [], start: Int? = nil
+        if descriptor.live != nil {
+            // Live: a lobby isn't a match yet; a started match has `minSeats...seats` distinct players + entry times.
+            guard wire.st != nil else { throw MatchError.badPacket(wire.l != nil ? "lobby" : "start time") }
+            guard descriptor.seatRange.contains(wire.p.count) else { throw MatchError.badPacket("seat count") }
+            guard wire.p.allSatisfy({ !$0.isEmpty }), Set(wire.p).count == wire.p.count else { throw MatchError.badPacket("players") }
+            guard let st = wire.st, let t = wire.t, let abs = LiveChain<R>.absolute(t, start: st), abs.count == wire.m.count else {
+                throw MatchError.badPacket("times")
+            }
+            times = abs; start = st
+        } else {
+            guard wire.p.count == descriptor.seats else { throw MatchError.badPacket("seat count") }
+        }
         guard wire.i.count <= 64, wire.p.allSatisfy({ $0.count <= 64 }) else { throw MatchError.badPacket("ids") }
         let record = MatchRecord<R>(gameID: wire.g, rulesVersion: wire.r, matchID: wire.i, seed: wire.s,
                                     players: wire.p, options: wire.o ?? [:], moves: wire.m,
-                                    profiles: MatchRecord<R>.sanitizedProfiles(wire.a, seats: wire.p.count))
-        let states = try MatchEngine.replay(record)
+                                    profiles: MatchRecord<R>.sanitizedProfiles(wire.a, seats: wire.p.count),
+                                    times: times, startTime: start)
+        let states = try MatchEngine.replay(record, live: descriptor.live)
         guard MatchEngine.fingerprintHash(R.self, states[states.count - 1]) == wire.h else {
             throw MatchError.fingerprintMismatch
         }

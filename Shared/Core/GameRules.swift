@@ -7,7 +7,7 @@ public typealias Seat = Int
 public struct MatchSetup: Equatable {
     /// Seed for ALL randomness in this match (rack order, wind, moving hoops...). Store it in your State.
     public var seed: MatchSeed
-    /// Number of seats (players). Equals `GameDescriptor.seats` today.
+    /// Number of seats (players). `GameDescriptor.seats` for classic games; `live.minSeats...seats` for live games.
     public var seats: Int
     /// Optional game options chosen when the match was created (e.g. "mode": "hard"). Empty by default.
     public var options: [String: String]
@@ -105,10 +105,21 @@ public protocol GameRules {
     /// Default: unchanged.
     static func wireCompacted(_ move: Move) -> Move
     static func fingerprint(of state: State) -> String
+
+    /// LIVE games only (`GameDescriptor.live`, docs/specs/LIVE_PLAY.md §3): the move the core enters FOR `seat` when it
+    /// ran out of time and `claimedBy` (another seat) takes over. It is an ordinary entry `SeatedMove(seat: seat, ...)`:
+    /// `validate(_, by: seat)` must accept it whenever it's `seat`'s turn, and `apply` decides what a timeout does
+    /// (draw / pass / strikes / removal). Encode the claimant in the move. Default nil = this game has no timeouts.
+    static func timeoutMove(for seat: Seat, claimedBy: Seat) -> Move?
+    /// True for moves made by `timeoutMove` (the core checks their timestamp + claimant, and lets other players enter
+    /// them for your seat). Default false.
+    static func isTimeout(_ move: Move) -> Bool
 }
 
 extension GameRules {
     public static func wireCompacted(_ move: Move) -> Move { move }
+    public static func timeoutMove(for seat: Seat, claimedBy: Seat) -> Move? { nil }
+    public static func isTimeout(_ move: Move) -> Bool { false }
 
     public static func fingerprint(of state: State) -> String {
         let board = scoreboard(of: state)

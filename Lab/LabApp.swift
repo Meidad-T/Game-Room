@@ -27,6 +27,13 @@ import UIKit
 ///                       eyes | mouth | hair | facialHair | background)
 ///   -avatarCode <code>  set my avatar for this launch (e.g. v1.bg5.b3.s8.e3.m2.h30.f2), `-avatarName Dana` my name — DEBUG
 ///   -labAvatar2 YES     Player 2 sends a different (fixed random) avatar, so two-phone replays show two avatars
+///   -labSeats N         LIVE games (docs/specs/LIVE_PLAY.md): start with N seats at once (no lobby). Alone = pass & play
+///                       on this phone (the phone is passed whenever another seat must act); with -labLive bots = vs bots
+///   -labLobby N         LIVE games: open the lobby; N simulated friends (bots) join one by one, then play vs bots
+///                       (tap Start; -auto YES starts once all joined and plays your seat too)
+///   -labLive bots       LIVE games: every other seat is a bot "device" (own store, ~0.3–0.7 s network delay, 0.8–1.8 s
+///                       thinking) so the live UI can be watched; -labIdle K makes bot K (1 = first bot) never act
+///                       (watch timer rings, claims, "ran out of time", removal after 3 timeouts)
 ///   -uiRivalry YES      records preview — DEBUG. With -uiDrawer: the drawer header with a 1:1 record + face
 ///                       (`group` = a group chat, `new` = known friend, no games yet, `long` = a long name). With
 ///                       -game: Player 1 starts with a 5–3-ish history vs Player 2 (result card eyebrow, pre-filled seat)
@@ -72,18 +79,26 @@ struct LabFlags {
     var uiAvatarTab: AvatarParts.Part? { d.string(forKey: "uiAvatarTab").flatMap(AvatarParts.Part.init(rawValue:)) }
     var labAvatar2: Bool { d.bool(forKey: "labAvatar2") }
     var uiRivalry: String? { d.string(forKey: "uiRivalry") }
+    var labSeats: Int? { d.object(forKey: "labSeats") == nil ? nil : d.integer(forKey: "labSeats") }
+    var labLobby: Int? { d.object(forKey: "labLobby") == nil ? nil : d.integer(forKey: "labLobby") }
+    var labLiveBots: Bool { d.string(forKey: "labLive")?.lowercased() == "bots" || labLobby != nil }
+    var labIdle: Int? { d.object(forKey: "labIdle") == nil ? nil : d.integer(forKey: "labIdle") }
 }
 
 final class LabRootViewController: UIViewController, MatchTransport {
-    private let flags = LabFlags()
-    private let players = ["lab-player-1", "lab-player-2"]
-    private var current = 0
-    private var host: UIViewController?
+    let flags = LabFlags()
+    var players = ["lab-player-1", "lab-player-2"]
+    var current = 0
+    private(set) var host: UIViewController?
     private var handedOver = 0
-    private let sharedStore = MatchStore(defaults: .standard, prefix: "lab.")
+    let sharedStore = MatchStore(defaults: .standard, prefix: "lab.")
+    /// LIVE games against bot devices (`-labLobby N`, `-labLive bots`).
+    var liveNet: LabLiveNetwork?
+    /// `-labSeats N` pass & play of a live game: every lab player gets their own (fixed random) face + name.
+    var livePassAndPlay = false
     /// `-labReplay YES`: one store per player, like two phones — each hand-over replays the friend's turn.
     private let playerStores = [MatchStore(defaults: .standard, prefix: "lab.p1."), MatchStore(defaults: .standard, prefix: "lab.p2.")]
-    private var store: MatchStore { flags.labReplay ? playerStores[current] : sharedStore }
+    var store: MatchStore { flags.labReplay && current < 2 ? playerStores[current] : sharedStore }
     private let homeEyebrow = UILabel()
     private let homeTitle = UILabel()
     private let homeSub = UILabel()
@@ -188,7 +203,7 @@ final class LabRootViewController: UIViewController, MatchTransport {
         }
     }
 
-    private var hostOptions: HostOptions {
+    var hostOptions: HostOptions {
         var o = HostOptions()
         let autoOn = handedOver < flags.autoTurns
         if autoOn && (flags.autoAll || (flags.autoLocal && current == 0)) {
@@ -199,7 +214,7 @@ final class LabRootViewController: UIViewController, MatchTransport {
         return o
     }
 
-    private func present(_ vc: UIViewController) {
+    func present(_ vc: UIViewController) {
         if let h = host { h.willMove(toParent: nil); h.view.removeFromSuperview(); h.removeFromParent() }
         addChild(vc)
         vc.view.frame = view.bounds
@@ -238,8 +253,12 @@ final class LabRootViewController: UIViewController, MatchTransport {
     var conversationKey: String { "lab" }
     /// A 1:1 chat: each player's only "remote" is the other one. Only Player 1's point of view is recorded (both
     /// players share this device), into the Lab stores' own books (`lab.rec.`, `lab.p1.rec.`).
-    var remotePlayerIDs: [String] { ["lab-remote-\(2 - current)"] }
-    var openedMessageSenderID: String? { "lab-remote-\(2 - current)" }
+    var remotePlayerIDs: [String] {
+        if let net = liveNet { return net.botIDs }
+        if players.count > 2 { return players.filter { $0 != localPlayerID } }
+        return ["lab-remote-\(2 - current)"]
+    }
+    var openedMessageSenderID: String? { liveNet == nil && players.count == 2 ? "lab-remote-\(2 - current)" : nil }
     var countsRecords: Bool { current == 0 }
     var sendTitle: String { "Pass to Player \(2 - current)" }
 
@@ -247,6 +266,7 @@ final class LabRootViewController: UIViewController, MatchTransport {
 
     /// Both Lab players share this device's profile; `-labAvatar2 YES` gives Player 2 its own (fixed random) avatar.
     var localProfileCode: String {
+        if livePassAndPlay, current > 0 { return LabLiveNetwork.profile(index: current, name: "Player \(current + 1)") }
         if current == 1, flags.labAvatar2 {
             // Display-only, so a stdlib generator over SeededRandom is fine here (never do this in game rules).
             struct Fixed: RandomNumberGenerator { var r = SeededRandom(raw: 0x2A7A_7A12); mutating func next() -> UInt64 { r.next() } }
@@ -271,6 +291,28 @@ final class LabRootViewController: UIViewController, MatchTransport {
         }
     }
 
+    /// LIVE games: bots get the packet (`-labLive bots` / `-labLobby N`); in pass & play the phone is passed only when
+    /// another seat must act now (multi-move turns stay with the same player).
+    func deliverNow(_ turn: OutgoingTurn, completion: @escaping (Bool) -> Void) {
+        guard let game = GameCatalog.game(id: turn.gameID), game.isLive else { deliver(turn); completion(true); return }
+        completion(true)
+        store.confirmSent(turn.url)
+        print("GAMEROOM-LIVE: game=\(turn.gameID) moves=\(turn.moveCount) lobby=\(turn.isLobby) finished=\(turn.isFinished) urlLength=\(turn.url.absoluteString.count)")
+        if let net = liveNet { net.hostSent(turn.url); return }
+        guard let next = turn.activePlayerID, next != localPlayerID, let seat = players.firstIndex(of: next) else { return }
+        handedOver += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+            guard let self else { return }
+            self.current = seat
+            let pass = PassScreen(text: "Pass to Player \(seat + 1)", image: turn.bubble.image) { [weak self] in
+                guard let self else { return }
+                self.present(game.makeHost(.open(turn.url), transport: self, store: self.store, options: self.hostOptions))
+            }
+            self.present(pass)
+            if self.flags.autoAll { DispatchQueue.main.asyncAfter(deadline: .now() + max(0.3, self.flags.delay)) { pass.proceed() } }
+        }
+    }
+
     func closeGame() {
         if let h = host { h.willMove(toParent: nil); h.view.removeFromSuperview(); h.removeFromParent() }
         host = nil
@@ -292,6 +334,11 @@ final class LabRootViewController: UIViewController, MatchTransport {
         guard let game = GameCatalog.game(id: gameID) else { return }
         if game.isLocalOnly { present(game.makePartyScreen(PartyContext(close: { [weak self] in self?.closeGame() }))); return }
         current = 0
+        livePassAndPlay = false
+        if game.isLive { startLive(game); return }
+        liveNet?.stop()
+        liveNet = nil
+        players = ["lab-player-1", "lab-player-2"]
         present(game.makeHost(.new(seed: flags.seed), transport: self, store: store, options: hostOptions))
     }
 }

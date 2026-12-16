@@ -294,6 +294,14 @@ public final class RecordBook {
         return p
     }
 
+    /// Who a chat member (remote participant id) is, if a verified match taught us: their packet player id + last
+    /// known profile ("" = none). Display only (live lobby "Waiting…" spots).
+    public func knownPerson(remote: String) -> (id: String, profile: String)? {
+        ensureLoaded()
+        guard let l = links[remote] else { return nil }
+        return (l.player, people[l.player]?.profile ?? "")
+    }
+
     /// Up to `limit` known profiles of the people I've played in this chat, newest first ("" = known, no profile).
     public func recentProfiles(chat: String, limit: Int) -> [(id: String, profile: String)] {
         ensureLoaded()
