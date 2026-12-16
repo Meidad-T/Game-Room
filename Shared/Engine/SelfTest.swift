@@ -105,6 +105,10 @@ enum SelfTest {
                 // Moving out of turn must be rejected by the core (replay) — rules may also reject.
                 let next = R.apply(move, by: seat, to: state)
                 if R.apply(move, by: seat, to: state) != next { fail("apply is not deterministic at #\(moves) (seed \(seed))"); break }
+                if live != nil, R.isTimeout(move), R.phase(of: next) == .turn(seat) {
+                    // docs/specs/LIVE_PLAY.md §3: claims stop at loops, so nobody could ever claim this seat again.
+                    fail("a timeout gave the turn straight back to the idle seat at #\(moves) (seed \(seed))"); break
+                }
                 // State must survive a JSON round trip unchanged (it's cached/compared as JSON).
                 if let d = try? JSONEncoder().encode(next), let back = try? JSONDecoder().decode(R.State.self, from: d) {
                     if back != next { fail("State changes after a JSON round trip at #\(moves)"); break }
