@@ -655,7 +655,7 @@ final class PileUpEngineTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(S.self, from: JSONEncoder().encode(mid)), mid)
         let a = A.play(plus8(2), color: 3)
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(a)) as? [String: Int]
-        XCTAssertEqual(json, ["k": 0, "c": plus8(2), "col": 3, "cl": 0])
+        XCTAssertEqual(json, ["c": plus8(2), "col": 3])   // compact: zero fields are omitted
         XCTAssertEqual(try JSONDecoder().decode(A.self, from: JSONEncoder().encode(a)), a)
     }
 
@@ -755,7 +755,7 @@ final class PileUpEngineTests: XCTestCase {
                 } }
             }
             guard let w = s.winner else { return XCTFail("game \(g) (\(seats) seats) did not end in \(cap) actions") }
-            if !s.hands[w].isEmpty { XCTAssertEqual(s.activeSeats, [w]); byRemoval += 1 }
+            if !s.hands[w].isEmpty && s.actions < E.maxActions { XCTAssertEqual(s.activeSeats, [w]); byRemoval += 1 }
             removals += s.removed.filter { $0 }.count
             reshuffles += s.reshuffles
             total += n

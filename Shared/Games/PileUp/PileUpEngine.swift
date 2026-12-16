@@ -21,6 +21,26 @@ struct PileUpAction: Codable, Equatable {
 
     init(k: Int, c: Int = 0, col: Int = 0, cl: Int = 0) { self.k = k; self.c = c; self.col = col; self.cl = cl }
 
+    // Compact wire form: zero fields are omitted (`{"c":45}` = play card 45, `{"k":1}` = draw), because live chains
+    // are sent whole with every action and are never compacted. A missing key decodes as 0; `validate` stays strict.
+    private enum CodingKeys: String, CodingKey { case k, c, col, cl }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        k = try box.decodeIfPresent(Int.self, forKey: .k) ?? 0
+        c = try box.decodeIfPresent(Int.self, forKey: .c) ?? 0
+        col = try box.decodeIfPresent(Int.self, forKey: .col) ?? 0
+        cl = try box.decodeIfPresent(Int.self, forKey: .cl) ?? 0
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        if k != 0 { try box.encode(k, forKey: .k) }
+        if c != 0 { try box.encode(c, forKey: .c) }
+        if col != 0 { try box.encode(col, forKey: .col) }
+        if cl != 0 { try box.encode(cl, forKey: .cl) }
+    }
+
     var kind: PileUpMoveKind? { PileUpMoveKind(rawValue: k) }
     /// For `GameRules.isTimeout`.
     var isTimeout: Bool { k == PileUpMoveKind.timeout.rawValue }
@@ -109,6 +129,10 @@ enum PileUpEngine {
     static let minSeats = 2
     static let maxSeats = 8
     static let maxStrikes = 3
+    /// Safety net for the message size (live chains are sent whole and every entry costs ~8 URL chars): once this many
+    /// actions have been played, the match ends as soon as no Dump / color pick is open, and the active seat with
+    /// the fewest cards wins (ties: the first of them in play order from the seat to act). Real games end long before.
+    static let maxActions = 480
 
     // MARK: - Setup
 
@@ -269,7 +293,18 @@ enum PileUpEngine {
             let active = s.activeSeats
             if active.count == 1 { win(active[0], &s) }
         }
+        if s.winner == nil, s.actions >= maxActions, s.dump == nil, s.pick == nil { win(fewestCards(s), &s) }
         return s
+    }
+
+    /// The active seat with the fewest cards (ties: the first of them in play order, starting at the seat to act).
+    static func fewestCards(_ s: PileUpState) -> Seat {
+        var best = s.turn, fewest = Int.max
+        for i in 0..<s.seats {
+            let seat = ((s.turn + i * s.direction) % s.seats + s.seats) % s.seats
+            if !s.removed[seat] && s.hands[seat].count < fewest { best = seat; fewest = s.hands[seat].count }
+        }
+        return best
     }
 
     private static func log(_ kind: PileUpEventKind, _ seat: Seat, _ value: Int = 0, _ s: inout PileUpState) {
@@ -481,7 +516,7 @@ enum PileUpEngine {
         let active = s.activeSeats
         if let w = s.winner {
             guard w >= 0, w < s.seats, !s.removed[w] else { return "bad winner" }
-            guard s.hands[w].isEmpty || active == [w] else { return "winner holds cards" }
+            guard s.hands[w].isEmpty || active == [w] || s.actions >= maxActions else { return "winner holds cards" }
             return nil
         }
         guard active.count >= 2 else { return "unfinished with \(active.count) active seats" }
