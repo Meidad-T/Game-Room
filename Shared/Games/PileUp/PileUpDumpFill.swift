@@ -35,7 +35,7 @@ final class PileUpDumpFill: SKNode {
         addChild(liquid)
         edges.maskNode = SKSpriteNode(texture: PileUpArt.silhouette(width: w), size: cardSize)
         crest.strokeColor = Self.crestColor(color)
-        crest.lineWidth = max(1.5, w * 0.024)
+        crest.lineWidth = max(2, w * 0.032)
         crest.lineCap = .round
         crest.fillColor = .clear
         crest.isAntialiased = true
@@ -204,7 +204,7 @@ final class PileUpDumpFill: SKNode {
         if pose.progress > 0 && pose.progress < 1 {
             ctx.addPath(crestPath)
             ctx.setStrokeColor(crestColor(color).withAlphaComponent(min(1, (1 - pose.progress) * 8)).cgColor)
-            ctx.setLineWidth(max(1.5, size.width * 0.024))
+            ctx.setLineWidth(max(2, size.width * 0.032))
             ctx.setLineCap(.round)
             ctx.strokePath()
         }
