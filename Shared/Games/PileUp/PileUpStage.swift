@@ -485,20 +485,29 @@ final class PileUpStage: GameStage<PileUpRules> {
 
     override func update(_ currentTime: TimeInterval) { updateTimers() }
 
+    /// Which seat's ring (or my bar) shows, and how full (nil = no countdown): the seat to act in the DISPLAYED
+    /// state, counting down only when the live deadline is that seat's. During a replay (or right after a move
+    /// lands) the host's `liveTurnChanged` still describes the previous seat, whose ring would otherwise linger on
+    /// the wrong chip (or show my bar on someone else's turn).
+    static func timerTarget(_ s: PileUpState, liveSeat: Seat?, deadline: Date?, now: Date = Date()) -> (seat: Seat?, fraction: CGFloat?) {
+        guard s.winner == nil else { return (nil, nil) }
+        guard let d = deadline, liveSeat == s.turn else { return (s.turn, nil) }
+        let total = Double(PileUpGame.descriptor.live?.turnSeconds ?? 25)
+        return (s.turn, CGFloat(max(0, min(1, d.timeIntervalSince(now) / total))))
+    }
+
     func updateTimers() {
         guard let s = displayed else { return }
-        var fraction: CGFloat?
-        if let d = deadline, turnSeat != nil, s.winner == nil {
-            fraction = CGFloat(max(0, min(1, d.timeIntervalSinceNow / Double(PileUpGame.descriptor.live?.turnSeconds ?? 25))))
-        }
+        let (seat, live) = Self.timerTarget(s, liveSeat: turnSeat, deadline: deadline)
         #if DEBUG
-        if demo != nil, fraction == nil { fraction = 0.62 }
+        let fraction: CGFloat? = demo != nil && live == nil ? 0.62 : live
+        #else
+        let fraction = live
         #endif
-        let seat = s.winner == nil ? (demo != nil ? s.turn : (turnSeat ?? s.turn)) : nil
         if timerSeat != seat, let old = timerSeat { chips[old]?.setTimer(nil) }
         timerSeat = seat
         let mineBar = seat != nil && seat == localSeat && fraction != nil
-        if let seat, let f = fraction, let chip = chips[seat] { chip.setTimer(f) }
+        if let seat, let chip = chips[seat] { chip.setTimer(fraction) }
         timerTrack.isHidden = !mineBar
         timerFill.isHidden = !mineBar
         if mineBar, let f = fraction {

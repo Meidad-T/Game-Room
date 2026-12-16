@@ -16,7 +16,8 @@ final class PileUpSeatChip: SKNode {
     private let skipped = SKSpriteNode()
     private var shownCount = -1
     private var shownBelow = ""
-    private var active: Bool?
+    /// (active, winner) the ring was drawn for: a seat that wins on its own turn stays active but turns gold.
+    private var ringState: [Bool]?
 
     /// Where drawn cards fly to (the count badge), in this node's coordinates.
     var badgePoint: CGPoint { count.position }
@@ -55,8 +56,8 @@ final class PileUpSeatChip: SKNode {
                 removed: Bool, isTurn: Bool, isWinner: Bool, animated: Bool) {
         let p = PileUpArt.pal
         let on = (isTurn || isWinner) && !removed
-        if active != on {
-            active = on
+        if ringState != [on, isWinner] {
+            ringState = [on, isWinner]
             ring.texture = PileUpArt.chipRing(diameter: diameter, color: isWinner ? p.gold : color, active: on)
         }
         if let tex {

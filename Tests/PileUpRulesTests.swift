@@ -7,6 +7,26 @@ final class PileUpRulesTests: XCTestCase {
     typealias R = PileUpRules
     typealias A = PileUpAction
 
+    /// The timer ring follows the seat to act on screen; the live deadline only counts when it is that seat's
+    /// (during a replay the host still reports the previous seat, which must not keep a ring or my bar).
+    func testTimerRingFollowsTheDisplayedSeat() {
+        var s = PileUpEngine.arranged(hands: [[0, 1], [27, 28], [54, 55]], top: 2, turn: 1)!
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let half = now.addingTimeInterval(12.5)
+        let same = PileUpStage.timerTarget(s, liveSeat: 1, deadline: half, now: now)
+        XCTAssertEqual(same.seat, 1)
+        XCTAssertEqual(Double(same.fraction ?? -1), 0.5, accuracy: 0.001)
+        let stale = PileUpStage.timerTarget(s, liveSeat: 0, deadline: half, now: now)
+        XCTAssertEqual(stale.seat, 1, "the ring sits on the displayed seat to act, not the host's previous seat")
+        XCTAssertNil(stale.fraction, "another seat's deadline never drives this seat's ring")
+        XCTAssertNil(PileUpStage.timerTarget(s, liveSeat: nil, deadline: nil, now: now).fraction)
+        XCTAssertEqual(Double(PileUpStage.timerTarget(s, liveSeat: 1, deadline: now.addingTimeInterval(-3), now: now).fraction ?? -1), 0)
+        s.winner = 1
+        let done = PileUpStage.timerTarget(s, liveSeat: 1, deadline: half, now: now)
+        XCTAssertNil(done.seat)
+        XCTAssertNil(done.fraction)
+    }
+
     func testAdapterForwardsToTheEngine() {
         for seats in 2...8 {
             let setup = MatchSetup(seed: MatchSeed(UInt64(100 + seats)), seats: seats)
