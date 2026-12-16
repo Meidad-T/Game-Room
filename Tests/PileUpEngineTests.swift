@@ -691,6 +691,29 @@ final class PileUpEngineTests: XCTestCase {
 
     // MARK: - Randomized simulations
 
+    /// What the contract test will do: bots on every seat (2...8) plus random timeout claims; every match ends.
+    func testBotsAloneAlwaysFinish() {
+        var total = 0, longest = 0
+        for g in 0..<700 {
+            var r = SeededRandom(raw: UInt64(g), stream: 21)
+            var s = E.newGame(seed: MatchSeed(UInt64(g) &+ 0xB07), seats: 2 + g % 7)
+            var n = 0
+            while !s.isFinished && n < 5_000 {
+                let a = r.chance(0.05) ? A.timeout(claimant: r.pick(s.activeSeats.filter { $0 != s.turn }))
+                                       : PileUpBot.action(for: s.turn, in: s, rng: &r)
+                guard E.validate(a, by: s.turn, in: s) == .ok else { return XCTFail("game \(g): bot move \(a) rejected") }
+                s = E.apply(a, by: s.turn, to: s)
+                n += 1
+            }
+            XCTAssertTrue(s.isFinished, "game \(g) did not end")
+            if let v = E.invariantViolation(s) { XCTFail("game \(g) end: \(v)") }
+            total += n
+            longest = max(longest, n)
+        }
+        print("PILEUP-BOTS games=700 avgActions=\(total / 700) maxActions=\(longest)")
+    }
+
+
     /// 3,000+ full games, 2...8 seats: bots, random legal moves, random Dumps and early Done, random timeout claims and
     /// some idle seats (removed after 3 strikes). Invariants after EVERY action; every game must end.
     func testRandomGamesKeepInvariantsAndAlwaysEnd() {

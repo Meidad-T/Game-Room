@@ -22,6 +22,8 @@ struct PileUpAction: Codable, Equatable {
     init(k: Int, c: Int = 0, col: Int = 0, cl: Int = 0) { self.k = k; self.c = c; self.col = col; self.cl = cl }
 
     var kind: PileUpMoveKind? { PileUpMoveKind(rawValue: k) }
+    /// For `GameRules.isTimeout`.
+    var isTimeout: Bool { k == PileUpMoveKind.timeout.rawValue }
 
     /// Play `card` from the hand. `color` is required (0...3) for Wild / +8 / Dump and must be 0 otherwise.
     static func play(_ card: Int, color: Int = 0) -> PileUpAction { PileUpAction(k: PileUpMoveKind.play.rawValue, c: card, col: color) }
