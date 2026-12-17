@@ -34,7 +34,10 @@ final class PileUpStage: GameStage<PileUpRules> {
     let deckEdges = SKSpriteNode()
     var deckTop: PileUpCardNode?
     let deckGlow = SKSpriteNode()
+    /// Nothing playable: a gold outline ripples out from the deck, a "Draw" tag bobs over it.
+    let deckRipple = SKSpriteNode()
     let deckPointer = SKSpriteNode()
+    private var shownTag = ""
     let deckCaption = SKLabelNode()
     private var shownDeckLayers = -1
     private(set) var deckAlive = false
@@ -51,6 +54,7 @@ final class PileUpStage: GameStage<PileUpRules> {
     let arrowCore = SKShapeNode()
     let arrowHalo = SKShapeNode()
     private var shownTurn: Seat?
+    private var arrowHidden = false
     private var shownTurnActions = -1
     let meGlow = SKSpriteNode()
     let lampLight = SKSpriteNode()
@@ -110,7 +114,10 @@ final class PileUpStage: GameStage<PileUpRules> {
         meGlow.zPosition = 1
         ambientLayer.addChild(lampLight)
         ambientLayer.addChild(meGlow)
-        arrowHalo.lineWidth = 0
+        // The arrow is a beam of the lamp's light: a solid core with a soft glow around it (the halo's stroke glow).
+        arrowHalo.lineWidth = 2
+        arrowHalo.glowWidth = 7
+        arrowHalo.fillColor = .clear
         arrowCore.lineWidth = 0
         arrowHalo.zPosition = 0
         arrowCore.zPosition = 1
@@ -122,15 +129,18 @@ final class PileUpStage: GameStage<PileUpRules> {
         deckRoot.addChild(deckLift)
         deckGlow.zPosition = -2
         deckGlow.alpha = 0
-        deckGlow.blendMode = .add
+        deckRipple.zPosition = -3
+        deckRipple.alpha = 0
         deckEdges.zPosition = -1
+        deckLift.addChild(deckRipple)
         deckLift.addChild(deckGlow)
         deckLift.addChild(deckEdges)
         deckPointer.zPosition = 20
         deckPointer.alpha = 0
+        deckPointer.name = "deck"
         deckCaption.verticalAlignmentMode = .center
         deckCaption.zPosition = 20
-        deckRoot.addChild(deckPointer)
+        deckLift.addChild(deckPointer)
         deckRoot.addChild(deckCaption)
         centerLayer.addChild(deckRoot)
         colorChip.zPosition = 70
@@ -244,8 +254,9 @@ final class PileUpStage: GameStage<PileUpRules> {
             let a = lampLight.alpha
             lampLight.run(.repeatForever(.sequence([.fadeAlpha(to: a * 0.7, duration: 3.4), .fadeAlpha(to: a, duration: 3.4)])))
         }
+        // My side: a pool of lamp light spilling over the felt just above my cards (visible over the top row).
         meGlow.texture = PileUpArt.lightPool(radius: 100, color: p.lamp)
-        meGlow.size = CGSize(width: size.width * 1.25, height: L.handH * 2.6)
+        meGlow.size = CGSize(width: size.width * 1.4, height: L.handH * 2.1)
         meGlow.position = L.meGlow
         setUpMotes(L)
         // Deck.
@@ -259,15 +270,18 @@ final class PileUpStage: GameStage<PileUpRules> {
         shownDeckLayers = -1
         deckGlow.texture = PileUpArt.cardGlow(width: L.pileW, color: p.gold)
         deckGlow.size = deckGlow.texture?.size() ?? .zero
-        deckPointer.texture = PileUpArt.pointer(width: (L.pileW * 0.3).rounded(), color: p.pillFill)
-        deckPointer.size = deckPointer.texture?.size() ?? .zero
+        deckRipple.texture = deckGlow.texture
+        deckRipple.size = deckGlow.size
+        shownTag = ""
+        setDrawTag("Draw")
         deckPointer.position = CGPoint(x: 0, y: pointerRestY(L))
         deckCaption.position = CGPoint(x: 0, y: -L.pileH / 2 - 14)
         deckAlive = false
-        for n in [deckLift, deckGlow, deckPointer, spot] as [SKNode] { n.removeAllActions() }
+        for n in [deckLift, deckGlow, deckRipple, deckPointer, spot] as [SKNode] { n.removeAllActions() }
         deckLift.position = .zero
         deckLift.setScale(1)
         deckGlow.alpha = 0
+        deckRipple.alpha = 0
         deckPointer.alpha = 0
         spot.alpha = 0
         spot.texture = PileUpArt.spotlight(size: size, hole: L.deck, radius: L.pileH * 0.62)
@@ -277,8 +291,9 @@ final class PileUpStage: GameStage<PileUpRules> {
         stackChips.forEach { $0.removeFromParent() }
         stackChips = []
         shownStack = 0
-        arrowCore.fillColor = p.lamp.withAlphaComponent(Theme.isDay ? 0.95 : 0.85)
-        arrowHalo.fillColor = p.lamp.withAlphaComponent(Theme.isDay ? 0.2 : 0.16)
+        let beam = PileUpArt.beam
+        arrowCore.fillColor = beam
+        arrowHalo.strokeColor = beam.withAlphaComponent(Theme.isDay ? 0.55 : 0.45)
         arrowNode.removeAllActions()
         arrowNode.alpha = 0
         shownTurn = nil
@@ -297,7 +312,17 @@ final class PileUpStage: GameStage<PileUpRules> {
 
     var timerWidth: CGFloat { min(150, (layout?.area.width ?? 375) * 0.36) }
 
-    private func pointerRestY(_ L: PileUpTableLayout) -> CGFloat { L.pileH / 2 + deckPointer.size.height * 0.42 }
+    /// The draw button is clipped over the deck's bottom edge (the medallion stays clear; it never meets a fan).
+    private func pointerRestY(_ L: PileUpTableLayout) -> CGFloat { -L.pileH / 2 + drawTagHeight(L) * 0.12 }
+    private func drawTagHeight(_ L: PileUpTableLayout) -> CGFloat { (L.pileW * 0.3).rounded() }
+
+    private func setDrawTag(_ title: String) {
+        guard title != shownTag, let L = layout else { return }
+        shownTag = title
+        let t = PileUpArt.drawTag(title, height: drawTagHeight(L))
+        deckPointer.texture = t
+        deckPointer.size = t.size()
+    }
 
     private func setUpMotes(_ L: PileUpTableLayout) {
         motes.forEach { $0.removeFromParent() }
@@ -381,9 +406,11 @@ final class PileUpStage: GameStage<PileUpRules> {
         deckEdges.isHidden = layers == 0
         top.isHidden = n == 0
         deckRoot.alpha = s.winner == nil ? 1 : 0.6
-        // Nothing playable: the prompt line says it; the deck itself lights up (no extra caption).
+        // Nothing playable: the prompt line says it; the deck itself lights up with a "Draw" / "Take 8" tag.
         deckCaption.isHidden = true
-        setDeckAlive(mustDraw(s), animated: animated)
+        let stuck = mustDraw(s)
+        if stuck { setDrawTag(s.stack > 0 ? "Take \(s.stack)" : "Draw") }
+        setDeckAlive(stuck, animated: animated)
     }
 
     /// Nothing playable: the table dims around the deck, the deck lifts with a pulsing glow and a bobbing pointer.
@@ -391,7 +418,7 @@ final class PileUpStage: GameStage<PileUpRules> {
         guard on != deckAlive, let L = layout else { return }
         deckAlive = on
         deckRoot.zPosition = on ? 260 : 0
-        for n in [deckLift, deckGlow, deckPointer, spot] as [SKNode] { n.removeAllActions() }
+        for n in [deckLift, deckGlow, deckRipple, deckPointer, spot] as [SKNode] { n.removeAllActions() }
         let rest = pointerRestY(L)
         deckPointer.position.y = rest
         if on {
@@ -404,14 +431,20 @@ final class PileUpStage: GameStage<PileUpRules> {
                 deckLift.run(.group([Motion.springMove(to: CGPoint(x: 0, y: 5), duration: 0.5),
                                      Motion.springScale(to: 1.05, duration: 0.5)]))
                 deckGlow.run(.sequence([.wait(forDuration: 0.3), .repeatForever(.sequence([
-                    .fadeAlpha(to: 0.45, duration: 0.7), .fadeAlpha(to: 1, duration: 0.7)]))]))
-                let bob = SKAction.sequence([.moveTo(y: rest + 7, duration: 0.45), .moveTo(y: rest, duration: 0.45)])
-                bob.timingMode = .easeInEaseOut
-                deckPointer.run(.repeatForever(bob))
+                    .fadeAlpha(to: 0.55, duration: 0.7), .fadeAlpha(to: 1, duration: 0.7)]))]))
+                let ripple = SKAction.group([.scale(to: 1.16, duration: 1.1), .sequence([.fadeAlpha(to: 0.9, duration: 0.08),
+                                                                                       .fadeOut(withDuration: 1.02)])])
+                ripple.timingMode = .easeOut
+                deckRipple.run(.sequence([.wait(forDuration: 0.35), .repeatForever(.sequence([
+                    .scale(to: 1, duration: 0), ripple, .wait(forDuration: 0.3)]))]))
+                let beat = SKAction.sequence([.scale(to: 1.08, duration: 0.45), .scale(to: 1, duration: 0.45)])
+                beat.timingMode = .easeInEaseOut
+                deckPointer.run(.sequence([.wait(forDuration: 0.3), .repeatForever(beat)]))
             }
         } else {
             spot.run(.fadeOut(withDuration: animated ? 0.25 : 0))
             deckGlow.run(.fadeOut(withDuration: animated ? 0.2 : 0))
+            deckRipple.run(.fadeOut(withDuration: animated ? 0.15 : 0))
             deckPointer.run(.fadeOut(withDuration: animated ? 0.2 : 0))
             deckLift.run(.group([.move(to: .zero, duration: animated ? 0.2 : 0), .scale(to: 1, duration: animated ? 0.2 : 0)]))
         }
@@ -545,7 +578,7 @@ final class PileUpStage: GameStage<PileUpRules> {
         guard let L = layout else { return }
         let mine = isMyTurn(s)
         meGlow.removeAction(forKey: "fade")
-        meGlow.run(.fadeAlpha(to: mine ? (Theme.isDay ? 0.5 : 0.6) : 0, duration: animated ? 0.35 : 0), withKey: "fade")
+        meGlow.run(.fadeAlpha(to: mine ? (Theme.isDay ? 0.75 : 0.9) : 0, duration: animated ? 0.35 : 0), withKey: "fade")
         if mine != handLifted {
             handLifted = mine
             handLayer.removeAction(forKey: "lift")
@@ -554,6 +587,14 @@ final class PileUpStage: GameStage<PileUpRules> {
                 handLayer.position = CGPoint(x: 0, y: y)
             }
         }
+        // Dumping on my turn: the Done capsule sits where the arrow rests, and the move is plainly mine.
+        let hideArrow = mine && s.dump != nil
+        if hideArrow != arrowHidden {
+            arrowHidden = hideArrow
+            arrowLayer.removeAction(forKey: "show")
+            let a: CGFloat = hideArrow ? 0 : 1
+            if animated { arrowLayer.run(.fadeAlpha(to: a, duration: 0.25), withKey: "show") } else { arrowLayer.alpha = a }
+        }
         guard s.winner == nil else {
             if arrowNode.alpha > 0 { arrowNode.removeAllActions(); arrowNode.run(.fadeOut(withDuration: 0.3)) }
             shownTurn = nil
@@ -561,42 +602,52 @@ final class PileUpStage: GameStage<PileUpRules> {
         }
         let sign: CGFloat = s.direction >= 0 ? -1 : 1
         let target = L.trackAngle(s.turn, me: localSeat)
+        let hook = s.turn == localSeat ? meHook : 0
         let passedBack = s.log.contains { $0.kind == .skipped || $0.kind == .reversed }
         let newAction = s.actions != shownTurnActions
         let changed = shownTurn != s.turn || (newAction && passedBack)
         if let from = shownTurn, changed, newAction, animated, !reduceMotion {
-            sweepArrow(from: L.trackAngle(from, me: localSeat), to: target, sign: sign, fullLoop: from == s.turn)
+            sweepArrow(from: L.trackAngle(from, me: localSeat), to: target, sign: sign, fullLoop: from == s.turn, hook: hook)
         } else if shownTurn == nil || changed {
             arrowNode.removeAllActions()
-            setArrow(head: target, tail: target - sign * 0.5)
+            setArrow(head: target, tail: target - sign * Self.arrowRest, hook: hook)
             if shownTurn == nil && animated && !reduceMotion {
                 arrowNode.alpha = 0
-                arrowNode.run(.fadeAlpha(to: 0.6, duration: 0.3))
+                arrowNode.run(.fadeAlpha(to: Self.arrowRestAlpha, duration: 0.3))
             } else {
-                arrowNode.alpha = 0.6
+                arrowNode.alpha = Self.arrowRestAlpha
             }
         }
         shownTurn = s.turn
         shownTurnActions = s.actions
     }
 
-    func setArrow(head: CGFloat, tail: CGFloat) {
+    /// Resting arrow: how far back along the track its tail reaches (radians) and how bright it stays.
+    static let arrowRest: CGFloat = 0.75
+    static let arrowRestAlpha: CGFloat = 0.85
+
+    /// On my turn the resting arrow bends down toward my cards.
+    var meHook: CGFloat { 22 }
+
+    func setArrow(head: CGFloat, tail: CGFloat, hook: CGFloat = 0) {
         guard let L = layout else { return }
-        let w: CGFloat = L.area.width < 380 ? 5.5 : 6
-        arrowCore.path = L.arrowPath(tail: tail, head: head, width: w)
-        arrowHalo.path = L.arrowPath(tail: tail, head: head, width: w * 2.8)
+        let w: CGFloat = L.area.width < 380 ? 7 : 8
+        let path = L.arrowPath(tail: tail, head: head, width: w, hook: hook)
+        arrowCore.path = path
+        arrowHalo.path = path
     }
 
     /// The light arrow travels along the track from the previous seat to the next (through skipped seats, the other
     /// way after a Reverse, a full loop when the turn comes back), then rests pointing at the seat and dims.
-    func sweepArrow(from a: CGFloat, to b: CGFloat, sign: CGFloat, fullLoop: Bool) {
+    func sweepArrow(from a: CGFloat, to b: CGFloat, sign: CGFloat, fullLoop: Bool, hook: CGFloat = 0) {
         arrowNode.removeAllActions()
         var delta = (sign * (b - a)).truncatingRemainder(dividingBy: 2 * .pi)
         if delta < 0 { delta += 2 * .pi }
         if delta < 0.05 { delta = fullLoop ? 2 * .pi : 0 }
-        let rest: CGFloat = 0.5
+        // At rest the arrow still reads "from the last player to this one" (up to `arrowRest` of the way back).
+        let rest: CGFloat = max(0.5, min(Self.arrowRest, delta))
         let end = a + sign * delta
-        guard delta > 0 else { setArrow(head: end, tail: end - sign * rest); return }
+        guard delta > 0 else { setArrow(head: end, tail: end - sign * rest, hook: hook); return }
         let dur = 0.42 + 0.15 * Double(delta)
         arrowNode.alpha = 1
         let sweep = SKAction.customAction(withDuration: dur) { [weak self] _, elapsed in
@@ -604,10 +655,11 @@ final class PileUpStage: GameStage<PileUpRules> {
             let e = u < 0.5 ? 2 * u * u : 1 - pow(-2 * u + 2, 2) / 2
             let head = a + sign * delta * e
             let len = max(0.12, min(rest + 0.4 * sin(.pi * u), delta * e + 0.12))
-            self?.setArrow(head: head, tail: head - sign * len)
+            let k = max(0, (u - 0.7) / 0.3)
+            self?.setArrow(head: head, tail: head - sign * len, hook: hook * k * k * (3 - 2 * k))
         }
-        arrowNode.run(.sequence([sweep, .run { [weak self] in self?.setArrow(head: end, tail: end - sign * rest) },
-                                 .wait(forDuration: 1.5), .fadeAlpha(to: 0.6, duration: 0.6)]))
+        arrowNode.run(.sequence([sweep, .run { [weak self] in self?.setArrow(head: end, tail: end - sign * rest, hook: hook) },
+                                 .wait(forDuration: 1.5), .fadeAlpha(to: Self.arrowRestAlpha, duration: 0.6)]))
     }
 
     // MARK: Hand
@@ -626,10 +678,12 @@ final class PileUpStage: GameStage<PileUpRules> {
             handNodes[id] = nil
         }
         var k = 0
+        let lift: CGFloat = slots.rows > 1 ? 0.5 : 1
         for (i, id) in ids.enumerated() {
             let p = slots.points[i], r = slots.rotations[i], z = slots.z[i]
             let playable = mine && PileUpEngine.canPlay(PileUpCards.all[id], in: s)
             if let node = handNodes[id] {
+                node.setLiftScale(lift, animated: animated)
                 if animated { node.spring(to: p, rotation: r, scale: slots.scale, duration: 0.5) } else {
                     node.removeAction(forKey: "move")
                     node.position = p
@@ -648,6 +702,7 @@ final class PileUpStage: GameStage<PileUpRules> {
                 node.zPosition = z
                 handLayer.addChild(node)
                 handNodes[id] = node
+                node.setLiftScale(lift, animated: false)
                 node.setLifted(playable, animated: false)
                 node.setDimmed(mine && !playable && !stuck, animated: false)
                 node.setGreyed(stuck, animated: false)
@@ -731,7 +786,7 @@ final class PileUpStage: GameStage<PileUpRules> {
         }
         let size: CGFloat = (layout?.area.width ?? 375) < 360 ? 13 : 14
         let font = UIFont.systemFont(ofSize: size, weight: strong ? .bold : .semibold)
-        statusLabel.attributedText = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: strong ? p.text : p.textDim])
+        statusLabel.attributedText = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: strong ? PileUpArt.beamText : p.textDim])
         statusShadow.attributedText = NSAttributedString(string: text, attributes: [
             .font: font, .foregroundColor: UIColor(white: 0, alpha: 0.45)])
         statusLabel.setScale(1)
@@ -826,7 +881,7 @@ final class PileUpStage: GameStage<PileUpRules> {
         }
         let deckRect = CGRect(x: L.deck.x - L.pileW / 2 - 10, y: L.deck.y - L.pileH / 2 - 22,
                               width: L.pileW + 20, height: L.pileH + 36)
-        // Nothing playable: the whole deck area (pointer included) draws, ahead of the greyed hand.
+        // Nothing playable: the whole deck area (its Draw button included) draws, ahead of the greyed hand.
         if deckAlive, deckRect.insetBy(dx: 0, dy: -L.pileH * 0.2).contains(p), s.dump == nil, s.pick == nil {
             haptic()
             submit(.draw)

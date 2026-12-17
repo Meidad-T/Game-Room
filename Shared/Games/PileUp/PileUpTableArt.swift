@@ -297,31 +297,6 @@ extension PileUpArt {
         }
     }
 
-    /// A rounded arrow pointing down ("tap the deck"), `w` wide, with a short soft shadow.
-    static func pointer(width w: CGFloat, color: UIColor) -> SKTexture {
-        let h = (w * 1.2).rounded(), pad = (w * 0.3).rounded()
-        return GameArt.texture("pileup-pointer-\(ck(color))", size: CGSize(width: w + pad * 2, height: h + pad * 2)) { ctx, rect in
-            let cx = rect.midX, top = pad + w * 0.06, tip = pad + h - w * 0.06
-            let stem = w * 0.34, headH = h * 0.52, half = w / 2 - w * 0.06
-            let path = CGMutablePath()
-            path.move(to: CGPoint(x: cx - stem / 2, y: top))
-            path.addLine(to: CGPoint(x: cx + stem / 2, y: top))
-            path.addLine(to: CGPoint(x: cx + stem / 2, y: tip - headH))
-            path.addLine(to: CGPoint(x: cx + half, y: tip - headH))
-            path.addLine(to: CGPoint(x: cx, y: tip))
-            path.addLine(to: CGPoint(x: cx - half, y: tip - headH))
-            path.addLine(to: CGPoint(x: cx - stem / 2, y: tip - headH))
-            path.closeSubpath()
-            ctx.setShadow(offset: CGSize(width: 0, height: w * 0.07), blur: w * 0.18, color: UIColor(white: 0, alpha: 0.45).cgColor)
-            ctx.addPath(path)
-            ctx.setLineJoin(.round)
-            ctx.setLineWidth(w * 0.12)
-            ctx.setStrokeColor(color.cgColor)
-            ctx.setFillColor(color.cgColor)
-            ctx.drawPath(using: .fillStroke)
-        }
-    }
-
     /// A soft glow hugging a card outline (`width` card): the deck when drawing is the move. Texture = card + 2 pad.
     static func cardGlow(width: CGFloat, color: UIColor) -> SKTexture {
         let s = cardSize(width), pad = cardGlowPad(width)
@@ -408,6 +383,34 @@ extension PileUpArt {
             ctx.fillPath()
             label(text, in: ctx, center: CGPoint(x: rect.midX, y: rect.midY), size: fs, color: textColor,
                   weight: weight, kern: tracked ? 0.12 : 0)
+        }
+    }
+
+    /// The draw button on the deck when nothing is playable: a gold capsule ("Draw" / "Take 8") lying on the deck's
+    /// face with a short soft shadow (texture = capsule + `pad` on every side).
+    static func drawTag(_ title: String, height h: CGFloat) -> SKTexture {
+        let fs = h * 0.46
+        let font = UIFont.systemFont(ofSize: fs, weight: .heavy)
+        let tw = NSAttributedString(string: title, attributes: [.font: font]).size().width
+        let w = max(h * 2.3, (tw + h * 1.1).rounded(.up)), pad: CGFloat = 7
+        let fill = mix(pal.gold, pal.lamp, 0.25)
+        return GameArt.texture("pileup-drawtag2-\(title)-\(ck(fill))", size: CGSize(width: w + pad * 2, height: h + pad * 2)) { ctx, rect in
+            let r = CGRect(x: pad, y: pad, width: w, height: h)
+            let path = UIBezierPath(roundedRect: r, cornerRadius: h / 2).cgPath
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: 2.5), blur: 5, color: UIColor(white: 0, alpha: 0.5).cgColor)
+            ctx.addPath(path)
+            ctx.setFillColor(fill.cgColor)
+            ctx.fillPath()
+            ctx.restoreGState()
+            // The lamp catches the top edge.
+            ctx.saveGState()
+            ctx.addPath(UIBezierPath(roundedRect: r, cornerRadius: h / 2).cgPath)
+            ctx.clip()
+            GameArt.linearGradient(ctx, in: r, colors: [UIColor(white: 1, alpha: 0.35), UIColor(white: 1, alpha: 0)],
+                                   start: CGPoint(x: r.midX, y: r.minY), end: CGPoint(x: r.midX, y: r.midY))
+            ctx.restoreGState()
+            label(title, in: ctx, center: CGPoint(x: r.midX, y: r.midY), size: fs, color: pal.pillText, weight: .heavy, kern: 0.02)
         }
     }
 

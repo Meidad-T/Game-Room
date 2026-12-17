@@ -3,7 +3,8 @@ import SpriteKit
 
 /// One opponent at the table: a round seat plate on the rail (profile avatar, fine rim, the name under it, idle
 /// strikes as tiny dots on the rim) and, in front of it on the felt, a fan of their card backs — the fan IS the count
-/// (1, 2, 3 ... up to 10 visibly separate cards; more = a tighter fan with a small numeral on the top card).
+/// (1, 2, 3 ... up to 10 visibly separate cards; more = a tighter fan whose top back carries the count in its gold
+/// medallion). The fan slides a little further onto the felt when a long name label would run under it.
 /// Their turn: a pool of lamp light on the felt in front of them, a soft halo and the 25 s timer ring on the plate.
 /// Last card: a gold edge glow around the single back. Removed: the plate greys out with "Out". Winner: gold.
 final class PileUpSeatChip: SKNode {
@@ -16,7 +17,9 @@ final class PileUpSeatChip: SKNode {
     private let fan = SKNode()
     private var fanCards: [SKSpriteNode] = []
     private let lastGlow = SKSpriteNode()
-    private let countLabel = SKLabelNode()
+    /// How far the fan sits past its layout spot (along `facing`) to clear the name label.
+    private var fanPush: CGFloat = 0
+    private var shownName = ""
     private let halo = SKSpriteNode()
     private let plate = SKSpriteNode()
     private let avatar = SKSpriteNode()
@@ -34,7 +37,7 @@ final class PileUpSeatChip: SKNode {
     private var shownStrikes = -1
 
     /// Where drawn cards fly to / played cards come from (scene coordinates).
-    var fanPoint: CGPoint { geo.fanCenter }
+    var fanPoint: CGPoint { CGPoint(x: geo.fanCenter.x + cos(geo.facing) * fanPush, y: geo.fanCenter.y + sin(geo.facing) * fanPush) }
     /// The fan's card rotation in the scene (for flights).
     var fanRotation: CGFloat { geo.facing - .pi / 2 }
 
@@ -61,9 +64,6 @@ final class PileUpSeatChip: SKNode {
         lastGlow.zPosition = -1
         lastGlow.isHidden = true
         fan.addChild(lastGlow)
-        countLabel.verticalAlignmentMode = .center
-        countLabel.zPosition = 9
-        countLabel.isHidden = true
         let side = PileUpArt.plateSide(d)
         halo.texture = PileUpArt.halo(diameter: d, color: .white)
         halo.size = CGSize(width: d * 2, height: d * 2)
@@ -101,7 +101,7 @@ final class PileUpSeatChip: SKNode {
         nameShadow.position.y -= 1
         skipped.zPosition = 20
         skipped.alpha = 0
-        for n in [pool, fan, countLabel, halo, plate, avatar, initial, outShade, outLabel, timer, strikeDots,
+        for n in [pool, fan, halo, plate, avatar, initial, outShade, outLabel, timer, strikeDots,
                   nameShadow, nameLabel, skipped] as [SKNode] { addChild(n) }
     }
 
@@ -130,7 +130,7 @@ final class PileUpSeatChip: SKNode {
         let shown = Self.truncate(name, width: maxNameWidth, size: fs)
         let weight: UIFont.Weight = on || isWinner ? .bold : .semibold
         nameLabel.attributedText = NSAttributedString(string: shown, attributes: [
-            .font: UIFont.systemFont(ofSize: fs, weight: weight), .foregroundColor: isWinner ? p.gold : on ? p.text : p.textDim])
+            .font: UIFont.systemFont(ofSize: fs, weight: weight), .foregroundColor: isWinner ? p.gold : on ? PileUpArt.beamText : p.textDim])
         nameShadow.attributedText = NSAttributedString(string: shown, attributes: [
             .font: UIFont.systemFont(ofSize: fs, weight: weight), .foregroundColor: UIColor(white: 0, alpha: Theme.isDay ? 0.65 : 0.5)])
         outShade.isHidden = !removed
@@ -140,6 +140,52 @@ final class PileUpSeatChip: SKNode {
         setStrikes(removed || isWinner ? 0 : strikes)
         setLit(on ? "T" : isWinner ? "W" : "", animated: animated)
         setCount(removed || isWinner ? 0 : cards, animated: animated)
+        if shown != shownName { shownName = shown; fitFan(animated: animated) }
+    }
+
+    /// Slides the fan along `facing` until no card overlaps the name label (side seats: the fan spreads along the
+    /// rail, right where the name sits under the plate).
+    private func fitFan(animated: Bool) {
+        let label = nameLabel.calculateAccumulatedFrame().insetBy(dx: -2, dy: -1)
+        guard label.width > 1, shownCount > 0 else { return }
+        let visible = min(shownCount, 12)
+        let c = cos(geo.facing), sn = sin(geo.facing)
+        func hits(_ push: CGFloat) -> Bool {
+            for i in 0..<visible {
+                let slot = fanSlot(i, of: visible)
+                let cr = cos(slot.rot), sr = sin(slot.rot)
+                var minX = CGFloat.greatestFiniteMagnitude, maxX = -minX, minY = minX, maxY = -minX
+                for (dx, dy) in [(-fanW / 2, -fanH / 2), (fanW / 2, -fanH / 2), (fanW / 2, fanH / 2), (-fanW / 2, fanH / 2)] {
+                    let fx = slot.p.x + push + dx * cr - dy * sr, fy = slot.p.y + dx * sr + dy * cr
+                    let x = fx * c - fy * sn, y = fx * sn + fy * c
+                    minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+                }
+                if CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY).insetBy(dx: 1.5, dy: 1.5).intersects(label) { return true }
+            }
+            return false
+        }
+        var push: CGFloat = 0
+        while push < fanH * 0.9 && hits(push) { push += 2 }
+        guard abs(push - fanPush) > 0.5 else { return }
+        fanPush = push
+        let to = CGPoint(x: c * push, y: sn * push)
+        fan.removeAction(forKey: "push")
+        if animated { fan.run(.move(to: to, duration: 0.2), withKey: "push") } else { fan.position = to }
+        pool.position = CGPoint(x: (geo.fanCenter.x - geo.plate.x) * 0.9 + to.x, y: (geo.fanCenter.y - geo.plate.y) * 0.9 + to.y)
+    }
+
+    /// The name label's frame in `node`'s coordinates (the win tray hides names it would cut in half).
+    func nameFrame(in node: SKNode) -> CGRect {
+        let f = nameLabel.calculateAccumulatedFrame()
+        let a = convert(CGPoint(x: f.minX, y: f.minY), to: node), b = convert(CGPoint(x: f.maxX, y: f.maxY), to: node)
+        return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+    }
+
+    func setNameHidden(_ hidden: Bool) {
+        for n in [nameLabel, nameShadow] {
+            n.removeAction(forKey: "name")
+            n.run(.fadeAlpha(to: hidden ? 0 : 1, duration: 0.2), withKey: "name")
+        }
     }
 
     // MARK: Fan
@@ -216,13 +262,11 @@ final class PileUpSeatChip: SKNode {
                 lastGlow.run(.repeatForever(.sequence([.fadeAlpha(to: 0.45, duration: 1.1), .fadeAlpha(to: 0.95, duration: 1.1)])))
             }
         }
-        countLabel.isHidden = n <= 10
-        if n > 10 {
-            let slot = fanSlot(visible - 1, of: visible)
-            countLabel.position = fan.convert(slot.p, to: self)
-            countLabel.attributedText = NSAttributedString(string: "\(n)", attributes: [
-                .font: UIFont.systemFont(ofSize: max(10, fanW * 0.46), weight: .heavy), .foregroundColor: PileUpArt.pal.backGold])
+        // A big fan's top back shows the count in its medallion (the others keep the plain back).
+        for (i, card) in fanCards.enumerated() {
+            card.texture = n > 10 && i == fanCards.count - 1 ? PileUpArt.back(width: fanW, count: n) : PileUpArt.back(width: fanW)
         }
+        if !shownName.isEmpty { fitFan(animated: animated) }
     }
 
     // MARK: Turn light, timer, strikes

@@ -180,6 +180,7 @@ extension PileUpStage {
         guard let w = s.winner, let L = layout else {
             banner?.removeFromParent()
             banner = nil
+            if !bannerKey.isEmpty { chips.values.forEach { $0.setNameHidden(false) } }
             bannerKey = ""
             centerLayer.alpha = 1
             return
@@ -264,26 +265,33 @@ extension PileUpStage {
             dot.zPosition += 2
             root.addChild(dot)
             let n = SKLabelNode()
-            n.attributedText = NSAttributedString(string: PileUpSeatChip.truncate(name(seat), width: cw * (cols == 2 ? 0.44 : 0.55), size: fs), attributes: [
+            let score = seat == w ? "Out!" : s.removed[seat] ? "Removed" : s.hands[seat].count == 1 ? "1 card" : "\(s.hands[seat].count) cards"
+            let scoreFont = UIFont.monospacedDigitSystemFont(ofSize: s.removed[seat] && seat != w ? fs - 1.5 : fs, weight: .semibold)
+            let scoreW = (score as NSString).size(withAttributes: [.font: scoreFont]).width
+            // The name gets whatever the score leaves (with a clear gap), never running into it.
+            let nameRoom = cw - (cols == 2 ? 29 : 36) - (cols == 2 ? 12 : 20) - scoreW - 6
+            n.attributedText = NSAttributedString(string: PileUpSeatChip.truncate(name(seat), width: nameRoom, size: fs), attributes: [
                 .font: UIFont.systemFont(ofSize: fs, weight: seat == w ? .bold : .semibold), .foregroundColor: p.text])
             n.horizontalAlignmentMode = .left
             n.verticalAlignmentMode = .center
             n.position = CGPoint(x: x0 + (cols == 2 ? 29 : 36), y: y)
             n.zPosition += 2
             root.addChild(n)
-            let score = seat == w ? "Out!" : s.removed[seat] ? "Removed" : s.hands[seat].count == 1 ? "1 card" : "\(s.hands[seat].count) cards"
             let r = SKLabelNode()
             r.attributedText = NSAttributedString(string: score, attributes: [
-                .font: UIFont.monospacedDigitSystemFont(ofSize: fs, weight: .semibold),
+                .font: scoreFont,
                 .foregroundColor: seat == w ? p.gold : p.textDim])
             r.horizontalAlignmentMode = .right
             r.verticalAlignmentMode = .center
-            r.position = CGPoint(x: x0 + cw - (cols == 2 ? 14 : 20), y: y)
+            r.position = CGPoint(x: x0 + cw - (cols == 2 ? 12 : 20), y: y)
             r.zPosition += 2
             root.addChild(r)
         }
         uiLayer.addChild(root)
         banner = root
+        // Side seats' names that the tray would cut in half fade out (the standings list every name).
+        let tray = CGRect(x: root.position.x - bw / 2, y: root.position.y - bh / 2, width: bw, height: bh).insetBy(dx: -4, dy: -4)
+        for chip in chips.values { chip.setNameHidden(chip.nameFrame(in: self).intersects(tray)) }
         if animated { root.alpha = 0; root.run(Motion.popIn(duration: 0.5)) }
     }
 }

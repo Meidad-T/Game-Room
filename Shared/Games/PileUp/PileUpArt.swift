@@ -94,7 +94,7 @@ enum PileUpArt {
             inlay: UIColor(hex: 0xB48D55),
             feltLamp: UIColor(hex: 0x1F806A), feltMid: UIColor(hex: 0x145B4A), feltEdge: UIColor(hex: 0x0A352D),
             lamp: UIColor(hex: 0xFFE2B2),
-            shadow: UIColor(white: 0, alpha: 0.55), dim: UIColor(hex: 0x0E3E34), dimAmount: 0.42,
+            shadow: UIColor(white: 0, alpha: 0.55), dim: UIColor(hex: 0x15191C), dimAmount: 0.38,
             text: .white, textDim: UIColor(white: 1, alpha: 0.72),
             panel: UIColor(hex: 0x0F2D27, alpha: 0.97), panelEdge: UIColor(hex: 0xB48D55, alpha: 0.55),
             pillFill: UIColor(hex: 0xF5EFE3), pillText: UIColor(hex: 0x17302B),
@@ -116,7 +116,7 @@ enum PileUpArt {
             inlay: UIColor(hex: 0xEAD3A0),
             feltLamp: UIColor(hex: 0x49BB99), feltMid: UIColor(hex: 0x2F9D80), feltEdge: UIColor(hex: 0x1E7861),
             lamp: UIColor(hex: 0xFFF5D8),
-            shadow: UIColor(white: 0, alpha: 0.34), dim: UIColor(hex: 0x23735E), dimAmount: 0.4,
+            shadow: UIColor(white: 0, alpha: 0.34), dim: UIColor(hex: 0x2A3634), dimAmount: 0.34,
             text: .white, textDim: UIColor(white: 1, alpha: 0.82),
             panel: UIColor(hex: 0x1D6957, alpha: 0.97), panelEdge: UIColor(hex: 0xEAD3A0, alpha: 0.7),
             pillFill: UIColor(hex: 0xFFFBF2), pillText: UIColor(hex: 0x17302B),
@@ -127,6 +127,11 @@ enum PileUpArt {
     }
 
     static var pal: Pal { Theme.isDay ? .day : .dusk }
+
+    /// Whose turn it is: the warm gold-white of the turn arrow, the active seat's name and my prompt.
+    static var beam: UIColor { mix(pal.lamp, pal.gold, Theme.isDay ? 0.62 : 0.45) }
+    /// Text in the beam's color (Dusk); Daylight's lighter felt and tan rail keep it white for contrast.
+    static var beamText: UIColor { Theme.isDay ? pal.text : beam }
 
     /// The base color of card color `c` (0...3) (chips, toasts, the picker).
     static func color(_ c: Int) -> UIColor { pal.card[((c % 4) + 4) % 4] }
@@ -155,6 +160,12 @@ enum PileUpArt {
     /// The card back texture (`cardSize(width)`; small backs drop the wordmark).
     static func back(width: CGFloat) -> SKTexture {
         GameArt.texture("pileup-back2", size: cardSize(width)) { ctx, rect in drawBack(ctx, rect) }
+    }
+
+    /// The top back of a big opponent fan: the medallion carries the card count instead of the mark (printed in the
+    /// back's gold, so it reads as part of the card, not a tag).
+    static func back(width: CGFloat, count: Int) -> SKTexture {
+        GameArt.texture("pileup-back2-n\(count)", size: cardSize(width)) { ctx, rect in drawBack(ctx, rect, count: count) }
     }
 
     /// Plain white card silhouette (crop masks, highlight overlays).
@@ -301,7 +312,7 @@ enum PileUpArt {
 
     /// Draws the card back filling `rect`: deep navy lit from above, a fine teal lattice with gold points inside a
     /// double gold frame, and a medallion with the "PILE UP" mark (three fanned mini cards; the wordmark from 44 pt).
-    static func drawBack(_ ctx: CGContext, _ rect: CGRect) {
+    static func drawBack(_ ctx: CGContext, _ rect: CGRect, count: Int? = nil) {
         let p = pal, w = rect.width
         ctx.saveGState()
         ctx.addPath(cardPath(rect))
@@ -352,9 +363,9 @@ enum PileUpArt {
             ctx.setLineWidth(max(0.4, w * 0.007))
             ctx.strokePath()
         }
-        // Medallion.
-        let words = w >= 44
-        let mw = w * 0.5, mh = words ? w * 0.66 : w * 0.5
+        // Medallion (the mark, or the count on a big fan's top card).
+        let words = w >= 44 && count == nil
+        let mw = count != nil ? w * 0.74 : w * 0.5, mh = count != nil ? w * 0.6 : words ? w * 0.66 : w * 0.5
         let med = CGRect(x: rect.midX - mw / 2, y: rect.midY - mh / 2, width: mw, height: mh)
         let medPath = UIBezierPath(roundedRect: med, cornerRadius: mw * 0.24).cgPath
         ctx.addPath(medPath)
@@ -364,7 +375,11 @@ enum PileUpArt {
         ctx.setStrokeColor(p.backGold.withAlphaComponent(0.85).cgColor)
         ctx.setLineWidth(max(0.6, w * 0.014))
         ctx.strokePath()
-        drawMark(ctx, center: CGPoint(x: rect.midX, y: med.midY - (words ? mh * 0.13 : 0)), width: mw * 0.62)
+        if let count {
+            numeral("\(count)", in: ctx, center: CGPoint(x: med.midX, y: med.midY), size: w * (count > 9 ? 0.44 : 0.5), color: p.backGold)
+        } else {
+            drawMark(ctx, center: CGPoint(x: rect.midX, y: med.midY - (words ? mh * 0.13 : 0)), width: mw * 0.62)
+        }
         if words {
             label("PILE UP", in: ctx, center: CGPoint(x: rect.midX, y: med.maxY - mh * 0.18), size: w * 0.085,
                   color: p.backGold, weight: .heavy, kern: 0.14)

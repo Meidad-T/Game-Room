@@ -52,7 +52,7 @@ final class PileUpArtTests: XCTestCase {
                     XCTAssertLessThanOrEqual(p.y + L.plateD / 2, area.maxY, "\(seats) seats: plate \(i) under the top inset")
                     let besidePiles = p.y - L.plateD / 2 < L.center.y + L.pileH / 2
                     if besidePiles {
-                        let x0 = L.deck.x - L.pileW / 2, x1 = L.stackBase.x + L.chipD / 2
+                        let x0 = L.deck.x - L.pileW / 2, x1 = L.discard.x + L.pileW / 2
                         XCTAssertTrue(p.x + L.plateD / 2 < x0 || p.x - L.plateD / 2 > x1, "\(seats) seats: plate \(i) over the piles")
                     }
                     for q in plates[(i + 1)...] {
@@ -298,7 +298,7 @@ final class PileUpArtTests: XCTestCase {
             draw(PileUpArt.shadow(width: L.handW), at: CGPoint(x: slots.points[i].x, y: slots.points[i].y - 3), rotation: slots.rotations[i])
             draw(PileUpArt.face(f, width: L.handW), at: slots.points[i], rotation: slots.rotations[i], scale: slots.scale)
         }
-        draw(PileUpArt.pointer(width: 28, color: p.pillFill), at: CGPoint(x: L.deck.x, y: L.deck.y + L.pileH / 2 + 22))
+        draw(PileUpArt.drawTag("Draw", height: 26), at: CGPoint(x: L.deck.x, y: L.deck.y + L.pileH / 2 + 26))
         draw(PileUpArt.doneCapsule(height: 34), at: CGPoint(x: L.area.midX, y: L.doneY))
     }
 }

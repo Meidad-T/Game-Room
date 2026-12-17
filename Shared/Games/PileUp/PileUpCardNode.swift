@@ -28,8 +28,22 @@ final class PileUpCardNode: SKNode {
     private let highlight: SKSpriteNode
 
     var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
-    /// How far a playable card rises.
-    var liftHeight: CGFloat { cardSize.height * 0.12 }
+    /// How far a playable card rises (`liftScale` < 1 in tight hand rows, so a lifted card never hides the corner
+    /// indices of the row behind it).
+    var liftHeight: CGFloat { cardSize.height * 0.12 * liftScale }
+    private(set) var liftScale: CGFloat = 1
+
+    func setLiftScale(_ k: CGFloat, animated: Bool) {
+        guard abs(k - liftScale) > 0.001 else { return }
+        liftScale = k
+        guard isLifted else { return }
+        body.removeAction(forKey: "lift")
+        if animated && !reduceMotion {
+            body.run(Motion.springMove(to: CGPoint(x: 0, y: liftHeight), duration: 0.45, damping: 0.7), withKey: "lift")
+        } else {
+            body.position = CGPoint(x: 0, y: liftHeight)
+        }
+    }
 
     init(face: PileUpFace?, faceUp: Bool = true, width: CGFloat) {
         cardWidth = width

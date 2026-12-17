@@ -85,9 +85,9 @@ struct PileUpTableLayout {
     let deck: CGPoint
     let discard: CGPoint
     let chipD: CGFloat
-    /// The current-color chip (on the felt between the piles, low).
+    /// The current-color chip (resting on the discard's lower-left corner, like a marker on the wild).
     let colorChip: CGPoint
-    /// Top-face center of the bottom chip of the pending stack tower (right of the discard).
+    /// Top-face center of the bottom chip of the pending stack tower (the pot, in the gap between the piles).
     let stackBase: CGPoint
     let handW: CGFloat
     let handH: CGFloat
@@ -136,24 +136,27 @@ struct PileUpTableLayout {
         let reserve = handBottomY + handH / 2 + lift + handH * (tall ? 0.42 : short ? 0.22 : 0.32)
         let nameGap: CGFloat = 17
         let topInner = topRail - plateD / 2 - 4 - nameGap - fanH - 6
-        let low = reserve + 58 + pileH / 2, high = topInner - 26 - pileH / 2
+        let low = reserve + 64 + pileH / 2, high = topInner - 26 - pileH / 2
         let cy = (low + (high - low) * (k <= 2 ? 0.4 : 0.2)).rounded()
         center = CGPoint(x: area.midX, y: cy)
-        deck = CGPoint(x: area.midX - pileW * 0.7, y: cy)
-        discard = CGPoint(x: area.midX + pileW * 0.7, y: cy)
-        chipD = (pileW * 0.4).rounded()
-        colorChip = CGPoint(x: area.midX, y: cy - pileH * 0.4)
-        stackBase = CGPoint(x: min(W - chipD / 2 - 6, discard.x + pileW * 0.5 + chipD * 0.5 + 3), y: cy - pileH * 0.22)
+        // Deck | the pot (the pending stack's chip tower, in the gap) | discard (the color chip rests on its corner).
+        deck = CGPoint(x: area.midX - pileW * 0.76, y: cy)
+        discard = CGPoint(x: area.midX + pileW * 0.76, y: cy)
+        chipD = (pileW * 0.36).rounded()
+        colorChip = CGPoint(x: discard.x - pileW * 0.24, y: cy - pileH * 0.3)
+        stackBase = CGPoint(x: area.midX, y: cy - pileH * 0.16)
         trackCenter = center
         trackRX = max(pileW * 1.5, W / 2 - plateD * 0.5 - 40)
-        trackRYTop = max(pileH * 0.8, topInner + 2 - cy)
-        trackRYBottom = pileH / 2 + 31
-        promptY = cy - trackRYBottom - 16
+        trackRYTop = max(pileH * 0.8, topInner - 8 - cy)
+        // Under the piles: the prompt and the timer, then the arrow's track (it rests right above my cards on my turn),
+        // the Dump "Done" capsule under that.
+        promptY = cy - pileH / 2 - 27
         timerY = promptY - 14
-        doneY = timerY - 26
-        handTopLimit = timerY - 8
+        trackRYBottom = pileH / 2 + 58
+        doneY = cy - trackRYBottom - 26
+        handTopLimit = cy - trackRYBottom - 10
         toastY = min(cy + pileH / 2 + 22, topInner - 8)
-        meGlow = CGPoint(x: area.midX, y: handBottomY + handH * 0.2)
+        meGlow = CGPoint(x: area.midX, y: handBottomY + handH * 0.62)
         nameWidth = k <= 3 ? 110 : max(52, min(86, W / CGFloat(k) + 6))
 
         // Seats along the rail's centerline, from the left side (above the piles) over the top to the right side.
@@ -278,31 +281,44 @@ struct PileUpTableLayout {
         return CGPoint(x: trackCenter.x + trackRX * cos(a), y: trackCenter.y + ry * sin(a))
     }
 
-    private func trackDirection(_ a: CGFloat, sign: CGFloat) -> CGVector {
+    /// Outward unit normal of the track at angle `a`.
+    private func trackNormal(_ a: CGFloat) -> CGVector {
         let ry = sin(a) >= 0 ? trackRYTop : trackRYBottom
-        let t = CGVector(dx: -trackRX * sin(a), dy: ry * cos(a))
-        let len = max(0.001, hypot(t.dx, t.dy))
-        return CGVector(dx: t.dx / len * sign, dy: t.dy / len * sign)
+        let n = CGVector(dx: cos(a) / trackRX, dy: sin(a) / ry)
+        let len = max(0.000_001, hypot(n.dx, n.dy))
+        return CGVector(dx: n.dx / len, dy: n.dy / len)
     }
 
     /// The turn arrow: a ribbon along the track from `tail` to `head` (radians, either direction) tapering toward the
-    /// tail, ending in an arrowhead at `head`. `width` = ribbon width at the head. Scene coordinates.
-    func arrowPath(tail: CGFloat, head: CGFloat, width: CGFloat) -> CGPath {
+    /// tail, ending in an arrowhead at `head`. `width` = ribbon width at the head. `hook` bends the last stretch
+    /// outward by that many points, so the resting arrow points AT the player (their fan, or my cards). Scene coordinates.
+    func arrowPath(tail: CGFloat, head: CGFloat, width: CGFloat, hook: CGFloat = 0) -> CGPath {
         let path = CGMutablePath()
         let span = head - tail
         guard abs(span) > 0.002 else { return path }
-        let sign: CGFloat = span > 0 ? 1 : -1
-        let m = max(10, Int(abs(span) * 28))
+        let m = max(12, Int(abs(span) * 28))
+        // Centerline, then normals from finite differences (the hook changes the direction near the head).
+        let hookFrom = max(0, 1 - 0.55 / max(0.55, abs(span)))
+        var c: [CGPoint] = []
+        for j in 0...m {
+            let u = CGFloat(j) / CGFloat(m), a = tail + span * u
+            let p = trackPoint(a), n = trackNormal(a)
+            let k = u > hookFrom ? pow((u - hookFrom) / (1 - hookFrom), 2) * hook : 0
+            c.append(CGPoint(x: p.x + n.dx * k, y: p.y + n.dy * k))
+        }
+        func dir(_ j: Int) -> CGVector {
+            let a = c[max(0, j - 1)], b = c[min(m, j + 1)]
+            let len = max(0.000_001, hypot(b.x - a.x, b.y - a.y))
+            return CGVector(dx: (b.x - a.x) / len, dy: (b.y - a.y) / len)
+        }
         var left: [CGPoint] = [], right: [CGPoint] = []
         for j in 0...m {
-            let u = CGFloat(j) / CGFloat(m)
-            let p = trackPoint(tail + span * u)
-            let t = trackDirection(tail + span * u, sign: sign)
+            let u = CGFloat(j) / CGFloat(m), p = c[j], t = dir(j)
             let hw = width * (0.1 + 0.9 * pow(u, 0.75)) / 2
             left.append(CGPoint(x: p.x - t.dy * hw, y: p.y + t.dx * hw))
             right.append(CGPoint(x: p.x + t.dy * hw, y: p.y - t.dx * hw))
         }
-        let p = trackPoint(head), t = trackDirection(head, sign: sign)
+        let p = c[m], t = dir(m)
         let hw = width * 1.3, hl = width * 2.2
         path.move(to: left[0])
         for q in left.dropFirst() { path.addLine(to: q) }
