@@ -1133,7 +1133,11 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
     private static func storedPour(_ key: String) -> [Double]? {
         guard let all = UserDefaults.standard.dictionary(forKey: poursKey) as? [String: [Double]],
               let v = all[key], v.count == ColorMixerPaint.count + 1 else { return nil }
-        return Array(v.prefix(ColorMixerPaint.count)).map { max(0, min(maxPerPaintMl, $0)) }
+        // A corrupted entry (NaN, negative, too much paint) must never produce an illegal move: clamp each paint,
+        // then scale an over-full bucket back under the limit.
+        let ml = Array(v.prefix(ColorMixerPaint.count)).map { $0.isFinite ? max(0, min(maxPerPaintMl, $0)) : 0 }
+        let total = ml.reduce(0, +)
+        return total > maxTotalMl ? ml.map { $0 * maxTotalMl / total } : ml
     }
 
     private static func storePour(_ key: String, _ value: [Double]?) {
