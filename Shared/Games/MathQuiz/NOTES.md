@@ -65,7 +65,7 @@ Status: first version done (rules, generation, stage, art, tests, Lab demos). `i
   (or your total so far) -> READY? -> 3 · 2 · 1 (one real second each) -> GO! -> question 1. Taps before the countdown
   run that part 3x faster ("Tap to speed up").
 - Own round done -> `submit` -> `animate` shows the ROUND card: 5 rows (number dot, "13 × 15 = 195", "+2 s" /
-  "time's up", time), ROUND TIME in gold (counts up), match total (R2) or the other player's time. Friend's / bot's
+  "time's up", time; on SE width a long R2 question shrinks to make room for "time's up +4"), ROUND TIME in gold (counts up), match total (R2) or the other player's time. Friend's / bot's
   round = the same card as a recap (rows tick in 0.2 s apart, total counts up, ~2.2 s), then my intro. The card's
   completion runs on the scene, so a relayout mid-recap only rebuilds it statically.
 - GAME OVER card: names, R1 / R2 / TOTAL per player (better value bold), winner column tinted in the seat color, winner

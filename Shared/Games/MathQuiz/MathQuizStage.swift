@@ -1038,12 +1038,16 @@ final class MathQuizStage: GameStage<MathQuizRules> {
             let q = questions[i]
             let qt = NSMutableAttributedString(attributedString: MathQuizArt.text(q.text + " = ", 18, .bold, color: text))
             qt.append(MathQuizArt.text("\(q.answer)", 18, .heavy, color: solved ? MathQuizArt.right : MathQuizArt.amber))
-            _ = cardLabel(qt, x: left + 52, y: 0, align: .left, parent: row)
+            let ql = cardLabel(qt, x: left + 52, y: 0, align: .left, parent: row)
             _ = cardLabel(MathQuizArt.text(R.format(ms), 18, .heavy, color: solved ? text : MathQuizArt.wrong, mono: true),
                           x: right - 20, y: 0, align: .right, parent: row)
             if wrong > 0 || !solved {
                 let pen = solved ? "+\(wrong * 2) s" : (wrong > 0 ? "time's up +\(wrong * 2)" : "time's up")
-                _ = cardLabel(MathQuizArt.text(pen, 13, .bold, color: MathQuizArt.wrong), x: right - 82, y: 0, align: .right, parent: row)
+                let pa = MathQuizArt.text(pen, 13, .bold, color: MathQuizArt.wrong)
+                _ = cardLabel(pa, x: right - 82, y: 0, align: .right, parent: row)
+                // SE width: "249 + 159 = 408" + "time's up +4" would overlap; shrink the question to the room left.
+                let room = right - 82 - pa.size().width - 8 - (left + 52), qw = qt.size().width
+                if qw > room, room > 40 { ql.setScale(room / qw) }
             }
         }
         // Footer: hairline, round time (gold), match total / the other player's time for this round.
