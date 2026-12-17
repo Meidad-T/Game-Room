@@ -3,14 +3,22 @@ import SpriteKit
 
 /// Categories shown as sections in the game picker.
 public enum GameCategory: String, CaseIterable, Codable {
-    /// Newly added games (shown first in the picker).
+    /// Newly added games (shown first in the picker while they're fresh).
     case new = "New"
+    case classic = "Classic"
     case sports = "Sports"
+    /// Race-the-clock games (Math Quiz, TimeTap).
+    case time = "Time"
+    /// Color games (Color Contest, Color Mixer).
+    case paint = "Paint"
+    case arcade = "Arcade"
+    /// Live group games played together across phones (Pile Up).
+    case partyOnline = "Party · Online"
+    /// One phone passed around the room (Spin the Bottle).
+    case party = "Party · One Phone"
     case board = "Board"
     case cards = "Cards"
     case word = "Word"
-    case arcade = "Arcade"
-    case party = "Party"
 }
 
 /// LIVE group play (docs/specs/LIVE_PLAY.md): a lobby before the match, `minSeats...seats` players, every move sent

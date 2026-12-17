@@ -6,7 +6,7 @@ final class EightBallGame: NSObject, GamePlugin {
 
     static let descriptor = GameDescriptor(
         id: "eight-ball", name: "8 Ball", tagline: "Sink your group, then call the 8.",
-        category: .sports, rulesVersion: 1, accent: 0x226C5D, sortKey: 30)
+        category: .classic, rulesVersion: 1, accent: 0x226C5D, sortKey: 30)
 
     static func makeStage() -> GameStage<EightBallRules> { EightBallStage() }
 

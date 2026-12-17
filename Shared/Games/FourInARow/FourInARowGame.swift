@@ -9,7 +9,7 @@ final class FourInARowGame: NSObject, GamePlugin {
 
     static let descriptor = GameDescriptor(
         id: "four-in-a-row", name: "Four in a Row", tagline: "Line up four discs before your friend does.",
-        category: .board, rulesVersion: 1, accent: 0x7C7FE8, sortKey: 10)
+        category: .classic, rulesVersion: 1, accent: 0x7C7FE8, sortKey: 10)
 
     static func makeStage() -> GameStage<FourInARowRules> { FourInARowStage() }
 

@@ -257,7 +257,7 @@ final class BurrowBopTests: XCTestCase {
     func testDescriptorRevealsScoresAndIsNew() {
         let d = BurrowBopGame.descriptor
         XCTAssertTrue(d.revealsScoresInBubble)
-        XCTAssertEqual(d.category, .new)
+        XCTAssertEqual(d.category, .arcade)
         XCTAssertEqual(d.rulesVersion, 2)
     }
 

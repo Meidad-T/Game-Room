@@ -8,7 +8,7 @@ final class ColorContestGame: NSObject, GamePlugin {
 
     static let descriptor = GameDescriptor(
         id: "color-contest", name: "Color Contest", tagline: "Find the color. Fill the frame.",
-        category: .new, rulesVersion: 3, accent: 0xF28C28, sortKey: 10)
+        category: .paint, rulesVersion: 3, accent: 0xF28C28, sortKey: 10)
 
     static func makeStage() -> GameStage<ColorContestRules> { ColorContestStage() }
 

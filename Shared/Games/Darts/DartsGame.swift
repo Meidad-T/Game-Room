@@ -6,7 +6,7 @@ final class DartsGame: NSObject, GamePlugin {
 
     static let descriptor = GameDescriptor(
         id: "darts", name: "Darts", tagline: "Race from 301 to exactly zero. Flick to throw.",
-        category: .sports, rulesVersion: 2, accent: 0xE33B4E, sortKey: 20)
+        category: .classic, rulesVersion: 2, accent: 0xE33B4E, sortKey: 20)
 
     static func makeStage() -> GameStage<DartsRules> { DartsStage() }
 

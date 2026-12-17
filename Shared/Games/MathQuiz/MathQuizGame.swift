@@ -8,7 +8,7 @@ final class MathQuizGame: NSObject, GamePlugin {
 
     static let descriptor = GameDescriptor(
         id: "math-quiz", name: "Math Quiz", tagline: "Pick the right answer, fast. 2 rounds, 5 questions. Lowest time wins.",
-        category: .new, rulesVersion: 1, accent: 0xFF4F9A, sortKey: 5, revealsScoresInBubble: true)
+        category: .time, rulesVersion: 1, accent: 0xFF4F9A, sortKey: 5, revealsScoresInBubble: true)
 
     static func makeStage() -> GameStage<MathQuizRules> { MathQuizStage() }
 

@@ -210,7 +210,7 @@ final class TimeTapTests: XCTestCase {
     func testDescriptor() {
         let d = TimeTapGame.descriptor
         XCTAssertEqual(d.id, "time-tap")
-        XCTAssertEqual(d.category, .new)
+        XCTAssertEqual(d.category, .time)
         XCTAssertTrue(d.revealsScoresInBubble)
     }
 }
