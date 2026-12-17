@@ -59,22 +59,46 @@ refers to a card the player holds (validate!). Colors chosen only when required.
 - Bot: legal, sensible (stacks when it can, saves +8, uses Dump with >= 2 cards of a color, picks its most common
   color), always finishes; contract tests run it with 2...8 seats and random timeout claims.
 
-## Art & UI (docs/DESIGN.md "Dusk & calm" + Daylight; flat, layered, one soft shade, no gloss, no emoji)
-- Cards: rounded rect (continuous corners), flat color face with ONE subtle lighter band, a big heavy SF Pro numeral
-  or code-drawn action glyph (skip = circle with slash, reverse = two curved arrows, +N = bold "+N") centered in a
-  soft rounded-square inset of a slightly lighter tint, small corner indices top-left / bottom-right. Wild: deep ink
-  card with a flat 4-quadrant color wheel; +8: the wheel with a bold "+8"; Dump: slate grey card with a pour/bucket
-  glyph and "DUMP". Card back: dusk-tile pattern with an original "PILE UP" mark.
-- DUMP FILL ANIMATION: on color pick the grey card fills with the color like liquid rising from the bottom with a gentle
-  wave crest (crop node + animated wave path), then a soft shimmer sweep + a few sparkles, ~0.9 s. Reduce Motion: fade.
-- Table: calm felt-like flat surface in a dim room (Dusk) / bright pastel (Daylight). Center: draw pile (tap to draw),
-  discard pile (top card big, a few under it slightly rotated), current-color ring, direction indicator (two curved
-  arrows around the center, rotate on Reverse), pending stack badge "+16" (rose, pops on growth).
-- Opponents (up to 7) on an arc at the top: avatar (profile) in a seat-colored ring, name, card-count badge, a 25 s
-  timer ring on whoever must act (from `liveTurnChanged`), "Last card" badge, idle strikes as small dots, "Removed".
-- My hand: a fan at the bottom (overlap more when many cards; horizontal scroll past ~12), playable cards lifted,
-  others dimmed; tap to play (drag-free = no Messages gesture issues); a 25 s bar above the hand on my turn; the
-  "Done" capsule above the hand in Dump mode; color picker = 4 big round color buttons in a glass card.
-- Motion: cards fly from hand/deck to the pile with springy arcs; draws fly from the deck to the hand / to the
-  opponent's badge; toasts ("Sam was skipped", "+4 → Lee · stack 12", "Lee ran out of time · 2/3", "Lee was removed").
+## Art & UI (one physical scene: a top-down card table under one lamp; DESIGN.md restraint, no gloss, no emoji)
+Owner feedback (Dec 2026) replaced the first "flat dusk" table: it read as generic / AI-made. The rule now: ONE coherent
+scene, one light from above, real materials, few UI chips, short consistent shadows.
+- Table: a big stadium table filling the screen: padded leather rail (espresso/oxblood by Dusk, warm tan by Daylight;
+  cylindrical shading, a stitched seam), a thin brass inlay, felt (deep emerald by Dusk, fresh green-teal by Daylight)
+  with a fine seeded grain, a warm lamp pool around the piles and a soft rail shadow. Dark wood floor (Dusk) / light
+  oak (Daylight) around it. NO center ring, NO direction arrows going round, no marks on the felt.
+- Cards: printed cards — flat ink lit from above (a touch lighter top, deeper bottom), faint paper grain, a fine inner
+  border in the lighter tint, heavy SF Rounded numeral / code-drawn glyph (skip = circle with slash, reverse = two curved
+  arrows, +N) on a soft rounded inset, corner indices with the color-blind shape (coral circle, sun triangle, leaf square,
+  sky diamond). Wild: ink card with the 4-quadrant wheel; +8: the ring with "+8"; Dump: slate card with a pail + "DUMP".
+  Back: deep navy, teal lattice with gold points, double gold frame, medallion with the "PILE UP" mark.
+- DUMP FILL ANIMATION: the grey card fills with the color like liquid rising (wave crest, crop node), a shimmer sweep,
+  sparkles and a pool of the color's light under the card, ~0.9 s. Reduce Motion: fade.
+- Center (larger than my cards): the draw pile as a deck with stacked paper edges; the discard pile (top card big, a
+  few under it slightly rotated). After a wild, a POKER CHIP of the chosen color (with its shape) rests between the
+  piles. A pending stack = a tower of red chips (one per 2 cards, max 10) with "+12" under it; chips drop on with a
+  small bounce as it grows.
+- Opponents (up to 7) sit on the rail: 2-3 across the top, 4-8 around the upper rail and down its sides (smaller
+  plates and fans as the table fills). Each: a round seat plate (profile avatar, fine ivory rim, name under it, idle
+  strikes as tiny dots on the rim) and, in front of it on the felt, a FAN OF THEIR CARD BACKS — the fan is the count
+  (up to 10 visibly separate, more = a tighter fan + a small numeral on the top back; fans tighten so neighbours never
+  collide). Last card = the single back with a gold edge glow; removed = plate greyed with "Out"; winner = gold.
+- Turn: the seat to act gets a pool of lamp light on the felt in front of it, a soft halo and the 25 s timer ring on
+  its plate. A light ARROW on the felt sweeps along an egg-shaped track from the previous seat to the next (clockwise =
+  seat order; the other way after a Reverse; over skipped seats; a full loop when the turn comes back), then rests
+  pointing at the seat and dims. On my turn my side glows, my hand rises a little and a thin timer bar shows under the
+  prompt line (one line under the piles: "Your turn", "Stack +4 or higher, or take 12", "Dana's turn"...).
+- My hand: large cards along the near rail, sorted by color then value; one gently fanned row while it fits, then as
+  many flat overlapping rows as needed (up to 9 per row, bottom row in front) — never scrolling; cards shrink only if
+  even tight rows can't fit. Playable cards lifted with a slow idle bob, others dimmed (on my turn).
+- Nothing playable (or a stack I can't answer): my cards turn grey, the table dims around the deck, the deck lifts with
+  a pulsing gold outline and a bobbing pointer, the prompt says "No match · tap the deck to draw" ("Can't stack · tap
+  the deck to take 12"), and any tap on the deck draws.
+- Taps only (drag-free = no Messages gesture issues): card -> play (wild -> the color picker: four poker chips on a felt
+  tray -> ONE play move with the color); deck -> draw / take the stack; Dump mode: the ivory "Done" capsule under the
+  prompt.
+- Motion: cards fly from hand/deck/fans to the pile on springy arcs; draws fly from the deck into my rows / onto a
+  fan; the opening deal flies the cards out one by one; quiet captions for what happened ("Sam was skipped" + a small
+  "Skipped" pill on the plate, "Lee took 12", "Lee ran out of time · 2/3"). Alive but calm: the lamp breathes, a few
+  dust motes drift (Dusk), playable cards bob, a gold light sweeps the table for the winner. Reduce Motion: no deal,
+  bob, motes or sweeps.
 - Icon: four fanned cards (coral, gold, mint, sky) with numbers on GameArt.duskTile — reads at 60 pt.

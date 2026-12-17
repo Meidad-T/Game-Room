@@ -251,7 +251,7 @@ extension PileUpStage {
         sub.position = CGPoint(x: 0, y: top - 93)
         sub.zPosition += 2
         root.addChild(sub)
-        let fs: CGFloat = rowH < 23 || cols == 2 ? 13 : 14
+        let fs: CGFloat = cols == 2 && bw < 330 ? 12 : rowH < 23 || cols == 2 ? 13 : 14
         let cw = bw / CGFloat(cols)
         for (i, seat) in order.enumerated() {
             // Column-major: ranks read down the first column, then the second.
@@ -264,7 +264,7 @@ extension PileUpStage {
             dot.zPosition += 2
             root.addChild(dot)
             let n = SKLabelNode()
-            n.attributedText = NSAttributedString(string: PileUpSeatChip.truncate(name(seat), width: cw * (cols == 2 ? 0.5 : 0.55), size: fs), attributes: [
+            n.attributedText = NSAttributedString(string: PileUpSeatChip.truncate(name(seat), width: cw * (cols == 2 ? 0.44 : 0.55), size: fs), attributes: [
                 .font: UIFont.systemFont(ofSize: fs, weight: seat == w ? .bold : .semibold), .foregroundColor: p.text])
             n.horizontalAlignmentMode = .left
             n.verticalAlignmentMode = .center

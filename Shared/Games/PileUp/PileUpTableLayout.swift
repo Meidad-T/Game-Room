@@ -142,12 +142,12 @@ struct PileUpTableLayout {
         deck = CGPoint(x: area.midX - pileW * 0.7, y: cy)
         discard = CGPoint(x: area.midX + pileW * 0.7, y: cy)
         chipD = (pileW * 0.4).rounded()
-        colorChip = CGPoint(x: area.midX, y: cy - pileH * 0.37)
+        colorChip = CGPoint(x: area.midX, y: cy - pileH * 0.4)
         stackBase = CGPoint(x: min(W - chipD / 2 - 6, discard.x + pileW * 0.5 + chipD * 0.5 + 3), y: cy - pileH * 0.22)
         trackCenter = center
         trackRX = max(pileW * 1.5, W / 2 - plateD * 0.5 - 40)
         trackRYTop = max(pileH * 0.8, topInner + 2 - cy)
-        trackRYBottom = pileH / 2 + 26
+        trackRYBottom = pileH / 2 + 31
         promptY = cy - trackRYBottom - 16
         timerY = promptY - 14
         doneY = timerY - 26

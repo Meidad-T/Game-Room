@@ -8,13 +8,20 @@ id `pile-up`, category `.new`, `seats: 8`, `live: LivePlay(minSeats: 2, turnSeco
   is the top. `PileUpAction {k, c, col, cl}` = raw inputs; `validate` bounds everything.
 - `PileUpRules.swift` — the `GameRules` adapter (forwards to the engine / bot), scoreboard, timeout hooks, fingerprint.
 - `PileUpGame.swift` — the plugin (descriptor, icon -> `PileUpIcon`).
-- `PileUpArt.swift`, `PileUpCardNode.swift`, `PileUpDumpFill.swift`, `PileUpIcon.swift` — the art kit (stage 1).
-- `PileUpTableLayout.swift` — card id -> face, hand sort order, pile poses, and all table geometry for one size.
-- `PileUpSeatChip.swift` — one opponent on the top arc (avatar, ring, name, count badge, strikes / badges, timer ring).
-- `PileUpStage.swift` — render (jump to a state), hand fan + scrolling, touches, live hooks, timers.
-- `PileUpStageMotion.swift` — `animate`: flights (hand/opponent/deck -> pile, deck -> hand / badge, removed hand ->
-  deck), landing effects (Dump fill, stack pop, Reverse, skip pops) and toast lines from the engine's `log`.
-- `PileUpOverlays.swift` — toasts, the color picker, the winner banner + standings.
+- `PileUpArt.swift` — palette, card faces (+ grey "nothing playable" faces), card back, glyphs, the noise tile.
+- `PileUpTableArt.swift` — the table (floor, leather rail, brass inlay, felt), poker chips, seat plates, light pools,
+  spotlight, pointer, deck edges, timer shapes, pills / Done capsule.
+- `PileUpCardNode.swift`, `PileUpDumpFill.swift`, `PileUpIcon.swift` — card node (flip, lift, idle bob, dim, grey,
+  flights), the Dump fill, the icon.
+- `PileUpTableLayout.swift` — card id -> face, hand sort order, pile poses, and all table geometry for one size: the
+  table spec, seats on the rail (`SeatGeo`), piles / chips, prompt / timer / Done rows, hand rows, the arrow track.
+- `PileUpSeatChip.swift` — one opponent: seat plate, name, strike dots, the fan of card backs (the count), the turn
+  light pool + halo + timer ring, last-card glow, "Out", the "Skipped" pill.
+- `PileUpStage.swift` — render (jump to a state), deck + no-move spotlight, chips, turn arrow, hand rows, touches,
+  live hooks, timers, ambient (lamp breathing, dust motes).
+- `PileUpStageMotion.swift` — `animate`: flights (hand/fan/deck -> pile, deck -> hand / fan, removed hand -> deck),
+  landing effects (Dump fill + glow, chips, skips, winner sweep), toast lines from the engine's `log`, the opening deal.
+- `PileUpOverlays.swift` — toasts, the color picker (chips on a felt tray), the winner tray + standings.
 - `PileUpStageDemo.swift` — DEBUG Lab scenes.
 
 ## Rules adapter decisions
@@ -37,35 +44,57 @@ id `pile-up`, category `.new`, `seats: 8`, `live: LivePlay(minSeats: 2, turnSeco
   8 seats / 40 games: longest 3178 chars (348 moves); 4 seats / 60 games: 3914 chars (480 moves, capped);
   2 seats / 150 games: 2586 chars (317 moves); SelfTest (40 matches, 2–8 seats): longest 3404 chars (402 moves).
 
-## Stage
+## Stage (poker-table redesign, Dec 2026 — owner: "looks AI generated"; spec "Art & UI")
 - `hidesHUD`, `drawsLiveToasts` (host toasts such as "Dana was first" / "Sam ran out of time — your turn" come in via
-  `liveToast` and are drawn in the toast slot between the arc and the piles).
-- Layout (`PileUpTableLayout`): opponents left -> right in play order after me (the next seat is on the left, so
-  play goes clockwise and the arrows turn clockwise; mirrored on Reverse). Chip size from the row width (44 pt for
-  7 opponents on 375 pt). Hand card width = 16.5 % of the width (18 % on tall screens, 56–80 pt), pile cards 20 % (22 % tall, 54–96 pt, smaller when
-  the center is short). Center = between the arc and the Done capsule; status line under the arrow ellipse, toasts
-  above it.
-- Hand: sorted by color, then kind/value, wilds last. Fan step 0.64 w down to 0.42 w, then a flat scrolling row
-  (horizontal pan in the hand zone; `allowsMessagesResize` returns false there while the hand scrolls). When my turn
-  starts, a wide hand scrolls to its first playable card. Playable = lifted, others dimmed (only on my turn).
-- Taps only: card -> play (wild -> color picker -> ONE play move with the color); deck -> draw / take the stack
-  ("Draw" / "Take 12" pill on the deck on my turn); a drawn wild opens a non-cancellable picker -> `pickColor`;
-  Dump mode: "Done" capsule above the timer bar -> `dumpDone`.
+  `liveToast` and are drawn in the toast slot above the piles).
+- Art direction: ONE scene lit by one lamp from above (highlights on top, short shadows straight down), real materials
+  (leather rail with a stitched seam, brass inlay, grained felt, wood floor), few UI chips. Both looks keep a green felt
+  (Daylight = lighter teal felt, tan rail, light floor), so text on the table is white with a soft dark shadow.
+- Layout (`PileUpTableLayout`): vertical bands = hand (room for ~1.4 rows reserved) | prompt + timer | piles | toast |
+  far seats. The table's top rail sits under `playArea.maxY`; its near rail is behind my cards. Opponents are placed
+  by arc length along the rail's centerline from the left side (above the piles) over the top to the right side; the
+  span grows with the seat count (2 players: one seat on top; 8: all around the upper rail). Next seat = leftmost, so
+  seat order runs clockwise. Plate 54 -> 40 pt and fan cards 32 -> 22 pt as seats grow (x0.9 on short screens); fans
+  face the piles and start past the name label; `fanMaxWidth` = 86 % of the distance to the neighbouring fan.
+  Sizes: piles 29 % of the width on tall screens (25 % / 22 % short, max 120), hand 21 % (20 / 19 %).
+- Hand rows (`hand(n)`): up to 9 per row (min overlap step 0.44 w, so every corner index shows), rows balanced with
+  extras in the lower rows, bottom row in front (z = row * 200 + i * 10; `handOrder` = tap order, front first); row
+  step 0.26-0.56 h to fit under `handTopLimit` (Dump: under the Done capsule); cards shrink (>= 0.55) only when even
+  tight rows can't fit. One row = a gentle fan. 27 cards = 3 full-size rows on an iPhone 17 Pro.
+- Turn arrow: a tapered ribbon + head (`arrowPath`) on an egg track around the piles (taller toward the far seats);
+  `trackAngle(seat)` (me = -pi/2). On a turn change it sweeps prev -> next in play direction (clockwise = decreasing
+  angle for direction +1), over skipped seats, a full loop when the turn comes back (2-player skip / reverse), then
+  rests 0.5 rad long and dims to 0.6 after 1.5 s. Reduce Motion: it jumps.
+- Nothing playable (`mustDraw`: my turn, no Dump / pick, no `canPlay` card): grey textures (`face(grey:)`), the
+  `spot` overlay (z 250) dims all but the deck, the deck (raised to z 260) lifts with a pulsing gold outline + a
+  bobbing pointer; taps anywhere around the deck draw. The deck has no caption otherwise (the prompt line explains).
+- Chips: color chip only when the top is a Wild / +8 (a filled Dump shows its color itself); stack tower = 1 chip per
+  2 cards (max 10), label "+N" under it, chips drop on when it grows.
+- Taps only: card -> play (wild -> chip picker -> ONE play move with the color); deck -> draw / take the stack; a
+  drawn wild opens a non-cancellable picker -> `pickColor`; Dump mode: "Done" capsule under the prompt -> `dumpDone`.
 - `animate` uses the after-state's `log` to find the card that landed (played / dumped / autoPlayed) and set diffs of
   hands / counts for draws and removals; then `render(after)` + effects. The Dump fill runs on the pile's top card
   (`fillingCard` keeps `render` from resetting its face mid-fill).
-- The host sets `ignoresSiblingOrder`: every node has an explicit z. Layers: table -10, center 0, seats 200,
-  hand 300, flights 2000, UI 3000. Cards step by 10 (their insides use -1...3).
+- Opening deal: when a match with `actions == 0` is first shown (per seed), cards fly out round-robin (~1.2 s total);
+  `dealing` blocks input / render; a move arriving mid-deal calls `cancelDeal()`. Not in demos (except `deal`), not
+  with Reduce Motion.
+- Toasts were trimmed: no "+4 → Lee · stack 12" (the chip tower + arrow show it) and no "X is on the last card" for
+  others (the gold glow shows it); mine still says "Last card!".
+- The host sets `ignoresSiblingOrder`: every node has an explicit z. Layers: table -10, ambient -8, arrow -4,
+  center 0 (deck 0 / 260 when alive, pile 20+, color chip 70, stack 80+), seats 200, spotlight 250, hand 300,
+  flights 2000, UI 3000. Cards step by 10 (their insides use -1...3).
 - Wild colors of cards under the top are remembered for display only (`wildColors`).
 
 ## DEBUG flags (Lab)
-- `-pileUpDemo table|stack|hand|picker|dump|dumpfill|claim|win` with `-labSeats N` (pass & play, no `-auto`): a
-  crafted state (via `PileUpEngine.arranged`) replaces the real one; display only (taps don't submit). Toasts stay.
+- `-pileUpDemo table|stack|hand|picker|dump|dumpfill|claim|win|nomove|nostack|bighand|wild|wild8|theirs|deal` with
+  `-labSeats N` (pass & play, no `-auto`): a crafted state (via `PileUpEngine.arranged`) replaces the real one; display
+  only (taps don't submit). Toasts stay. `nomove` = nothing playable, `nostack` = a stack I can't answer, `bighand` =
+  27 cards, `wild` / `wild8` = color chip (+ stack), `theirs` = an opponent's turn, `deal` = the opening deal.
 - Live play: `-labLobby 5`, `-labLive bots -labSeats N [-labIdle K] [-auto YES]`; SE: `-labFrame 375x667
   -labTopInset 70`; `-themeMode daylight`.
 
 ## Ideas / not done
-- Strike dots are hidden while a seat shows the LAST CARD badge (one row under the name).
+- Pile Up keeps its own green-felt world in both looks (the owner asked for a poker table); the icon is unchanged.
 - No sound yet.
 
 ## Live simulation (`Tests/PileUpLiveSimTests.swift`)
