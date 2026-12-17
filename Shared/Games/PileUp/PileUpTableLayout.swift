@@ -147,7 +147,7 @@ struct PileUpTableLayout {
         stackBase = CGPoint(x: area.midX, y: cy - pileH * 0.16)
         trackCenter = center
         trackRX = max(pileW * 1.5, W / 2 - plateD * 0.5 - 40)
-        trackRYTop = max(pileH * 0.8, topInner - 8 - cy)
+        trackRYTop = max(pileH * 0.8, topInner - 18 - cy)
         // Under the piles: the prompt and the timer, then the arrow's track (it rests right above my cards on my turn),
         // the Dump "Done" capsule under that.
         promptY = cy - pileH / 2 - 27
@@ -298,7 +298,7 @@ struct PileUpTableLayout {
         guard abs(span) > 0.002 else { return path }
         let m = max(12, Int(abs(span) * 28))
         // Centerline, then normals from finite differences (the hook changes the direction near the head).
-        let hookFrom = max(0, 1 - 0.55 / max(0.55, abs(span)))
+        let hookFrom = max(0, 1 - 0.42 / max(0.42, abs(span)))
         var c: [CGPoint] = []
         for j in 0...m {
             let u = CGFloat(j) / CGFloat(m), a = tail + span * u

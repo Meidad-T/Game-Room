@@ -60,6 +60,7 @@ enum PileUpArt {
         let slate, slateTint, slateDeep: UIColor   // grey Dump
         let backTop, backLow, backLine, backGold: UIColor   // card back (navy, teal lattice, gold frame)
         let paperEdge: UIColor                     // the deck's stacked card edges
+        let paper: UIColor                         // card stock: the slim rim around every face and back
         let room, roomLow, plankSeam: UIColor      // floor around the table
         let plankVar: CGFloat
         let railTop, railMid, railLow, stitch: UIColor   // leather rail: inner highlight band, body, outer edge
@@ -86,7 +87,7 @@ enum PileUpArt {
             ink: UIColor(hex: 0x1F1D3A), inkTint: UIColor(hex: 0x2E2B52),
             slate: UIColor(hex: 0x7B8094), slateTint: UIColor(hex: 0x9DA1B3), slateDeep: UIColor(hex: 0x2F3245),
             backTop: UIColor(hex: 0x1E3860), backLow: UIColor(hex: 0x10203C), backLine: UIColor(hex: 0x74C7C2, alpha: 0.2),
-            backGold: UIColor(hex: 0xD9B979), paperEdge: UIColor(hex: 0xD9D2C3),
+            backGold: UIColor(hex: 0xD9B979), paperEdge: UIColor(hex: 0xD9D2C3), paper: UIColor(hex: 0xF4EFE4),
             room: UIColor(hex: 0x1D1613), roomLow: UIColor(hex: 0x0D0A09), plankSeam: UIColor(white: 0, alpha: 0.45),
             plankVar: 0.035,
             railTop: UIColor(hex: 0x6A372E), railMid: UIColor(hex: 0x41201B), railLow: UIColor(hex: 0x1C0D0B),
@@ -108,7 +109,7 @@ enum PileUpArt {
             ink: UIColor(hex: 0x24234A), inkTint: UIColor(hex: 0x353466),
             slate: UIColor(hex: 0x8D92A6), slateTint: UIColor(hex: 0xB3B7C6), slateDeep: UIColor(hex: 0x353A4D),
             backTop: UIColor(hex: 0x21406B), backLow: UIColor(hex: 0x132748), backLine: UIColor(hex: 0x7ACBC6, alpha: 0.22),
-            backGold: UIColor(hex: 0xE0C287), paperEdge: UIColor(hex: 0xEDE8DC),
+            backGold: UIColor(hex: 0xE0C287), paperEdge: UIColor(hex: 0xEDE8DC), paper: UIColor(hex: 0xFBF8F1),
             room: UIColor(hex: 0xF0E9DD), roomLow: UIColor(hex: 0xE2D6C3), plankSeam: UIColor(hex: 0x6E5131, alpha: 0.14),
             plankVar: 0.03,
             railTop: UIColor(hex: 0xDDB081), railMid: UIColor(hex: 0xB38253), railLow: UIColor(hex: 0x7A512E),
@@ -146,6 +147,11 @@ enum PileUpArt {
 
     static func cardPath(_ rect: CGRect) -> CGPath {
         UIBezierPath(roundedRect: rect, cornerRadius: cornerRadius(rect.width)).cgPath
+    }
+    /// The ivory card-stock rim around a face's (or back's) printed field.
+    static func paperRim(_ width: CGFloat) -> CGFloat { max(0.8, width * 0.034) }
+    static func fieldPath(_ field: CGRect, cardWidth w: CGFloat) -> CGPath {
+        UIBezierPath(roundedRect: field, cornerRadius: max(1, cornerRadius(w) - paperRim(w) * 0.8)).cgPath
     }
 
     // MARK: Textures
@@ -217,6 +223,14 @@ enum PileUpArt {
         let p = pal, w = rect.width
         let body: UIColor, tint: UIColor, deep: UIColor
         var isInk = false
+        // Printed on card stock: a slim ivory rim around the colored field (it also separates overlapping cards).
+        let field = rect.insetBy(dx: paperRim(w), dy: paperRim(w))
+        ctx.saveGState()
+        ctx.addPath(cardPath(rect))
+        ctx.clip()
+        ctx.setFillColor(p.paper.cgColor)
+        ctx.fill(rect)
+        ctx.restoreGState()
         switch face {
         case .wild, .wildDraw: body = p.ink; tint = p.inkTint; deep = .white; isInk = true
         case .dump(nil): body = p.slate; tint = p.slateTint; deep = p.slateDeep
@@ -225,7 +239,7 @@ enum PileUpArt {
             body = p.card[c]; tint = p.tint[c]; deep = p.deep[c]
         }
         ctx.saveGState()
-        ctx.addPath(cardPath(rect))
+        ctx.addPath(fieldPath(field, cardWidth: w))
         ctx.clip()
         ctx.setFillColor(body.cgColor)
         ctx.fill(rect)
@@ -236,7 +250,7 @@ enum PileUpArt {
                                end: CGPoint(x: rect.midX, y: rect.maxY))
         grain(ctx, in: rect, alpha: isInk ? 0.1 : 0.12, tile: max(24, w * 0.9))
         // Fine inner border.
-        let bi = w * 0.052
+        let bi = w * 0.072
         ctx.addPath(UIBezierPath(roundedRect: rect.insetBy(dx: bi, dy: bi), cornerRadius: cornerRadius(w) - bi * 0.6).cgPath)
         ctx.setStrokeColor((isInk ? UIColor(white: 1, alpha: 0.2) : tint.withAlphaComponent(0.9)).cgColor)
         ctx.setLineWidth(max(0.7, w * 0.013))
@@ -283,9 +297,15 @@ enum PileUpArt {
             ctx.restoreGState()
         }
         ctx.restoreGState()
+        // The paper rim catches the lamp along the top (and the whole card stock grain).
+        ctx.saveGState()
+        ctx.addPath(cardPath(rect))
+        ctx.clip()
+        grain(ctx, in: rect, alpha: 0.05, tile: max(24, w * 0.9))
+        ctx.restoreGState()
         // A fine darker edge so cards read on the felt and on each other.
         ctx.addPath(cardPath(rect.insetBy(dx: 0.3, dy: 0.3)))
-        ctx.setStrokeColor(UIColor(white: 0, alpha: isInk ? 0.35 : 0.2).cgColor)
+        ctx.setStrokeColor(UIColor(white: 0, alpha: 0.28).cgColor)
         ctx.setLineWidth(0.6)
         ctx.strokePath()
     }
@@ -316,6 +336,12 @@ enum PileUpArt {
         let p = pal, w = rect.width
         ctx.saveGState()
         ctx.addPath(cardPath(rect))
+        ctx.clip()
+        ctx.setFillColor(p.paper.cgColor)
+        ctx.fill(rect)
+        ctx.restoreGState()
+        ctx.saveGState()
+        ctx.addPath(fieldPath(rect.insetBy(dx: paperRim(w), dy: paperRim(w)), cardWidth: w))
         ctx.clip()
         GameArt.linearGradient(ctx, in: rect, colors: [p.backTop, p.backLow],
                                start: CGPoint(x: rect.midX, y: rect.minY), end: CGPoint(x: rect.midX, y: rect.maxY))

@@ -57,19 +57,32 @@ id `pile-up`, category `.new`, `seats: 8`, `live: LivePlay(minSeats: 2, turnSeco
   seat order runs clockwise. Plate 54 -> 40 pt and fan cards 32 -> 22 pt as seats grow (x0.9 on short screens); fans
   face the piles and start past the name label; `fanMaxWidth` = 86 % of the distance to the neighbouring fan.
   Sizes: piles 29 % of the width on tall screens (25 % / 22 % short, max 120), hand 21 % (20 / 19 %).
+  Center row: deck at -0.76 pileW | the pot (stack chip tower, `stackBase`) in the gap | discard at +0.76 pileW; the
+  color chip rests on the discard's lower-left corner. Under the piles: prompt (27 pt below), timer, then the arrow
+  track's bottom (`trackRYBottom` = pileH/2 + 58), then the Dump "Done" capsule; `handTopLimit` is under the track.
+  A side seat's fan slides along `facing` until it clears that seat's name label (`fitFan`, `fanPoint` follows).
 - Hand rows (`hand(n)`): up to 9 per row (min overlap step 0.44 w, so every corner index shows), rows balanced with
   extras in the lower rows, bottom row in front (z = row * 200 + i * 10; `handOrder` = tap order, front first); row
   step 0.26-0.56 h to fit under `handTopLimit` (Dump: under the Done capsule); cards shrink (>= 0.55) only when even
   tight rows can't fit. One row = a gentle fan. 27 cards = 3 full-size rows on an iPhone 17 Pro.
-- Turn arrow: a tapered ribbon + head (`arrowPath`) on an egg track around the piles (taller toward the far seats);
-  `trackAngle(seat)` (me = -pi/2). On a turn change it sweeps prev -> next in play direction (clockwise = decreasing
-  angle for direction +1), over skipped seats, a full loop when the turn comes back (2-player skip / reverse), then
-  rests 0.5 rad long and dims to 0.6 after 1.5 s. Reduce Motion: it jumps.
+- Turn arrow: a tapered ribbon + head (`arrowPath`) on an egg track around the piles (taller toward the far seats),
+  in `PileUpArt.beam` (lamp + gold) with a stroke `glowWidth` halo, on z 210 (over the fans, under the spotlight and
+  my hand). `trackAngle(seat)` (me = -pi/2). On a turn change it sweeps prev -> next in play direction (clockwise =
+  decreasing angle for direction +1), over skipped seats, a full loop when the turn comes back (2-player skip /
+  reverse), then rests up to 0.75 rad long ("from the last player") at alpha 0.85; at rest its last 0.42 rad bend
+  outward (`hook`: 22 pt down at my cards, 13 pt into an opponent's fan) so the head points AT the player. Hidden
+  while I dump (the Done capsule sits on the track). Reduce Motion: it jumps.
+- Whose turn, besides the arrow: their seat's light pool + halo + timer ring + name in `beamText` (gold by Dusk,
+  white by Daylight); mine: a breathing pool of lamp light over my cards (`meGlow`), hand up 5 pt, gold prompt.
 - Nothing playable (`mustDraw`: my turn, no Dump / pick, no `canPlay` card): grey textures (`face(grey:)`), the
-  `spot` overlay (z 250) dims all but the deck, the deck (raised to z 260) lifts with a pulsing gold outline + a
-  bobbing pointer; taps anywhere around the deck draw. The deck has no caption otherwise (the prompt line explains).
-- Chips: color chip only when the top is a Wild / +8 (a filled Dump shows its color itself); stack tower = 1 chip per
-  2 cards (max 10), label "+N" under it, chips drop on when it grows.
+  `spot` overlay (z 250) dims all but the deck, the deck (raised to z 260) lifts with a pulsing gold outline, a gold
+  ripple (`deckRipple`) and a gold "Draw" / "Take N" button (`drawTag`) clipped over its bottom edge that beats
+  gently; taps anywhere around the deck draw. The deck has no caption otherwise (the prompt line explains).
+- Chips: color chip only when the top is a Wild / +8 (a filled Dump shows its color itself), resting on the wild;
+  stack tower (the pot, between the piles) = 1 chip per 2 cards (max 10), label "+N" under it, chips drop on.
+- Cards: every face and back has a slim ivory card-stock rim (`paperRim`, 3.4 % of the width; the printed field is
+  `fieldPath`). Big fans (> 10) show the count in the top back's medallion (`back(width:count:)`), not a label.
+  Unplayable cards dim toward a neutral shade (not the felt green: yellow went olive); in rows the lift is halved.
 - Taps only: card -> play (wild -> chip picker -> ONE play move with the color); deck -> draw / take the stack; a
   drawn wild opens a non-cancellable picker -> `pickColor`; Dump mode: "Done" capsule under the prompt -> `dumpDone`.
 - `animate` uses the after-state's `log` to find the card that landed (played / dumped / autoPlayed) and set diffs of
@@ -80,9 +93,9 @@ id `pile-up`, category `.new`, `seats: 8`, `live: LivePlay(minSeats: 2, turnSeco
   with Reduce Motion.
 - Toasts were trimmed: no "+4 → Lee · stack 12" (the chip tower + arrow show it) and no "X is on the last card" for
   others (the gold glow shows it); mine still says "Last card!".
-- The host sets `ignoresSiblingOrder`: every node has an explicit z. Layers: table -10, ambient -8, arrow -4,
-  center 0 (deck 0 / 260 when alive, pile 20+, color chip 70, stack 80+), seats 200, spotlight 250, hand 300,
-  flights 2000, UI 3000. Cards step by 10 (their insides use -1...3).
+- The host sets `ignoresSiblingOrder`: every node has an explicit z. Layers: table -10, ambient -8,
+  center 0 (deck 0 / 260 when alive, pile 20+, color chip 70, stack 80+), seats 200, arrow 210, spotlight 250,
+  hand 300, flights 2000, UI 3000. Cards step by 10 (their insides use -1...3).
 - Wild colors of cards under the top are remembered for display only (`wildColors`).
 
 ## DEBUG flags (Lab)

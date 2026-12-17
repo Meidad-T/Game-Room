@@ -55,6 +55,7 @@ final class PileUpStage: GameStage<PileUpRules> {
     let arrowHalo = SKShapeNode()
     private var shownTurn: Seat?
     private var arrowHidden = false
+    private var meLit = false
     private var shownTurnActions = -1
     let meGlow = SKSpriteNode()
     let lampLight = SKSpriteNode()
@@ -104,8 +105,8 @@ final class PileUpStage: GameStage<PileUpRules> {
         backgroundColor = PileUpArt.pal.roomLow
         tableBG.anchorPoint = .zero
         // The host sets `ignoresSiblingOrder`: every node has an explicit z. Cards step by 10 (their insides use -1...3).
-        let layers: [(SKNode, CGFloat)] = [(tableBG, -10), (ambientLayer, -8), (arrowLayer, -4), (centerLayer, 0),
-                                           (seatLayer, 200), (spot, 250), (handLayer, 300), (flyLayer, 2000), (uiLayer, 3000)]
+        let layers: [(SKNode, CGFloat)] = [(tableBG, -10), (ambientLayer, -8), (centerLayer, 0),
+                                           (seatLayer, 200), (arrowLayer, 210), (spot, 250), (handLayer, 300), (flyLayer, 2000), (uiLayer, 3000)]
         for (n, z) in layers { n.zPosition = z; addChild(n) }
         lampLight.blendMode = .add
         lampLight.zPosition = 0
@@ -258,6 +259,9 @@ final class PileUpStage: GameStage<PileUpRules> {
         meGlow.texture = PileUpArt.lightPool(radius: 100, color: p.lamp)
         meGlow.size = CGSize(width: size.width * 1.4, height: L.handH * 2.1)
         meGlow.position = L.meGlow
+        meGlow.removeAllActions()
+        meGlow.alpha = 0
+        meLit = false
         setUpMotes(L)
         // Deck.
         deckRoot.position = L.deck
@@ -577,8 +581,17 @@ final class PileUpStage: GameStage<PileUpRules> {
     private func renderTurn(_ s: PileUpState, animated: Bool) {
         guard let L = layout else { return }
         let mine = isMyTurn(s)
-        meGlow.removeAction(forKey: "fade")
-        meGlow.run(.fadeAlpha(to: mine ? (Theme.isDay ? 0.75 : 0.9) : 0, duration: animated ? 0.35 : 0), withKey: "fade")
+        // My side lights up (and breathes slowly) while it's my move.
+        if mine != meLit {
+            meLit = mine
+            meGlow.removeAction(forKey: "fade")
+            let a: CGFloat = mine ? (Theme.isDay ? 0.75 : 0.9) : 0
+            var steps: [SKAction] = [.fadeAlpha(to: a, duration: animated ? 0.35 : 0)]
+            if mine && !reduceMotion {
+                steps.append(.repeatForever(.sequence([.fadeAlpha(to: a * 0.62, duration: 1.8), .fadeAlpha(to: a, duration: 1.8)])))
+            }
+            meGlow.run(.sequence(steps), withKey: "fade")
+        }
         if mine != handLifted {
             handLifted = mine
             handLayer.removeAction(forKey: "lift")
@@ -602,7 +615,7 @@ final class PileUpStage: GameStage<PileUpRules> {
         }
         let sign: CGFloat = s.direction >= 0 ? -1 : 1
         let target = L.trackAngle(s.turn, me: localSeat)
-        let hook = s.turn == localSeat ? meHook : 0
+        let hook = s.turn == localSeat ? meHook : seatHook
         let passedBack = s.log.contains { $0.kind == .skipped || $0.kind == .reversed }
         let newAction = s.actions != shownTurnActions
         let changed = shownTurn != s.turn || (newAction && passedBack)
@@ -626,8 +639,9 @@ final class PileUpStage: GameStage<PileUpRules> {
     static let arrowRest: CGFloat = 0.75
     static let arrowRestAlpha: CGFloat = 0.85
 
-    /// On my turn the resting arrow bends down toward my cards.
+    /// The resting arrow bends toward the player: down at my cards, up / out at an opponent's fan.
     var meHook: CGFloat { 22 }
+    var seatHook: CGFloat { 13 }
 
     func setArrow(head: CGFloat, tail: CGFloat, hook: CGFloat = 0) {
         guard let L = layout else { return }

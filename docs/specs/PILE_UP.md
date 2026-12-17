@@ -66,7 +66,8 @@ scene, one light from above, real materials, few UI chips, short consistent shad
   cylindrical shading, a stitched seam), a thin brass inlay, felt (deep emerald by Dusk, fresh green-teal by Daylight)
   with a fine seeded grain, a warm lamp pool around the piles and a soft rail shadow. Dark wood floor (Dusk) / light
   oak (Daylight) around it. NO center ring, NO direction arrows going round, no marks on the felt.
-- Cards: printed cards — flat ink lit from above (a touch lighter top, deeper bottom), faint paper grain, a fine inner
+- Cards: printed cards on ivory card stock (a slim paper rim around every face and back, which also separates
+  overlapping cards) — flat ink lit from above (a touch lighter top, deeper bottom), faint paper grain, a fine inner
   border in the lighter tint, heavy SF Rounded numeral / code-drawn glyph (skip = circle with slash, reverse = two curved
   arrows, +N) on a soft rounded inset, corner indices with the color-blind shape (coral circle, sun triangle, leaf square,
   sky diamond). Wild: ink card with the 4-quadrant wheel; +8: the ring with "+8"; Dump: slate card with a pail + "DUMP".
@@ -74,28 +75,34 @@ scene, one light from above, real materials, few UI chips, short consistent shad
 - DUMP FILL ANIMATION: the grey card fills with the color like liquid rising (wave crest, crop node), a shimmer sweep,
   sparkles and a pool of the color's light under the card, ~0.9 s. Reduce Motion: fade.
 - Center (larger than my cards): the draw pile as a deck with stacked paper edges; the discard pile (top card big, a
-  few under it slightly rotated). After a wild, a POKER CHIP of the chosen color (with its shape) rests between the
-  piles. A pending stack = a tower of red chips (one per 2 cards, max 10) with "+12" under it; chips drop on with a
-  small bounce as it grows.
+  few under it slightly rotated). After a wild, a POKER CHIP of the chosen color (with its shape) rests on the wild's
+  lower-left corner like a marker. A pending stack = the pot: a tower of red chips (one per 2 cards, max 10) in the gap
+  between the two piles with "+12" under it; chips drop on with a small bounce as it grows.
 - Opponents (up to 7) sit on the rail: 2-3 across the top, 4-8 around the upper rail and down its sides (smaller
   plates and fans as the table fills). Each: a round seat plate (profile avatar, fine ivory rim, name under it, idle
   strikes as tiny dots on the rim) and, in front of it on the felt, a FAN OF THEIR CARD BACKS — the fan is the count
-  (up to 10 visibly separate, more = a tighter fan + a small numeral on the top back; fans tighten so neighbours never
-  collide). Last card = the single back with a gold edge glow; removed = plate greyed with "Out"; winner = gold.
-- Turn: the seat to act gets a pool of lamp light on the felt in front of it, a soft halo and the 25 s timer ring on
-  its plate. A light ARROW on the felt sweeps along an egg-shaped track from the previous seat to the next (clockwise =
-  seat order; the other way after a Reverse; over skipped seats; a full loop when the turn comes back), then rests
-  pointing at the seat and dims. On my turn my side glows, my hand rises a little and a thin timer bar shows under the
-  prompt line (one line under the piles: "Your turn", "Stack +4 or higher, or take 12", "Dana's turn"...).
+  (up to 10 visibly separate, more = a tighter fan whose top back carries the count in its gold medallion — no tags;
+  fans tighten so neighbours never collide and slide clear of long name labels). Last card = the single back with a
+  gold edge glow; removed = plate greyed with "Out"; winner = gold.
+- Turn: the seat to act gets a pool of lamp light on the felt in front of it, a soft halo, the 25 s timer ring on its
+  plate and its name in warm gold (white by Daylight). A gold light ARROW (soft glow) sweeps along an egg-shaped track
+  from the previous seat to the next (clockwise = seat order; the other way after a Reverse; over skipped seats; a full
+  loop when the turn comes back), then rests as "from the last player to this one" with its head bending toward the
+  player (into their fan; down at my cards). It is drawn over the fans so its head is never hidden. On my turn my side
+  glows (breathing slowly), my hand rises a little and the prompt line turns gold; a thin timer bar sits under it (one
+  line under the piles: "Your turn", "Stack +4 or higher, or take 12", "Dana's turn"...). The arrow's resting track
+  passes under the prompt, right above my cards; while I dump, it hides (the Done capsule sits there).
 - My hand: large cards along the near rail, sorted by color then value; one gently fanned row while it fits, then as
   many flat overlapping rows as needed (up to 9 per row, bottom row in front) — never scrolling; cards shrink only if
-  even tight rows can't fit. Playable cards lifted with a slow idle bob, others dimmed (on my turn).
+  even tight rows can't fit. Playable cards lifted (half as far in rows, so no index behind is hidden) with a slow
+  idle bob, others dimmed toward a neutral shade (on my turn). The win tray fades the seat names it would cut in half.
 - Nothing playable (or a stack I can't answer): my cards turn grey, the table dims around the deck, the deck lifts with
-  a pulsing gold outline and a bobbing pointer, the prompt says "No match · tap the deck to draw" ("Can't stack · tap
-  the deck to take 12"), and any tap on the deck draws.
+  a pulsing gold outline, a gold ripple keeps spreading from it and a gold "Draw" ("Take 12") button clipped over its
+  bottom edge beats gently; the prompt says "No match · tap the deck to draw" ("Can't stack · tap the deck to take
+  12"), and any tap on the deck draws.
 - Taps only (drag-free = no Messages gesture issues): card -> play (wild -> the color picker: four poker chips on a felt
   tray -> ONE play move with the color); deck -> draw / take the stack; Dump mode: the ivory "Done" capsule under the
-  prompt.
+  prompt and the arrow's track.
 - Motion: cards fly from hand/deck/fans to the pile on springy arcs; draws fly from the deck into my rows / onto a
   fan; the opening deal flies the cards out one by one; quiet captions for what happened ("Sam was skipped" + a small
   "Skipped" pill on the plate, "Lee took 12", "Lee ran out of time · 2/3"). Alive but calm: the lamp breathes, a few
