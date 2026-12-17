@@ -233,7 +233,7 @@ struct PileUpTableLayout {
         let limit = topLimit ?? handTopLimit
         let margin: CGFloat = 8
         let avail = area.width - margin * 2
-        func capacity(_ w: CGFloat) -> Int { max(1, 1 + Int((avail - w) / (w * 0.5))) }
+        func capacity(_ w: CGFloat) -> Int { max(1, 1 + Int((avail - w) / (w * 0.44))) }
         var scale: CGFloat = 1
         for _ in 0..<6 {
             let w = handW * scale, h = handH * scale
@@ -258,7 +258,7 @@ struct PileUpTableLayout {
             let x0 = area.midX - (w + step * CGFloat(c - 1)) / 2 + w / 2
             let mid = CGFloat(c - 1) / 2
             let tilt = rows == 1 ? min(0.055, 0.34 / CGFloat(max(c, 1))) : 0
-            let drop = rows == 1 ? min(10, CGFloat(c) * 1.4) : 0
+            let drop = rows == 1 ? min(7, CGFloat(c) * 1.2) : 0
             for i in 0..<c {
                 let u = mid > 0 ? (CGFloat(i) - mid) / mid : 0
                 out.points.append(CGPoint(x: x0 + CGFloat(i) * step, y: y - drop * u * u))

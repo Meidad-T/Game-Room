@@ -199,7 +199,8 @@ extension PileUpStage {
         let lo = L.area.minY + reserve, hi = L.trackCenter.y + L.trackRYTop + 4
         let cols = s.seats >= 5 ? 2 : 1
         let rows = (s.seats + cols - 1) / cols
-        let bw = min(L.area.width - 24, cols == 2 ? 356 : 330)
+        // Narrow enough to leave the side seats' plates (and the winner's gold) visible.
+        let bw = min(L.area.width - 2 * (L.plateD + 6), cols == 2 ? 340 : 320)
         var rowH: CGFloat = 26
         let head: CGFloat = 104
         if head + rowH * CGFloat(rows) + 14 > hi - lo { rowH = max(19, (hi - lo - head - 14) / CGFloat(rows)) }

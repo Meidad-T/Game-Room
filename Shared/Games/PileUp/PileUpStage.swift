@@ -381,18 +381,9 @@ final class PileUpStage: GameStage<PileUpRules> {
         deckEdges.isHidden = layers == 0
         top.isHidden = n == 0
         deckRoot.alpha = s.winner == nil ? 1 : 0.6
-        let mine = isMyTurn(s) && s.dump == nil && s.pick == nil
-        let stuck = mustDraw(s)
-        if mine && stuck {
-            let text = s.stack > 0 ? "Take \(s.stack)" : "Draw"
-            deckCaption.attributedText = NSAttributedString(string: text, attributes: [
-                .font: UIFont.systemFont(ofSize: 14, weight: .heavy), .foregroundColor: PileUpArt.pal.pillFill])
-            if deckCaption.isHidden { deckCaption.alpha = 0; deckCaption.run(.fadeIn(withDuration: 0.25)) }
-            deckCaption.isHidden = false
-        } else {
-            deckCaption.isHidden = true
-        }
-        setDeckAlive(stuck, animated: animated)
+        // Nothing playable: the prompt line says it; the deck itself lights up (no extra caption).
+        deckCaption.isHidden = true
+        setDeckAlive(mustDraw(s), animated: animated)
     }
 
     /// Nothing playable: the table dims around the deck, the deck lifts with a pulsing glow and a bobbing pointer.
@@ -729,6 +720,8 @@ final class PileUpStage: GameStage<PileUpRules> {
             }
         } else if let me = localSeat, me < s.seats, s.removed[me] {
             text = "You were removed · watching"
+        } else if s.turn == localSeat {
+            text = "Your turn"
         } else {
             let who = name(s.turn)
             if s.dump != nil { text = "\(who) is dumping \(color)" }

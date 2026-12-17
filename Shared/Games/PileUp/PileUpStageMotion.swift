@@ -265,7 +265,7 @@ extension PileUpStage {
         for chip in chips.values { chip.setCount(0, animated: false) }
         var flights: [(Seat, Int)] = []
         for r in 0..<maxCount { for seat in order where r < s.hands[seat].count { flights.append((seat, r)) } }
-        let stagger = min(0.08, 1.6 / Double(max(1, flights.count)))
+        let stagger = min(0.07, 1.15 / Double(max(1, flights.count)))
         let deck = L.deck, small = L.fanW / L.pileW
         var acts: [SKAction] = []
         for (i, f) in flights.enumerated() {

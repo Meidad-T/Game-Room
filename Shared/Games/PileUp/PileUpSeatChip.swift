@@ -27,7 +27,7 @@ final class PileUpSeatChip: SKNode {
     private let nameLabel = SKLabelNode()
     private let strikeDots = SKNode()
     private let timer = SKShapeNode()
-    private let skipped = SKLabelNode()
+    private let skipped = SKSpriteNode()
     private(set) var shownCount = -1
     private var plateKey = ""
     private var litKey = ""
@@ -99,7 +99,6 @@ final class PileUpSeatChip: SKNode {
             n.zPosition = z
         }
         nameShadow.position.y -= 1
-        skipped.verticalAlignmentMode = .center
         skipped.zPosition = 20
         skipped.alpha = 0
         for n in [pool, fan, countLabel, halo, plate, avatar, initial, outShade, outLabel, timer, strikeDots,
@@ -133,7 +132,7 @@ final class PileUpSeatChip: SKNode {
         nameLabel.attributedText = NSAttributedString(string: shown, attributes: [
             .font: UIFont.systemFont(ofSize: fs, weight: weight), .foregroundColor: isWinner ? p.gold : on ? p.text : p.textDim])
         nameShadow.attributedText = NSAttributedString(string: shown, attributes: [
-            .font: UIFont.systemFont(ofSize: fs, weight: weight), .foregroundColor: UIColor(white: 0, alpha: 0.5)])
+            .font: UIFont.systemFont(ofSize: fs, weight: weight), .foregroundColor: UIColor(white: 0, alpha: Theme.isDay ? 0.65 : 0.5)])
         outShade.isHidden = !removed
         outLabel.isHidden = !removed
         plate.alpha = removed ? 0.6 : 1
@@ -270,16 +269,17 @@ final class PileUpSeatChip: SKNode {
         timer.strokeColor = PileUpArt.timerColor(f)
     }
 
-    /// A short "Skipped" that rises off the plate.
+    /// A short "Skipped" pill that pops over the plate (inside the seat, so it never leaves the screen).
     func popSkipped() {
-        skipped.attributedText = NSAttributedString(string: "Skipped", attributes: [
-            .font: UIFont.systemFont(ofSize: 12, weight: .heavy), .foregroundColor: PileUpArt.pal.rose])
+        let t = PileUpArt.pill("Skipped", height: 18, fill: PileUpArt.pal.rose, textColor: .white, weight: .heavy, key: "skipped")
+        skipped.texture = t
+        skipped.size = t.size()
         skipped.removeAllActions()
-        skipped.position = CGPoint(x: 0, y: diameter * 0.2)
+        skipped.position = CGPoint(x: 0, y: -diameter * 0.18)
         skipped.alpha = 0
-        let up = SKAction.moveBy(x: 0, y: diameter * 0.55, duration: 1.1)
-        up.timingMode = .easeOut
-        skipped.run(.group([up, .sequence([.fadeIn(withDuration: 0.15), .wait(forDuration: 0.6), .fadeOut(withDuration: 0.35)])]))
+        skipped.setScale(0.7)
+        skipped.run(.sequence([.group([.fadeIn(withDuration: 0.12), Motion.springScale(to: 1, duration: 0.4)]),
+                               .wait(forDuration: 0.9), .fadeOut(withDuration: 0.3)]))
         if !UIAccessibility.isReduceMotionEnabled {
             let x = position.x
             run(.sequence([.moveTo(x: x - 4, duration: 0.05), .moveTo(x: x + 4, duration: 0.08), .moveTo(x: x, duration: 0.06)]))
