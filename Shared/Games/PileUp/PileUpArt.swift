@@ -44,75 +44,91 @@ enum PileUpFace: Hashable {
     }
 }
 
-/// Pile Up's art kit (docs/specs/PILE_UP.md "Art & UI"): palette, card faces/back, table, chrome textures.
-/// Everything is drawn in code and cached through `GameArt.texture` (keys include the Dusk/Daylight mode).
-/// CoreGraphics drawing uses UIKit coordinates (origin top-left); SpriteKit paths use node coordinates (y up).
+/// Pile Up's art kit (docs/specs/PILE_UP.md "Art & UI"): one physical scene lit by one lamp from above — a top-down
+/// card table (leather rail, brass inlay, felt), printed cards, poker chips. Everything is drawn in code and cached
+/// through `GameArt.texture` (keys include the Dusk/Daylight mode). Table / chip / chrome textures live in
+/// `PileUpTableArt.swift`. CoreGraphics drawing uses UIKit coordinates (origin top-left); SpriteKit paths use node
+/// coordinates (y up).
 enum PileUpArt {
     static let colorNames = ["Coral", "Sun", "Leaf", "Sky"]
 
     struct Pal {
         let card: [UIColor]      // card face, by color index
-        let tint: [UIColor]      // the lighter inset behind the numeral / glyph
+        let tint: [UIColor]      // the lighter inset behind the numeral / glyph, the fine inner border
         let deep: [UIColor]      // numerals, glyphs, corner indices
-        let ink, inkTint: UIColor            // Wild / +8 body
+        let ink, inkTint: UIColor                  // Wild / +8 body
         let slate, slateTint, slateDeep: UIColor   // grey Dump
-        let backTop, backMid, backLow: UIColor     // card back gradient
-        let room, roomLow: UIColor                 // backdrop around the table
-        let rim, rimLip: UIColor                   // table edge
-        let feltCenter, feltEdge: UIColor
-        let zone: UIColor                          // the faint center ring
-        let lamp: UIColor
+        let backTop, backLow, backLine, backGold: UIColor   // card back (navy, teal lattice, gold frame)
+        let paperEdge: UIColor                     // the deck's stacked card edges
+        let room, roomLow, plankSeam: UIColor      // floor around the table
+        let plankVar: CGFloat
+        let railTop, railMid, railLow, stitch: UIColor   // leather rail: inner highlight band, body, outer edge
+        let inlay: UIColor                         // brass strip between rail and felt
+        let feltLamp, feltMid, feltEdge: UIColor   // felt: lamp pool -> middle -> near the rail
+        let lamp: UIColor                          // warm overhead light (pools, arrow, motes)
         let shadow: UIColor
-        let dim: UIColor, dimAmount: CGFloat       // dimmed (unplayable) cards blend toward this
-        let marks: UIColor                         // direction arrows / table marks
-        let text, textDim: UIColor
-        let glass, glassEdge: UIColor
-        let pillFill, pillText: UIColor            // primary capsule (Done)
+        let dim: UIColor, dimAmount: CGFloat       // dimmed (unplayable) cards blend toward the felt
+        let text, textDim: UIColor                 // text on the felt (both looks: the felt is dark enough)
+        let panel, panelEdge: UIColor              // picker / banner tray
+        let pillFill, pillText: UIColor            // ivory capsule (Done)
+        let plateFill, plateRim: UIColor           // opponent seat plates
+        let chipIvory: UIColor                     // poker chip edge spots / inlay ring
         let stack, gold, mint, rose: UIColor
         let wheel: [UIColor]                       // wild wheel quadrants (= card colors)
 
+        // Cards are printed objects: the same inks under both lights.
+        static let cards = [UIColor(hex: 0xF7705A), UIColor(hex: 0xF8BE3E), UIColor(hex: 0x4CC383), UIColor(hex: 0x4D9FF5)]
+        static let tints = [UIColor(hex: 0xFFA796), UIColor(hex: 0xFFDC8E), UIColor(hex: 0x98E3BA), UIColor(hex: 0xA2CDFF)]
+        static let deeps = [UIColor(hex: 0x7A2116), UIColor(hex: 0x6B4000), UIColor(hex: 0x0B5130), UIColor(hex: 0x0F3B75)]
+
         static let dusk = Pal(
-            card: [UIColor(hex: 0xFF7E68), UIColor(hex: 0xFFC94F), UIColor(hex: 0x5ECF8C), UIColor(hex: 0x62B2FF)],
-            tint: [UIColor(hex: 0xFFAD9E), UIColor(hex: 0xFFE095), UIColor(hex: 0x9CE6BA), UIColor(hex: 0xA5D3FF)],
-            deep: [UIColor(hex: 0x7A2116), UIColor(hex: 0x6E4300), UIColor(hex: 0x0B5130), UIColor(hex: 0x0F3B75)],
-            ink: UIColor(hex: 0x1E1B3C), inkTint: UIColor(hex: 0x2D2955),
-            slate: UIColor(hex: 0x767B93), slateTint: UIColor(hex: 0x9599AE), slateDeep: UIColor(hex: 0x2F3245),
-            backTop: UIColor(hex: 0x1E1C40), backMid: UIColor(hex: 0x3A2F63), backLow: UIColor(hex: 0x6A4C7E),
-            room: UIColor(hex: 0x14122A), roomLow: UIColor(hex: 0x0E0D1F),
-            rim: UIColor(hex: 0x1A1834), rimLip: UIColor(white: 1, alpha: 0.07),
-            feltCenter: UIColor(hex: 0x332E66), feltEdge: UIColor(hex: 0x231F4A),
-            zone: UIColor(white: 1, alpha: 0.045), lamp: Theme.Dusk.glow,
-            shadow: UIColor(white: 0, alpha: 0.5), dim: UIColor(hex: 0x2A2652), dimAmount: 0.55,
-            marks: UIColor(white: 1, alpha: 0.2),
-            text: .white, textDim: UIColor(white: 1, alpha: 0.7),
-            glass: UIColor(hex: 0x0E0D1F, alpha: 0.62), glassEdge: UIColor(white: 1, alpha: 0.12),
-            pillFill: .white, pillText: Theme.Dusk.ink,
-            stack: Theme.Dusk.rose, gold: Theme.Dusk.gold, mint: Theme.Dusk.mint, rose: Theme.Dusk.rose,
-            wheel: [UIColor(hex: 0xFF7E68), UIColor(hex: 0xFFC94F), UIColor(hex: 0x5ECF8C), UIColor(hex: 0x62B2FF)])
+            card: cards, tint: tints, deep: deeps,
+            ink: UIColor(hex: 0x1F1D3A), inkTint: UIColor(hex: 0x2E2B52),
+            slate: UIColor(hex: 0x7B8094), slateTint: UIColor(hex: 0x9DA1B3), slateDeep: UIColor(hex: 0x2F3245),
+            backTop: UIColor(hex: 0x1E3860), backLow: UIColor(hex: 0x10203C), backLine: UIColor(hex: 0x74C7C2, alpha: 0.2),
+            backGold: UIColor(hex: 0xD9B979), paperEdge: UIColor(hex: 0xD9D2C3),
+            room: UIColor(hex: 0x1D1613), roomLow: UIColor(hex: 0x0D0A09), plankSeam: UIColor(white: 0, alpha: 0.45),
+            plankVar: 0.035,
+            railTop: UIColor(hex: 0x6A372E), railMid: UIColor(hex: 0x41201B), railLow: UIColor(hex: 0x1C0D0B),
+            stitch: UIColor(white: 1, alpha: 0.2),
+            inlay: UIColor(hex: 0xB48D55),
+            feltLamp: UIColor(hex: 0x1F806A), feltMid: UIColor(hex: 0x145B4A), feltEdge: UIColor(hex: 0x0A352D),
+            lamp: UIColor(hex: 0xFFE2B2),
+            shadow: UIColor(white: 0, alpha: 0.55), dim: UIColor(hex: 0x0E3E34), dimAmount: 0.42,
+            text: .white, textDim: UIColor(white: 1, alpha: 0.72),
+            panel: UIColor(hex: 0x0F2D27, alpha: 0.97), panelEdge: UIColor(hex: 0xB48D55, alpha: 0.55),
+            pillFill: UIColor(hex: 0xF5EFE3), pillText: UIColor(hex: 0x17302B),
+            plateFill: UIColor(hex: 0x15110F), plateRim: UIColor(hex: 0xE9DFCB),
+            chipIvory: UIColor(hex: 0xF4EEE2),
+            stack: UIColor(hex: 0xD8434C), gold: Theme.Dusk.gold, mint: Theme.Dusk.mint, rose: Theme.Dusk.rose,
+            wheel: cards)
 
         static let day = Pal(
-            card: [UIColor(hex: 0xFF6A50), UIColor(hex: 0xFFBC2B), UIColor(hex: 0x36C07A), UIColor(hex: 0x3D93FF)],
-            tint: [UIColor(hex: 0xFFA796), UIColor(hex: 0xFFDB85), UIColor(hex: 0x8EE0B6), UIColor(hex: 0x98C7FF)],
-            deep: [UIColor(hex: 0x861C0E), UIColor(hex: 0x6E4100), UIColor(hex: 0x09502D), UIColor(hex: 0x0C377C)],
+            card: cards, tint: tints, deep: deeps,
             ink: UIColor(hex: 0x24234A), inkTint: UIColor(hex: 0x353466),
-            slate: UIColor(hex: 0x9EA3B5), slateTint: UIColor(hex: 0xBEC2D0), slateDeep: UIColor(hex: 0x3D4154),
-            backTop: UIColor(hex: 0x2C2A5C), backMid: UIColor(hex: 0x4A3F80), backLow: UIColor(hex: 0x8467A0),
-            room: UIColor(hex: 0xEEF4F8), roomLow: UIColor(hex: 0xF8F4EC),
-            rim: UIColor(hex: 0xE9DCC6), rimLip: UIColor(white: 1, alpha: 0.6),
-            feltCenter: UIColor(hex: 0xD7EEE2), feltEdge: UIColor(hex: 0xBBDDCB),
-            zone: UIColor(white: 1, alpha: 0.32), lamp: Theme.Day.glow,
-            shadow: UIColor(white: 0, alpha: 0.2), dim: UIColor(hex: 0xE6EBEF), dimAmount: 0.55,
-            marks: UIColor(hex: 0x1C1C1E, alpha: 0.16),
-            text: Theme.Day.ink, textDim: UIColor(hex: 0x1C1C1E, alpha: 0.62),
-            glass: UIColor(white: 1, alpha: 0.82), glassEdge: UIColor(white: 0, alpha: 0.07),
-            pillFill: Theme.Day.ink, pillText: .white,
-            stack: Theme.Day.rose, gold: Theme.Day.gold, mint: Theme.Day.mint, rose: Theme.Day.rose,
-            wheel: [UIColor(hex: 0xFF6A50), UIColor(hex: 0xFFBC2B), UIColor(hex: 0x36C07A), UIColor(hex: 0x3D93FF)])
+            slate: UIColor(hex: 0x8D92A6), slateTint: UIColor(hex: 0xB3B7C6), slateDeep: UIColor(hex: 0x353A4D),
+            backTop: UIColor(hex: 0x21406B), backLow: UIColor(hex: 0x132748), backLine: UIColor(hex: 0x7ACBC6, alpha: 0.22),
+            backGold: UIColor(hex: 0xE0C287), paperEdge: UIColor(hex: 0xEDE8DC),
+            room: UIColor(hex: 0xF0E9DD), roomLow: UIColor(hex: 0xE2D6C3), plankSeam: UIColor(hex: 0x6E5131, alpha: 0.14),
+            plankVar: 0.03,
+            railTop: UIColor(hex: 0xDDB081), railMid: UIColor(hex: 0xB38253), railLow: UIColor(hex: 0x7A512E),
+            stitch: UIColor(white: 1, alpha: 0.5),
+            inlay: UIColor(hex: 0xEAD3A0),
+            feltLamp: UIColor(hex: 0x49BB99), feltMid: UIColor(hex: 0x2F9D80), feltEdge: UIColor(hex: 0x1E7861),
+            lamp: UIColor(hex: 0xFFF5D8),
+            shadow: UIColor(white: 0, alpha: 0.34), dim: UIColor(hex: 0x23735E), dimAmount: 0.4,
+            text: .white, textDim: UIColor(white: 1, alpha: 0.82),
+            panel: UIColor(hex: 0x1D6957, alpha: 0.97), panelEdge: UIColor(hex: 0xEAD3A0, alpha: 0.7),
+            pillFill: UIColor(hex: 0xFFFBF2), pillText: UIColor(hex: 0x17302B),
+            plateFill: UIColor(hex: 0x2B231E), plateRim: UIColor(hex: 0xFFF8EA),
+            chipIvory: UIColor(hex: 0xFAF5EA),
+            stack: UIColor(hex: 0xD63C45), gold: UIColor(hex: 0xFFCF5C), mint: Theme.Day.mint, rose: Theme.Day.rose,
+            wheel: cards)
     }
 
     static var pal: Pal { Theme.isDay ? .day : .dusk }
 
-    /// The base color of card color `c` (0...3) in the current look (for rings, toasts, the current-color ring).
+    /// The base color of card color `c` (0...3) (chips, toasts, the picker).
     static func color(_ c: Int) -> UIColor { pal.card[((c % 4) + 4) % 4] }
 
     // MARK: Card geometry
@@ -121,7 +137,7 @@ enum PileUpArt {
     static func cardSize(_ width: CGFloat) -> CGSize {
         CGSize(width: width.rounded(), height: (width * 1.42).rounded())
     }
-    static func cornerRadius(_ width: CGFloat) -> CGFloat { width * 0.12 }
+    static func cornerRadius(_ width: CGFloat) -> CGFloat { width * 0.13 }
 
     static func cardPath(_ rect: CGRect) -> CGPath {
         UIBezierPath(roundedRect: rect, cornerRadius: cornerRadius(rect.width)).cgPath
@@ -129,14 +145,16 @@ enum PileUpArt {
 
     // MARK: Textures
 
-    /// A card face texture (`cardSize(width)`).
-    static func face(_ face: PileUpFace, width: CGFloat) -> SKTexture {
-        GameArt.texture("pileup-face-\(face.key)", size: cardSize(width)) { ctx, rect in drawFace(ctx, rect, face) }
+    /// A card face texture (`cardSize(width)`); `grey` = the desaturated "nothing to play" version.
+    static func face(_ face: PileUpFace, width: CGFloat, grey: Bool = false) -> SKTexture {
+        GameArt.texture("pileup-face2-\(face.key)\(grey ? "-g" : "")", size: cardSize(width)) { ctx, rect in
+            drawFace(ctx, rect, face, grey: grey)
+        }
     }
 
-    /// The card back texture (`cardSize(width)`).
+    /// The card back texture (`cardSize(width)`; small backs drop the wordmark).
     static func back(width: CGFloat) -> SKTexture {
-        GameArt.texture("pileup-back", size: cardSize(width)) { ctx, rect in drawBack(ctx, rect) }
+        GameArt.texture("pileup-back2", size: cardSize(width)) { ctx, rect in drawBack(ctx, rect) }
     }
 
     /// Plain white card silhouette (crop masks, highlight overlays).
@@ -148,25 +166,43 @@ enum PileUpArt {
         }
     }
 
-    /// The card's one soft shadow: a blurred silhouette, texture = card size + `shadowPad(width)` on every side.
+    /// The card's one soft shadow (the lamp is overhead: short, straight down): a blurred silhouette, texture = card
+    /// size + `shadowPad(width)` on every side.
     static func shadow(width: CGFloat) -> SKTexture {
         let s = cardSize(width), pad = shadowPad(width)
-        return GameArt.texture("pileup-shadow", size: CGSize(width: s.width + pad * 2, height: s.height + pad * 2)) { ctx, rect in
-            // Only the blur is drawn: the shape sits off-canvas and its shadow is offset back in
-            // (UIKit renderer contexts take shadow offset/blur in points).
+        return GameArt.texture("pileup-shadow2", size: CGSize(width: s.width + pad * 2, height: s.height + pad * 2)) { ctx, rect in
+            // Only the blur is drawn: the shape sits off-canvas and its shadow is offset back in.
             let card = rect.insetBy(dx: pad, dy: pad), off = rect.width * 2
-            ctx.setShadow(offset: CGSize(width: off, height: 0), blur: pad * 0.6, color: pal.shadow.cgColor)
+            ctx.setShadow(offset: CGSize(width: off, height: 0), blur: pad * 0.55, color: pal.shadow.cgColor)
             ctx.addPath(cardPath(card.offsetBy(dx: -off, dy: 0)))
             ctx.setFillColor(UIColor.black.cgColor)
             ctx.fillPath()
         }
     }
-    static func shadowPad(_ width: CGFloat) -> CGFloat { (width * 0.12).rounded() }
+    static func shadowPad(_ width: CGFloat) -> CGFloat { max(3, (width * 0.12).rounded()) }
 
     // MARK: Card drawing (CoreGraphics, UIKit coordinates)
 
-    /// Draws a card face filling `rect`.
-    static func drawFace(_ ctx: CGContext, _ rect: CGRect, _ face: PileUpFace) {
+    /// Draws a card face filling `rect`. Printed card: flat ink with the lamp's soft top-down falloff, a faint paper
+    /// grain, a fine inner border in the lighter tint, the numeral / glyph on a soft rounded inset, corner indices with
+    /// the color-blind shape. `grey` desaturates it (nothing playable).
+    static func drawFace(_ ctx: CGContext, _ rect: CGRect, _ face: PileUpFace, grey: Bool = false) {
+        if grey {
+            ctx.saveGState()
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            drawFace(ctx, rect, face)
+            ctx.addPath(cardPath(rect))
+            ctx.clip()
+            ctx.setBlendMode(.saturation)
+            ctx.setFillColor(UIColor(white: 0.5, alpha: 1).cgColor)
+            ctx.fill(rect)
+            ctx.setBlendMode(.normal)
+            ctx.setFillColor(UIColor(white: 0.08, alpha: 0.18).cgColor)
+            ctx.fill(rect)
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+            return
+        }
         let p = pal, w = rect.width
         let body: UIColor, tint: UIColor, deep: UIColor
         var isInk = false
@@ -182,47 +218,49 @@ enum PileUpArt {
         ctx.clip()
         ctx.setFillColor(body.cgColor)
         ctx.fill(rect)
-        // The one subtle lighter band: a calm diagonal sweep across the upper half (flat, hard-edged, no gloss).
-        let band = CGMutablePath()
-        band.move(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.5))
-        band.addLine(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.74))
-        band.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.3))
-        band.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.06))
-        band.closeSubpath()
-        ctx.addPath(band)
-        ctx.setFillColor(UIColor(white: 1, alpha: isInk ? 0.035 : 0.09).cgColor)
-        ctx.fillPath()
+        // The lamp is overhead: a touch lighter at the top, a touch deeper at the bottom (no bands, no gloss).
+        GameArt.linearGradient(ctx, in: rect, colors: [UIColor(white: 1, alpha: isInk ? 0.07 : 0.13), UIColor(white: 1, alpha: 0),
+                                                       UIColor(white: 0, alpha: isInk ? 0.1 : 0.08)],
+                               locations: [0, 0.5, 1], start: CGPoint(x: rect.midX, y: rect.minY),
+                               end: CGPoint(x: rect.midX, y: rect.maxY))
+        grain(ctx, in: rect, alpha: isInk ? 0.1 : 0.12, tile: max(24, w * 0.9))
+        // Fine inner border.
+        let bi = w * 0.052
+        ctx.addPath(UIBezierPath(roundedRect: rect.insetBy(dx: bi, dy: bi), cornerRadius: cornerRadius(w) - bi * 0.6).cgPath)
+        ctx.setStrokeColor((isInk ? UIColor(white: 1, alpha: 0.2) : tint.withAlphaComponent(0.9)).cgColor)
+        ctx.setLineWidth(max(0.7, w * 0.013))
+        ctx.strokePath()
 
-        // Inset: a soft rounded square of a lighter tint.
-        let side = w * 0.7
+        // Inset: a soft rounded square of the lighter tint.
+        let side = w * 0.64
         let inset = CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side)
-        ctx.addPath(UIBezierPath(roundedRect: inset, cornerRadius: side * 0.24).cgPath)
-        ctx.setFillColor(tint.cgColor)
+        ctx.addPath(UIBezierPath(roundedRect: inset, cornerRadius: side * 0.3).cgPath)
+        ctx.setFillColor((isInk ? tint : tint.withAlphaComponent(0.92)).cgColor)
         ctx.fillPath()
         let center = CGPoint(x: inset.midX, y: inset.midY)
 
         switch face {
         case let .number(n, _):
-            numeral("\(n)", in: ctx, center: center, size: side * 0.74, color: deep)
+            numeral("\(n)", in: ctx, center: center, size: side * 0.8, color: deep)
             if n == 6 || n == 9 { // underline so a rotated 6 never reads as 9
-                let bar = CGRect(x: center.x - side * 0.13, y: center.y + side * 0.33, width: side * 0.26, height: side * 0.055)
+                let bar = CGRect(x: center.x - side * 0.13, y: center.y + side * 0.35, width: side * 0.26, height: side * 0.055)
                 ctx.addPath(UIBezierPath(roundedRect: bar, cornerRadius: bar.height / 2).cgPath)
                 ctx.setFillColor(deep.cgColor)
                 ctx.fillPath()
             }
         case .skip: skipGlyph(ctx, center: center, radius: side * 0.3, color: deep)
         case .reverse: reverseGlyph(ctx, center: center, radius: side * 0.3, color: deep)
-        case let .draw(n, _): numeral("+\(n)", in: ctx, center: center, size: side * 0.56, color: deep)
+        case let .draw(n, _): numeral("+\(n)", in: ctx, center: center, size: side * 0.6, color: deep)
         case let .wild(chosen): wheel(ctx, center: center, radius: side * 0.38, hole: 0, chosen: chosen, gap: tint)
         case let .wildDraw(chosen):
             wheel(ctx, center: center, radius: side * 0.4, hole: side * 0.27, chosen: chosen, gap: tint)
-            numeral("+8", in: ctx, center: center, size: side * 0.3, color: .white)
+            numeral("+8", in: ctx, center: center, size: side * 0.32, color: .white)
         case .dump:
             bucketGlyph(ctx, center: CGPoint(x: center.x, y: center.y - side * 0.08), size: side * 0.56, color: deep)
             label("DUMP", in: ctx, center: CGPoint(x: center.x, y: inset.maxY - side * 0.16), size: side * 0.13, color: deep)
         }
 
-        // Corner indices: top-left and (rotated) bottom-right.
+        // Corner indices: top-left and (rotated) bottom-right, inside the border.
         for corner in 0..<2 {
             ctx.saveGState()
             if corner == 1 {
@@ -230,100 +268,125 @@ enum PileUpArt {
                 ctx.rotate(by: .pi)
                 ctx.translateBy(x: -rect.midX, y: -rect.midY)
             }
-            cornerIndex(ctx, face: face, at: CGPoint(x: rect.minX + w * 0.14, y: rect.minY + w * 0.155), width: w, color: deep)
+            cornerIndex(ctx, face: face, at: CGPoint(x: rect.minX + w * 0.175, y: rect.minY + w * 0.19), width: w, color: deep)
             ctx.restoreGState()
         }
         ctx.restoreGState()
-        // Hairline so dark cards don't melt into a dark table (and light ones into a light one).
-        ctx.addPath(cardPath(rect.insetBy(dx: 0.25, dy: 0.25)))
-        ctx.setStrokeColor((Theme.isDay ? UIColor(white: 0, alpha: 0.06) : UIColor(white: 1, alpha: isInk ? 0.14 : 0.08)).cgColor)
-        ctx.setLineWidth(0.5)
+        // A fine darker edge so cards read on the felt and on each other.
+        ctx.addPath(cardPath(rect.insetBy(dx: 0.3, dy: 0.3)))
+        ctx.setStrokeColor(UIColor(white: 0, alpha: isInk ? 0.35 : 0.2).cgColor)
+        ctx.setLineWidth(0.6)
         ctx.strokePath()
     }
 
     /// Small index in the top-left corner (center of the index symbol at `p`), with the color's shape below it.
     private static func cornerIndex(_ ctx: CGContext, face: PileUpFace, at p: CGPoint, width w: CGFloat, color: UIColor) {
-        let s = w * 0.2
+        let s = w * 0.19
         switch face {
         case let .number(n, _): numeral("\(n)", in: ctx, center: p, size: s, color: color)
-        case let .draw(n, _): numeral("+\(n)", in: ctx, center: CGPoint(x: p.x + s * 0.18, y: p.y), size: s * 0.82, color: color)
+        case let .draw(n, _): numeral("+\(n)", in: ctx, center: CGPoint(x: p.x + s * 0.16, y: p.y), size: s * 0.82, color: color)
         case .skip: skipGlyph(ctx, center: p, radius: s * 0.36, color: color)
         case .reverse: reverseGlyph(ctx, center: p, radius: s * 0.36, color: color)
         case let .wild(chosen): wheel(ctx, center: p, radius: s * 0.38, hole: 0, chosen: chosen, gap: pal.ink)
-        case let .wildDraw(chosen):
-            numeral("+8", in: ctx, center: CGPoint(x: p.x + s * 0.18, y: p.y), size: s * 0.82, color: .white)
-            _ = chosen
+        case .wildDraw:
+            numeral("+8", in: ctx, center: CGPoint(x: p.x + s * 0.16, y: p.y), size: s * 0.82, color: .white)
         case .dump: dropGlyph(ctx, center: p, radius: s * 0.28, color: color)
         }
         if let c = face.color {
-            shapeGlyph(ctx, c, center: CGPoint(x: p.x, y: p.y + s * 0.8), size: s * 0.42, color: color)
+            shapeGlyph(ctx, c, center: CGPoint(x: p.x, y: p.y + s * 0.82), size: s * 0.4, color: color)
         } else if case .wildDraw = face {
-            wheel(ctx, center: CGPoint(x: p.x, y: p.y + s * 0.8), radius: s * 0.2, hole: 0, chosen: nil, gap: pal.ink)
+            wheel(ctx, center: CGPoint(x: p.x, y: p.y + s * 0.82), radius: s * 0.2, hole: 0, chosen: nil, gap: pal.ink)
         }
     }
 
-    /// Draws the card back filling `rect`: dusk-tile gradient, a faint diamond lattice, a hairline frame and the
-    /// "PILE UP" mark (three fanned mini cards over the wordmark).
+    /// Draws the card back filling `rect`: deep navy lit from above, a fine teal lattice with gold points inside a
+    /// double gold frame, and a medallion with the "PILE UP" mark (three fanned mini cards; the wordmark from 44 pt).
     static func drawBack(_ ctx: CGContext, _ rect: CGRect) {
         let p = pal, w = rect.width
         ctx.saveGState()
         ctx.addPath(cardPath(rect))
         ctx.clip()
-        GameArt.linearGradient(ctx, in: rect, colors: [p.backTop, p.backMid, p.backLow], locations: [0, 0.62, 1],
+        GameArt.linearGradient(ctx, in: rect, colors: [p.backTop, p.backLow],
                                start: CGPoint(x: rect.midX, y: rect.minY), end: CGPoint(x: rect.midX, y: rect.maxY))
-        FlatArt.glow(ctx, center: CGPoint(x: rect.midX, y: rect.maxY), radius: rect.width * 0.9,
-                     color: Theme.Dusk.horizon, strength: 0.3)
-        // Dusk-tile lattice: small diamonds on a diagonal grid.
-        let step = w * 0.14, d = w * 0.022
-        ctx.setFillColor(UIColor(white: 1, alpha: 0.07).cgColor)
-        var row = 0
-        var y = rect.minY
-        while y <= rect.maxY + step {
-            var x = rect.minX + (row % 2 == 0 ? 0 : step / 2)
-            while x <= rect.maxX + step {
-                ctx.move(to: CGPoint(x: x, y: y - d))
-                ctx.addLine(to: CGPoint(x: x + d, y: y))
-                ctx.addLine(to: CGPoint(x: x, y: y + d))
-                ctx.addLine(to: CGPoint(x: x - d, y: y))
-                ctx.closePath()
-                x += step
-            }
-            y += step / 2
-            row += 1
+        grain(ctx, in: rect, alpha: 0.1, tile: max(24, w * 0.9))
+        let fi = w * 0.08
+        let frame = rect.insetBy(dx: fi, dy: fi)
+        let frameR = cornerRadius(w) * 0.5
+        // Lattice: two families of diagonals through a shared grid, a gold point at every other crossing.
+        ctx.saveGState()
+        ctx.addPath(UIBezierPath(roundedRect: frame, cornerRadius: frameR).cgPath)
+        ctx.clip()
+        let step = max(3, w * 0.13), c = CGPoint(x: rect.midX, y: rect.midY)
+        let reach = Int((rect.width + rect.height) / step) + 2
+        ctx.setStrokeColor(p.backLine.cgColor)
+        ctx.setLineWidth(max(0.45, w * 0.009))
+        for m in -reach...reach {
+            let k = CGFloat(m) * step
+            ctx.move(to: CGPoint(x: c.x + k - rect.height, y: c.y - rect.height))
+            ctx.addLine(to: CGPoint(x: c.x + k + rect.height, y: c.y + rect.height))
+            ctx.move(to: CGPoint(x: c.x + k + rect.height, y: c.y - rect.height))
+            ctx.addLine(to: CGPoint(x: c.x + k - rect.height, y: c.y + rect.height))
         }
-        ctx.fillPath()
-        // Hairline frame.
-        let frame = rect.insetBy(dx: w * 0.07, dy: w * 0.07)
-        ctx.addPath(UIBezierPath(roundedRect: frame, cornerRadius: cornerRadius(w) * 0.6).cgPath)
-        ctx.setStrokeColor(UIColor(white: 1, alpha: 0.16).cgColor)
-        ctx.setLineWidth(max(0.6, w * 0.012))
         ctx.strokePath()
-        // Mark: a calm dark plate so the mark reads over the lattice.
-        let plate = CGRect(x: rect.midX - w * 0.3, y: rect.midY - w * 0.42, width: w * 0.6, height: w * 0.84)
-        ctx.addPath(UIBezierPath(roundedRect: plate, cornerRadius: w * 0.14).cgPath)
-        ctx.setFillColor(UIColor(hex: 0x14122C, alpha: 0.55).cgColor)
-        ctx.fillPath()
-        drawMark(ctx, center: CGPoint(x: rect.midX, y: rect.midY - w * 0.13), width: w * 0.36)
-        label("PILE", in: ctx, center: CGPoint(x: rect.midX, y: rect.midY + w * 0.15), size: w * 0.12, color: .white, kern: 0.12)
-        label("UP", in: ctx, center: CGPoint(x: rect.midX, y: rect.midY + w * 0.29), size: w * 0.12, color: Theme.Dusk.gold, kern: 0.12)
+        if w >= 30 {
+            ctx.setFillColor(p.backGold.withAlphaComponent(0.4).cgColor)
+            let dot = max(0.6, w * 0.014)
+            let half = Int(rect.height / step) + 2
+            for i in -half...half {
+                for j in -half...half where (i + j) % 2 == 0 {
+                    let q = CGPoint(x: c.x + CGFloat(i) * step / 2, y: c.y + CGFloat(j) * step / 2)
+                    ctx.fillEllipse(in: CGRect(x: q.x - dot, y: q.y - dot, width: dot * 2, height: dot * 2))
+                }
+            }
+        }
         ctx.restoreGState()
-        ctx.addPath(cardPath(rect.insetBy(dx: 0.25, dy: 0.25)))
-        ctx.setStrokeColor(UIColor(white: 1, alpha: Theme.isDay ? 0.0 : 0.12).cgColor)
-        ctx.setLineWidth(0.5)
+        // Double gold frame.
+        ctx.addPath(UIBezierPath(roundedRect: frame, cornerRadius: frameR).cgPath)
+        ctx.setStrokeColor(p.backGold.withAlphaComponent(0.85).cgColor)
+        ctx.setLineWidth(max(0.6, w * 0.014))
+        ctx.strokePath()
+        if w >= 30 {
+            let f2 = frame.insetBy(dx: w * 0.03, dy: w * 0.03)
+            ctx.addPath(UIBezierPath(roundedRect: f2, cornerRadius: max(0, frameR - w * 0.03)).cgPath)
+            ctx.setStrokeColor(p.backGold.withAlphaComponent(0.35).cgColor)
+            ctx.setLineWidth(max(0.4, w * 0.007))
+            ctx.strokePath()
+        }
+        // Medallion.
+        let words = w >= 44
+        let mw = w * 0.5, mh = words ? w * 0.66 : w * 0.5
+        let med = CGRect(x: rect.midX - mw / 2, y: rect.midY - mh / 2, width: mw, height: mh)
+        let medPath = UIBezierPath(roundedRect: med, cornerRadius: mw * 0.24).cgPath
+        ctx.addPath(medPath)
+        ctx.setFillColor(p.backLow.cgColor)
+        ctx.fillPath()
+        ctx.addPath(medPath)
+        ctx.setStrokeColor(p.backGold.withAlphaComponent(0.85).cgColor)
+        ctx.setLineWidth(max(0.6, w * 0.014))
+        ctx.strokePath()
+        drawMark(ctx, center: CGPoint(x: rect.midX, y: med.midY - (words ? mh * 0.13 : 0)), width: mw * 0.62)
+        if words {
+            label("PILE UP", in: ctx, center: CGPoint(x: rect.midX, y: med.maxY - mh * 0.18), size: w * 0.085,
+                  color: p.backGold, weight: .heavy, kern: 0.14)
+        }
+        ctx.restoreGState()
+        ctx.addPath(cardPath(rect.insetBy(dx: 0.3, dy: 0.3)))
+        ctx.setStrokeColor(UIColor(white: 0, alpha: 0.35).cgColor)
+        ctx.setLineWidth(0.6)
         ctx.strokePath()
     }
 
     /// The "PILE UP" mark: three small cards (coral, sun, sky) stacked with a slight fan, `width` wide.
     static func drawMark(_ ctx: CGContext, center: CGPoint, width: CGFloat) {
-        let cw = width * 0.52, ch = cw * 1.36
-        let colors = [Theme.Dusk.coral, Theme.Dusk.gold, Theme.Dusk.sky]
+        let cw = width * 0.5, ch = cw * 1.38
+        let colors = [pal.card[0], pal.card[1], pal.card[3]]
         for (i, col) in colors.enumerated() {
             let k = CGFloat(i - 1)
             ctx.saveGState()
             ctx.translateBy(x: center.x + k * width * 0.2, y: center.y + abs(k) * width * 0.05)
             ctx.rotate(by: k * 0.26)
             let r = CGRect(x: -cw / 2, y: -ch / 2, width: cw, height: ch)
-            ctx.setShadow(offset: CGSize(width: 0, height: cw * 0.04), blur: cw * 0.12, color: UIColor(white: 0, alpha: 0.3).cgColor)
+            ctx.setShadow(offset: CGSize(width: 0, height: cw * 0.05), blur: cw * 0.14, color: UIColor(white: 0, alpha: 0.4).cgColor)
             ctx.addPath(UIBezierPath(roundedRect: r, cornerRadius: cw * 0.16).cgPath)
             ctx.setFillColor(col.cgColor)
             ctx.fillPath()
@@ -331,12 +394,42 @@ enum PileUpArt {
         }
     }
 
+    // MARK: Grain
+
+    /// A 128 px tile of soft monochrome noise (seeded, so textures are stable between launches).
+    static let noiseTile: CGImage? = {
+        let n = 128
+        var bytes = [UInt8](repeating: 0, count: n * n)
+        var x: UInt64 = 0x9E37_79B9_7F4A_7C15
+        for i in 0..<(n * n) {
+            x ^= x << 13; x ^= x >> 7; x ^= x << 17
+            // Two octaves: fine speckle + a slightly larger mottle so the felt never looks like a pattern.
+            let fine = Int(x & 0xFF), coarse = Int((x >> 8) & 0x3F)
+            bytes[i] = UInt8(min(255, max(0, 96 + fine / 2 + coarse / 3 - 16)))
+        }
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: n,
+                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }()
+
+    /// Overlays the noise tile on `rect` (already clipped by the caller): paper / felt / leather grain.
+    static func grain(_ ctx: CGContext, in rect: CGRect, alpha: CGFloat, tile: CGFloat = 64) {
+        guard let img = noiseTile else { return }
+        ctx.saveGState()
+        ctx.clip(to: rect)
+        ctx.setAlpha(alpha)
+        ctx.setBlendMode(.overlay)
+        ctx.draw(img, in: CGRect(x: rect.minX, y: rect.minY, width: tile, height: tile), byTiling: true)
+        ctx.restoreGState()
+    }
+
     // MARK: Glyphs
 
-    /// A numeral (or "+N") centered optically on `center` (digit height = cap height). Heavy SF Pro.
+    /// A numeral (or "+N") centered optically on `center` (digit height = cap height). Heavy SF Rounded.
     static func numeral(_ s: String, in ctx: CGContext, center: CGPoint, size: CGFloat, color: UIColor,
                         weight: UIFont.Weight = .heavy) {
-        let font = UIFont.systemFont(ofSize: size, weight: weight)
+        let font = Theme.font(size, weight)
         let str = NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color, .kern: -size * 0.03])
         let sz = str.size()
         UIGraphicsPushContext(ctx)
@@ -537,238 +630,21 @@ enum PileUpArt {
         }
     }
 
-    // MARK: Table
-
-    /// Default felt oval for a scene of `size` (UIKit coordinates): wider than the screen so its sides curve off-screen;
-    /// opponents sit along its top edge, the hand overlaps its bottom edge.
-    static func defaultFelt(_ size: CGSize) -> CGRect {
-        let w = size.width * 1.36, h = min(size.height * 0.6, size.width * 1.3)
-        return CGRect(x: (size.width - w) / 2, y: size.height * 0.47 - h / 2, width: w, height: h)
-    }
-
-    /// The table backdrop: dim room (Dusk) / bright pastel room (Daylight) with a calm flat felt oval, a soft lamp
-    /// glow and a faint center ring (radius `zoneRadius(size)`, centered in `felt`).
-    static func table(size: CGSize, felt: CGRect? = nil) -> SKTexture {
-        let f = felt ?? defaultFelt(size)
-        let key = "pileup-table-\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width)),\(Int(f.height))"
-        return GameArt.texture(key, size: size, scale: 2) { ctx, rect in drawTable(ctx, rect, felt: f) }
-    }
-
-    static func zoneRadius(_ size: CGSize) -> CGFloat { size.width * 0.34 }
-
-    static func drawTable(_ ctx: CGContext, _ rect: CGRect, felt f: CGRect) {
-        let p = pal
-        GameArt.linearGradient(ctx, in: rect, colors: [p.room, p.roomLow],
-                               start: CGPoint(x: rect.midX, y: rect.minY), end: CGPoint(x: rect.midX, y: rect.maxY))
-        ctx.saveGState()
-        ctx.clip(to: rect)
-        // Warm lamp spill on the room above the table.
-        FlatArt.glow(ctx, center: CGPoint(x: f.midX, y: f.midY), radius: f.width * 0.62, color: p.lamp,
-                     strength: Theme.isDay ? 0.35 : 0.1)
-        // Short soft shadow under the table.
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: rect.width * 0.03), blur: rect.width * 0.08,
-                      color: UIColor(white: 0, alpha: Theme.isDay ? 0.1 : 0.45).cgColor)
-        ctx.setFillColor(p.rim.cgColor)
-        ctx.fillEllipse(in: f)
-        ctx.restoreGState()
-        // Rim lip + felt.
-        let rimW = rect.width * 0.035
-        ctx.setStrokeColor(p.rimLip.cgColor)
-        ctx.setLineWidth(1)
-        ctx.strokeEllipse(in: f.insetBy(dx: 1, dy: 1))
-        let felt = f.insetBy(dx: rimW, dy: rimW)
-        ctx.saveGState()
-        ctx.addEllipse(in: felt)
-        ctx.clip()
-        GameArt.radialGradient(ctx, center: CGPoint(x: felt.midX, y: felt.midY), radius: felt.width * 0.5,
-                               colors: [p.feltCenter, p.feltEdge], locations: [0.15, 1])
-        FlatArt.glow(ctx, center: CGPoint(x: felt.midX, y: felt.midY - felt.height * 0.08), radius: felt.width * 0.32,
-                     color: p.lamp, strength: Theme.isDay ? 0.25 : 0.08)
-        // Faint inner line (a calm "table edge" detail) and the center zone.
-        ctx.setStrokeColor(p.zone.cgColor)
-        ctx.setLineWidth(1.5)
-        ctx.strokeEllipse(in: felt.insetBy(dx: rect.width * 0.05, dy: rect.width * 0.05))
-        let zr = zoneRadius(rect.size)
-        let zc = CGPoint(x: felt.midX, y: felt.midY)
-        ctx.setFillColor(p.zone.cgColor)
-        ctx.fillEllipse(in: CGRect(x: zc.x - zr, y: zc.y - zr, width: zr * 2, height: zr * 2))
-        ctx.restoreGState()
-        ctx.restoreGState()
-    }
-
-    // MARK: Chrome
-
-    /// Opponent chip ring: a seat-colored ring around a dark (light by day) disc; `active` adds a soft glow.
-    /// Texture side = `chipTextureSide(diameter)`; the ring's outer diameter = `diameter`; the avatar goes on top
-    /// at about `diameter * 0.84`.
-    static func chipRing(diameter d: CGFloat, color: UIColor, active: Bool) -> SKTexture {
-        let side = chipTextureSide(d)
-        return GameArt.texture("pileup-chip-\(ck(color))-\(active)", size: CGSize(width: side, height: side)) { ctx, rect in
-            let c = CGPoint(x: rect.midX, y: rect.midY)
-            if active { FlatArt.glow(ctx, center: c, radius: d * 0.72, color: color, strength: Theme.isDay ? 0.35 : 0.5) }
-            let lw = max(2, d * 0.06)
-            let r = d / 2 - lw / 2
-            ctx.setFillColor((Theme.isDay ? UIColor.white : UIColor(hex: 0x1B1938)).cgColor)
-            ctx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-            ctx.setStrokeColor((active ? color : color.withAlphaComponent(0.55)).cgColor)
-            ctx.setLineWidth(lw)
-            ctx.strokeEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-        }
-    }
-    static func chipTextureSide(_ d: CGFloat) -> CGFloat { (d * 1.5).rounded() }
-
-    /// Timer ring segment (SpriteKit coordinates, centered at the origin): the remaining `fraction` (0...1) of a circle,
-    /// starting at 12 o'clock and running clockwise. Stroke it with `timerColor(fraction)`, round caps.
-    static func timerArc(radius r: CGFloat, fraction: CGFloat) -> CGPath {
-        let f = min(1, max(0, fraction))
-        let path = CGMutablePath()
-        guard f > 0 else { return path }
-        let start = CGFloat.pi / 2
-        path.addArc(center: .zero, radius: r, startAngle: start, endAngle: start - f * 2 * .pi, clockwise: true)
-        return path
-    }
-
-    /// The 25 s bar above the hand (SpriteKit coordinates, centered at the origin): a capsule of `fraction` of `width`.
-    static func timerBar(width: CGFloat, height: CGFloat, fraction: CGFloat) -> CGPath {
-        let w = max(height, width * min(1, max(0, fraction)))
-        return CGPath(roundedRect: CGRect(x: -width / 2, y: -height / 2, width: w, height: height),
-                      cornerWidth: height / 2, cornerHeight: height / 2, transform: nil)
-    }
-
-    /// Calm -> warning colors for the remaining fraction of a turn.
-    static func timerColor(_ fraction: CGFloat) -> UIColor {
-        fraction > 0.4 ? pal.mint : fraction > 0.16 ? pal.gold : pal.rose
-    }
-
-    /// A capsule with centered text (badges, buttons). Height `h`; width fits the text (+ optional leading glyph).
-    static func pill(_ text: String, height h: CGFloat, fill: UIColor, textColor: UIColor, weight: UIFont.Weight = .bold,
-                     tracked: Bool = false, minWidth: CGFloat = 0, glyph: ((CGContext, CGPoint, CGFloat) -> Void)? = nil,
-                     key: String) -> SKTexture {
-        let fs = h * (tracked ? 0.42 : 0.52)
-        let font = UIFont.systemFont(ofSize: fs, weight: weight)
-        let kern = tracked ? fs * 0.12 : 0
-        let tw = NSAttributedString(string: text, attributes: [.font: font, .kern: kern]).size().width - kern
-        let gw = glyph == nil ? 0 : h * 0.5
-        let w = max(minWidth, (tw + gw + h * 0.9).rounded(.up))
-        return GameArt.texture("pileup-pill-\(key)-\(text)-\(ck(fill))", size: CGSize(width: w, height: h)) { ctx, rect in
-            ctx.addPath(UIBezierPath(roundedRect: rect, cornerRadius: h / 2).cgPath)
-            ctx.setFillColor(fill.cgColor)
-            ctx.fillPath()
-            let x0 = rect.midX - (tw + gw) / 2
-            if let glyph { glyph(ctx, CGPoint(x: x0 + h * 0.2, y: rect.midY), h) }
-            label(text, in: ctx, center: CGPoint(x: x0 + gw + tw / 2, y: rect.midY), size: fs, color: textColor,
-                  weight: weight, kern: tracked ? 0.12 : 0)
-        }
-    }
-
-    /// Pending stack badge "+16" (rose capsule, a tiny two-card glyph). Pop it with `Motion.popIn` on growth.
-    static func stackBadge(_ total: Int, height h: CGFloat) -> SKTexture {
-        pill("+\(total)", height: h, fill: pal.stack, textColor: .white, weight: .heavy, minWidth: h * 1.9,
-             glyph: { ctx, c, h in miniCards(ctx, center: c, height: h * 0.5, color: .white) }, key: "stack\(Int(h))")
-    }
-
-    /// Opponent card-count badge (a tiny card glyph + the count).
-    static func countBadge(_ count: Int, height h: CGFloat) -> SKTexture {
-        let fill = Theme.isDay ? Theme.Day.ink : UIColor.white
-        let ink = Theme.isDay ? UIColor.white : Theme.Dusk.ink
-        return pill("\(count)", height: h, fill: fill, textColor: ink, weight: .heavy, minWidth: h * 1.7,
-                    glyph: { ctx, c, h in miniCards(ctx, center: c, height: h * 0.5, color: ink) }, key: "count\(Int(h))")
-    }
-
-    /// "LAST CARD" badge (gold, tracked caps).
-    static func lastCardBadge(height h: CGFloat) -> SKTexture {
-        pill("LAST CARD", height: h, fill: pal.gold, textColor: Theme.Dusk.ink, weight: .heavy, tracked: true, key: "last")
-    }
-
-    /// "REMOVED" badge (quiet, tracked caps).
-    static func removedBadge(height h: CGFloat) -> SKTexture {
-        pill("REMOVED", height: h, fill: Theme.isDay ? UIColor(white: 0, alpha: 0.08) : UIColor(white: 1, alpha: 0.12),
-             textColor: pal.textDim, weight: .bold, tracked: true, key: "removed")
-    }
-
-    /// The "Done" capsule shown above the hand in Dump mode (primary pill: white by dusk, ink by day).
-    static func doneCapsule(height h: CGFloat, title: String = "Done") -> SKTexture {
-        pill(title, height: h, fill: pal.pillFill, textColor: pal.pillText, weight: .semibold, minWidth: h * 2.6, key: "done")
-    }
-
-    /// Idle strikes as small dots: `strikes` filled (rose) of `of`.
-    static func strikeDots(_ strikes: Int, of total: Int = 3, dot: CGFloat) -> SKTexture {
-        let gap = dot * 0.6
-        let size = CGSize(width: CGFloat(total) * dot + CGFloat(total - 1) * gap, height: dot)
-        return GameArt.texture("pileup-strikes-\(strikes)-\(total)", size: size) { ctx, _ in
-            for i in 0..<total {
-                let r = CGRect(x: CGFloat(i) * (dot + gap), y: 0, width: dot, height: dot)
-                ctx.setFillColor((i < strikes ? pal.rose : pal.textDim.withAlphaComponent(0.25)).cgColor)
-                ctx.fillEllipse(in: r)
-            }
-        }
-    }
-
-    private static func miniCards(_ ctx: CGContext, center c: CGPoint, height h: CGFloat, color: UIColor) {
-        let w = h * 0.72
-        ctx.saveGState()
-        ctx.setFillColor(color.withAlphaComponent(0.5).cgColor)
-        ctx.addPath(UIBezierPath(roundedRect: CGRect(x: c.x - w / 2 - h * 0.12, y: c.y - h / 2 - h * 0.08, width: w, height: h),
-                                 cornerRadius: w * 0.22).cgPath)
-        ctx.fillPath()
-        ctx.setFillColor(color.cgColor)
-        ctx.addPath(UIBezierPath(roundedRect: CGRect(x: c.x - w / 2 + h * 0.12, y: c.y - h / 2 + h * 0.08, width: w, height: h),
-                                 cornerRadius: w * 0.22).cgPath)
-        ctx.fillPath()
-        ctx.restoreGState()
-    }
-
-    /// Direction indicator: two curved arrows around the center (clockwise). Mirror with `xScale = -1` for
-    /// counter-clockwise and rotate it on Reverse. Texture side = `radius * 2 + lineWidth * 4`.
-    static func directionArrows(radius r: CGFloat, lineWidth lw: CGFloat) -> SKTexture {
-        let side = (r * 2 + lw * 4).rounded()
-        return GameArt.texture("pileup-dir-\(Int(r))-\(Int(lw * 10))", size: CGSize(width: side, height: side)) { ctx, rect in
-            let c = CGPoint(x: rect.midX, y: rect.midY)
-            arcArrow(ctx, center: c, radius: r, from: .pi * 0.78, to: .pi * 1.36, lineWidth: lw, color: pal.marks)
-            arcArrow(ctx, center: c, radius: r, from: -.pi * 0.22, to: .pi * 0.36, lineWidth: lw, color: pal.marks)
-        }
-    }
-
-    /// The current-color ring around the discard pile (the chosen color, soft glow).
-    static func colorRing(_ color: Int, radius r: CGFloat, lineWidth lw: CGFloat) -> SKTexture {
-        let side = (r * 2 + lw * 8).rounded()
-        return GameArt.texture("pileup-cring-\(color)-\(Int(r))-\(Int(lw * 10))", size: CGSize(width: side, height: side)) { ctx, rect in
-            let c = CGPoint(x: rect.midX, y: rect.midY), col = self.color(color)
-            FlatArt.glow(ctx, center: c, radius: r + lw * 4, color: col, strength: Theme.isDay ? 0.25 : 0.3)
-            ctx.setStrokeColor(col.cgColor)
-            ctx.setLineWidth(lw)
-            ctx.strokeEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-        }
-    }
-
-    /// Big round color button for the color picker: flat disc + its shape glyph (color-blind friendly).
-    static func colorButton(_ color: Int, diameter d: CGFloat) -> SKTexture {
-        GameArt.texture("pileup-cbtn-\(color)", size: CGSize(width: d, height: d)) { ctx, rect in
-            let p = pal, i = ((color % 4) + 4) % 4
-            FlatArt.flatBall(ctx, center: CGPoint(x: rect.midX, y: rect.midY), radius: d / 2 - 1, color: p.card[i], shade: 0.08)
-            shapeGlyph(ctx, i, center: CGPoint(x: rect.midX, y: rect.midY), size: d * 0.26, color: p.deep[i].withAlphaComponent(0.8))
-        }
-    }
-
-    /// The glass card behind the color picker (SpriteKit approximation of the material + hairline).
-    static func glassCard(size: CGSize, radius: CGFloat = 28) -> SKTexture {
-        GameArt.texture("pileup-glass-\(Int(radius))", size: size) { ctx, rect in
-            let path = UIBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: radius).cgPath
-            ctx.addPath(path)
-            ctx.setFillColor(pal.glass.cgColor)
-            ctx.fillPath()
-            ctx.addPath(path)
-            ctx.setStrokeColor(pal.glassEdge.cgColor)
-            ctx.setLineWidth(1)
-            ctx.strokePath()
-        }
-    }
 
     /// Stable texture-key fragment for a color.
     static func ck(_ c: UIColor) -> String {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         c.getRed(&r, green: &g, blue: &b, alpha: &a)
         return "\(Int(r * 255)),\(Int(g * 255)),\(Int(b * 255)),\(Int(a * 100))"
+    }
+
+    /// Linear blend of two colors (t = 0 -> a, 1 -> b).
+    static func mix(_ a: UIColor, _ b: UIColor, _ t: CGFloat) -> UIColor {
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        a.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        b.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        let k = min(1, max(0, t))
+        return UIColor(red: r1 + (r2 - r1) * k, green: g1 + (g2 - g1) * k, blue: b1 + (b2 - b1) * k, alpha: a1 + (a2 - a1) * k)
     }
 }

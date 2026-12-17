@@ -2,13 +2,15 @@ import UIKit
 import SpriteKit
 
 /// Move animations (my moves, live moves from others, replays, timeout entries): the card that lands flies to the pile
-/// on a springy arc, draws fly from the deck to my hand or to an opponent's badge, a removed seat's cards slide back
-/// under the deck; then the new state lands with its effects (Dump fill, stack pop, Reverse, skip, toasts).
+/// on a springy arc, draws fly from the deck into my hand or onto an opponent's fan, a removed seat's cards slide back
+/// under the deck; then the new state lands with its effects (Dump fill, chips, the turn arrow, skips, toasts).
+/// Also the opening deal and the winner's moment.
 extension PileUpStage {
+    /// Where an opponent's cards are (their fan), or the middle of my hand.
     func chipPoint(_ seat: Seat) -> CGPoint {
-        if let chip = chips[seat] { return chip.position }
+        if let chip = chips[seat] { return chip.fanPoint }
         guard let L = layout else { return .zero }
-        return CGPoint(x: L.area.midX, y: L.handY)
+        return CGPoint(x: L.area.midX, y: L.handBottomY)
     }
 
     func playMove(_ move: PileUpAction, by seat: Seat, from before: PileUpState, to after: PileUpState,
@@ -18,6 +20,7 @@ extension PileUpStage {
             completion()
             return
         }
+        cancelDeal()
         closePicker()
         animating = true
         flyers.forEach { $0.removeFromParent() }
@@ -50,12 +53,15 @@ extension PileUpStage {
                 handNodes[l.id] = nil
                 n.move(toParent: flyLayer)
                 n.setDimmed(false)
+                n.setGreyed(false)
+                n.setBobbing(false)
                 node = n
                 if face != n.face { n.show(face) }
             } else {
                 node = PileUpCardNode(face: face, faceUp: false, width: L.pileW)
                 node.position = l.fromDeck ? L.deck : chipPoint(l.seat)
-                node.setScale(l.fromDeck ? 1 : 0.42)
+                node.setScale(l.fromDeck ? 1 : L.fanW / L.pileW)
+                if !l.fromDeck, let chip = chips[l.seat] { node.zRotation = chip.fanRotation }
                 flyLayer.addChild(node)
                 node.flip(to: face, duration: 0.34)
             }
@@ -88,25 +94,26 @@ extension PileUpStage {
             if !incoming.isEmpty { phaseA = max(phaseA, stagger * Double(min(incoming.count - 1, 8)) + 0.54) }
         }
 
-        // 3. Opponents: draws fly from the deck to the count badge; a removed seat's cards go back to the deck.
+        // 3. Opponents: draws fly from the deck onto their fan; a removed seat's cards go back to the deck.
         for (s, chip) in chips where s < after.seats {
             let played = landed.map { !$0.fromDeck && $0.seat == s } == true ? 1 : 0
             let delta = after.hands[s].count - before.hands[s].count + played
-            let badge = CGPoint(x: chip.position.x + chip.badgePoint.x, y: chip.position.y + chip.badgePoint.y)
+            let fan = chip.fanPoint, rot = chip.fanRotation, small = L.fanW / L.pileW
             if delta > 0 {
                 for i in 0..<min(delta, 6) {
                     let back = backFlyer(at: L.deck, width: L.pileW)
                     let delay = 0.06 * Double(i)
                     back.run(.sequence([.wait(forDuration: delay), .run { [weak back] in
-                        back?.fly(to: badge, rotation: 0.2, scale: 0.3, duration: dur)
-                    }, .wait(forDuration: dur * 0.75), .fadeOut(withDuration: dur * 0.25)]))
+                        back?.fly(to: fan, rotation: rot, scale: small, duration: dur)
+                    }, .wait(forDuration: dur * 0.8), .fadeOut(withDuration: dur * 0.2)]))
                     phaseA = max(phaseA, delay + dur)
                 }
             }
             if after.removed[s] && !before.removed[s] {
                 for i in 0..<min(before.hands[s].count, 5) {
-                    let back = backFlyer(at: chip.position, width: L.pileW)
-                    back.setScale(0.35)
+                    let back = backFlyer(at: fan, width: L.pileW)
+                    back.setScale(small)
+                    back.zRotation = rot
                     let delay = 0.05 * Double(i)
                     back.run(.sequence([.wait(forDuration: delay), .run { [weak back] in
                         back?.fly(to: L.deck, rotation: 0, scale: 1, duration: dur)
@@ -115,9 +122,7 @@ extension PileUpStage {
                 }
             }
         }
-        if after.log.contains(where: { $0.kind == .reshuffled }) {
-            for (i, n) in deckNodes.enumerated() { n.run(.sequence([.wait(forDuration: 0.04 * Double(i)), .run { n.pulse(0.1) }])) }
-        }
+        if after.log.contains(where: { $0.kind == .reshuffled }) { deckTop?.pulse(0.1) }
         if phaseA == 0 { phaseA = 0.12 }
         run(.sequence([.wait(forDuration: phaseA + 0.02), .run { [weak self] in
             self?.land(move, by: seat, from: before, to: after, fillColor: fillColor, landed: landed != nil, completion: completion)
@@ -147,6 +152,7 @@ extension PileUpStage {
                 PileUpDumpFill.play(on: node, color: c) { [weak self] in
                     if self?.fillingCard == top { self?.fillingCard = nil }
                 }
+                glowPulse(at: node.position, color: PileUpArt.color(c), delay: PileUpDumpFill.duration * 0.55)
                 extra = PileUpDumpFill.duration + 0.05
             } else if landed {
                 node.pulse(0.05)
@@ -156,6 +162,8 @@ extension PileUpStage {
             switch e.kind {
             case .skipped: chips[e.seat]?.popSkipped()
             case .won:
+                chips[e.seat]?.celebrate()
+                winnerSweep()
                 if e.seat == localSeat {
                     hapticNotify(.success)
                     if let b = banner { Motion.burst(at: CGPoint(x: b.position.x, y: b.position.y + 40), in: self,
@@ -182,9 +190,6 @@ extension PileUpStage {
             case .removed: out.append(you ? "You were removed" : "\(who) was removed")
             case .skipped: out.append(you ? "You were skipped" : "\(who) was skipped")
             case .reversed: if after.activeSeats.count > 2 { out.append("Reversed · play goes the other way") }
-            case .stackGrew:
-                let next = after.turn == me ? "you" : name(after.turn)
-                out.append("+\(after.stackTop) → \(next) · stack \(e.value)")
             case .tookStack: out.append(you ? "You took \(e.value)" : "\(who) took \(e.value)")
             case .dumpStarted: if !you { out.append("\(who) dumps \(PileUpArt.colorNames[min(3, max(0, e.value))])") }
             case .dumpEnded: if e.value > 1 { out.append(you ? "You dumped \(e.value) cards" : "\(who) dumped \(e.value) cards") }
@@ -193,11 +198,121 @@ extension PileUpStage {
             default: break
             }
         }
-        if after.winner == nil {
-            for s in 0..<after.seats where !after.removed[s] && after.hands[s].count == 1 && before.hands[s].count != 1 {
-                out.append(s == me ? "Last card!" : "\(name(s)) is on the last card")
-            }
+        // Others' last card shows as the gold glow on their single card back; mine gets a word.
+        if let me, me < after.seats, after.winner == nil, !after.removed[me], after.hands[me].count == 1, before.hands[me].count != 1 {
+            out.append("Last card!")
         }
         return out
+    }
+
+    // MARK: Effects
+
+    /// A soft pool of `color` light flashing under a card (the Dump filling up).
+    func glowPulse(at p: CGPoint, color: UIColor, delay: TimeInterval) {
+        guard let L = layout, !reduceMotion else { return }
+        let r = L.pileW * 1.3
+        let glow = SKSpriteNode(texture: PileUpArt.lightPool(radius: r, color: color), size: CGSize(width: r * 2, height: r * 2))
+        glow.blendMode = .add
+        glow.position = p
+        glow.zPosition = 15
+        glow.alpha = 0
+        centerLayer.addChild(glow)
+        glow.run(.sequence([.wait(forDuration: delay), .fadeAlpha(to: 0.9, duration: 0.12), .fadeOut(withDuration: 0.7), .removeFromParent()]))
+    }
+
+    /// The winner's moment: a band of warm light sweeps once across the table.
+    func winnerSweep() {
+        guard let L = layout, !reduceMotion else { return }
+        let r = max(size.width, size.height) * 0.3
+        let band = SKSpriteNode(texture: PileUpArt.lightPool(radius: r, color: PileUpArt.pal.gold), size: CGSize(width: r * 2, height: r * 2))
+        band.blendMode = .add
+        band.xScale = 0.55
+        band.yScale = 2.4
+        band.zRotation = -0.45
+        band.alpha = 0
+        band.zPosition = 5
+        band.position = CGPoint(x: -r, y: L.center.y)
+        ambientLayer.addChild(band)
+        let move = SKAction.moveTo(x: size.width + r, duration: 1.3)
+        move.timingMode = .easeInEaseOut
+        band.run(.sequence([.group([move, .sequence([.fadeAlpha(to: 0.5, duration: 0.3), .wait(forDuration: 0.6),
+                                                     .fadeOut(withDuration: 0.4)])]), .removeFromParent()]))
+    }
+
+    // MARK: Opening deal
+
+    /// The first time a fresh match (no actions yet) is shown, the cards fly out of the deck one at a time,
+    /// round-robin: mine flip face up into their rows, the others' land on their fans. Display only (input waits);
+    /// Reduce Motion: no deal. A move arriving mid-deal cancels it.
+    func dealIfNeeded(_ s: PileUpState) {
+        guard !dealing, s.actions == 0, s.winner == nil, !reduceMotion, let L = layout else { return }
+        #if DEBUG
+        if let d = demo, d != "deal" { return }
+        #endif
+        let key = "\(s.seed)-\(s.seats)-\(localSeat ?? -1)"
+        guard key != dealtKey else { return }
+        dealtKey = key
+        let me = localSeat
+        let start = me ?? 0
+        let order = (1...s.seats).map { (start + $0) % s.seats }.filter { !s.removed[$0] }
+        let mine = me.map { $0 < s.seats ? PileUpLook.sorted(s.hands[$0]) : [] } ?? []
+        var targets: [Int: (p: CGPoint, r: CGFloat, s: CGFloat, z: CGFloat)] = [:]
+        for id in mine { if let n = handNodes[id] { targets[id] = (n.position, n.zRotation, n.xScale, n.zPosition) } }
+        let maxCount = order.map { s.hands[$0].count }.max() ?? 0
+        guard maxCount > 0 else { return }
+        dealing = true
+        for n in handNodes.values { n.isHidden = true }
+        for chip in chips.values { chip.setCount(0, animated: false) }
+        var flights: [(Seat, Int)] = []
+        for r in 0..<maxCount { for seat in order where r < s.hands[seat].count { flights.append((seat, r)) } }
+        let stagger = min(0.08, 1.6 / Double(max(1, flights.count)))
+        let deck = L.deck, small = L.fanW / L.pileW
+        var acts: [SKAction] = []
+        for (i, f) in flights.enumerated() {
+            let (seat, r) = f
+            acts.append(.sequence([.wait(forDuration: stagger * Double(i)), .run { [weak self] in
+                guard let self, self.dealing else { return }
+                if seat == me {
+                    guard r < mine.count, let node = self.handNodes[mine[r]], let t = targets[mine[r]] else { return }
+                    let face = node.face
+                    node.show(face, faceUp: false)
+                    node.isHidden = false
+                    node.position = self.handLayer.convert(deck, from: self)
+                    node.zRotation = 0
+                    node.setScale(L.pileW / L.handW)
+                    node.zPosition = 1400 + CGFloat(r)
+                    node.fly(to: t.p, rotation: t.r, scale: t.s, duration: 0.42) { [weak node] in node?.zPosition = t.z }
+                    node.flip(to: face, duration: 0.3)
+                } else if let chip = self.chips[seat] {
+                    let back = self.backFlyer(at: deck, width: L.pileW)
+                    back.fly(to: chip.fanPoint, rotation: chip.fanRotation, scale: small, duration: 0.36) { [weak back, weak chip] in
+                        back?.removeFromParent()
+                        if let chip { chip.setCount(chip.shownCount + 1, animated: true) }
+                    }
+                }
+            }]))
+        }
+        run(.sequence([.group(acts), .wait(forDuration: 0.5), .run { [weak self] in self?.endDeal() }]), withKey: "pileup-deal")
+    }
+
+    private func endDeal() {
+        guard dealing else { return }
+        dealing = false
+        flyers.forEach { $0.removeFromParent() }
+        flyers = []
+        for n in handNodes.values { n.isHidden = false }
+        if let s = shownState ?? displayed { render(s, animated: true) }
+    }
+
+    /// Stops the deal at once (a move arrived): everything jumps to its place.
+    func cancelDeal() {
+        guard dealing else { return }
+        removeAction(forKey: "pileup-deal")
+        dealing = false
+        for n in handNodes.values {
+            n.isHidden = false
+            if !n.isFaceUp, let f = n.face { n.show(f) }
+        }
+        if let s = displayed { renderSeats(s, animated: false) }
     }
 }

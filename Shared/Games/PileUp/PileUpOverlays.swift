@@ -1,7 +1,8 @@
 import UIKit
 import SpriteKit
 
-/// Toasts, the color picker (glass card with 4 big color buttons) and the winner banner with standings.
+/// Toasts (quiet captions on the felt), the color picker (a felt tray with four poker chips to tap) and the winner
+/// banner with standings (the same tray).
 extension PileUpStage {
     // MARK: Toasts
 
@@ -16,8 +17,8 @@ extension PileUpStage {
         guard !toastQueue.isEmpty, let L = layout else { toastShowing = false; return }
         toastShowing = true
         let text = toastQueue.removeFirst()
-        let p = PileUpArt.pal
-        let t = PileUpArt.pill(text, height: 30, fill: p.glass, textColor: p.text, weight: .semibold, key: "toast")
+        let t = PileUpArt.pill(text, height: 28, fill: UIColor(white: 0, alpha: Theme.isDay ? 0.42 : 0.5), textColor: .white,
+                               weight: .semibold, key: "toast")
         let node = SKSpriteNode(texture: t, size: t.size())
         let maxW = L.area.width - 24
         if node.size.width > maxW { node.setScale(maxW / node.size.width) }
@@ -44,7 +45,7 @@ extension PileUpStage {
         let p = PileUpArt.pal
         let root = SKNode()
         root.zPosition = 100
-        let scrim = SKSpriteNode(color: UIColor(white: 0, alpha: Theme.isDay ? 0.14 : 0.36), size: size)
+        let scrim = SKSpriteNode(color: UIColor(white: 0, alpha: Theme.isDay ? 0.22 : 0.4), size: size)
         scrim.anchorPoint = .zero
         scrim.zPosition = 0
         root.addChild(scrim)
@@ -54,7 +55,7 @@ extension PileUpStage {
         let glass = SKSpriteNode(texture: Self.panel(CGSize(width: w, height: h)))
         glass.name = "pickerGlass"
         glass.zPosition = 1
-        glass.position = CGPoint(x: L.area.midX, y: min(L.center.y + 8, L.arcBottom - h / 2))
+        glass.position = CGPoint(x: L.area.midX, y: L.center.y + 8)
         root.addChild(glass)
         let kind = (card ?? s.pick).flatMap { PileUpCards.card($0)?.kind }
         let title = SKLabelNode()
@@ -80,16 +81,17 @@ extension PileUpStage {
         let spacing = (w - 32) / 4
         let by = h / 2 - 66 - bd / 2
         for c in 0..<4 {
-            let b = SKSpriteNode(texture: PileUpArt.colorButton(c, diameter: bd))
+            let b = SKSpriteNode(texture: PileUpArt.chip(PileUpArt.color(c), diameter: bd, glyph: c))
+            b.size = PileUpArt.chipTextureSize(bd)
             b.name = "pick\(c)"
-            b.position = CGPoint(x: -w / 2 + 16 + spacing * (CGFloat(c) + 0.5), y: by)
+            b.position = CGPoint(x: -w / 2 + 16 + spacing * (CGFloat(c) + 0.5), y: by - PileUpArt.chipThickness(bd) / 2)
             b.zPosition = max(b.zPosition, 1)
             glass.addChild(b)
             let l = SKLabelNode()
             l.attributedText = NSAttributedString(string: PileUpArt.colorNames[c], attributes: [
                 .font: UIFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: p.textDim])
             l.verticalAlignmentMode = .center
-            l.position = CGPoint(x: b.position.x, y: by - bd / 2 - 11)
+            l.position = CGPoint(x: b.position.x, y: by - bd / 2 - PileUpArt.chipThickness(bd) - 11)
             l.zPosition = max(l.zPosition, 1)
             glass.addChild(l)
         }
@@ -109,26 +111,43 @@ extension PileUpStage {
         if !UIAccessibility.isReduceMotionEnabled {
             glass.setScale(0.92)
             glass.run(Motion.springScale(to: 1, duration: 0.45, damping: 0.7))
+            for c in 0..<4 {
+                guard let b = glass.childNode(withName: "pick\(c)") else { continue }
+                let y = b.position.y
+                b.position.y = y + 14
+                b.alpha = 0
+                b.run(.sequence([.wait(forDuration: 0.04 * Double(c)), .group([.fadeIn(withDuration: 0.12),
+                      .sequence([.moveTo(y: y, duration: 0.16), .moveBy(x: 0, y: 2, duration: 0.05), .moveBy(x: 0, y: -2, duration: 0.07)])])]))
+            }
         }
         picker = root
     }
 
-    /// A near-opaque glass panel (readable over the busy table): dusk ink / daylight white, hairline edge, soft shade.
-    static func panel(_ size: CGSize, radius: CGFloat = 26) -> SKTexture {
+    /// A felt tray (readable over the busy table): deep felt with a fine grain, a brass hairline inlay and a short soft
+    /// shadow — a piece of the table, not a floating glass card.
+    static func panel(_ size: CGSize, radius: CGFloat = 24) -> SKTexture {
         let pad: CGFloat = 18
         let full = CGSize(width: size.width + pad * 2, height: size.height + pad * 2)
-        return GameArt.texture("pileup-panel-\(Int(radius))", size: full) { ctx, rect in
+        return GameArt.texture("pileup-tray-\(Int(radius))", size: full) { ctx, rect in
+            let p = PileUpArt.pal
             let r = rect.insetBy(dx: pad, dy: pad)
             let path = UIBezierPath(roundedRect: r, cornerRadius: radius).cgPath
             ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: 6), blur: 18,
-                          color: UIColor(white: 0, alpha: Theme.isDay ? 0.14 : 0.45).cgColor)
+            ctx.setShadow(offset: CGSize(width: 0, height: 6), blur: 16, color: UIColor(white: 0, alpha: Theme.isDay ? 0.3 : 0.55).cgColor)
             ctx.addPath(path)
-            ctx.setFillColor((Theme.isDay ? UIColor(white: 1, alpha: 0.97) : UIColor(hex: 0x1D1A3C, alpha: 0.96)).cgColor)
+            ctx.setFillColor(p.panel.cgColor)
             ctx.fillPath()
             ctx.restoreGState()
+            ctx.saveGState()
             ctx.addPath(path)
-            ctx.setStrokeColor(PileUpArt.pal.glassEdge.cgColor)
+            ctx.clip()
+            GameArt.linearGradient(ctx, in: r, colors: [UIColor(white: 1, alpha: 0.06), UIColor(white: 0, alpha: 0.1)],
+                                   start: CGPoint(x: r.midX, y: r.minY), end: CGPoint(x: r.midX, y: r.maxY))
+            PileUpArt.grain(ctx, in: r, alpha: 0.16, tile: 40)
+            ctx.restoreGState()
+            let inset = r.insetBy(dx: 4, dy: 4)
+            ctx.addPath(UIBezierPath(roundedRect: inset, cornerRadius: radius - 4).cgPath)
+            ctx.setStrokeColor(p.panelEdge.cgColor)
             ctx.setLineWidth(1)
             ctx.strokePath()
         }
@@ -177,7 +196,7 @@ extension PileUpStage {
         }
         // The host's result card (title, a wrapped score line, buttons) covers the bottom: keep the banner above it.
         let reserve: CGFloat = s.seats <= 3 ? 215 : s.seats <= 5 ? 240 : 262
-        let lo = L.area.minY + reserve, hi = L.arcBottom + 6
+        let lo = L.area.minY + reserve, hi = L.trackCenter.y + L.trackRYTop + 4
         let cols = s.seats >= 5 ? 2 : 1
         let rows = (s.seats + cols - 1) / cols
         let bw = min(L.area.width - 24, cols == 2 ? 356 : 330)
@@ -193,8 +212,8 @@ extension PileUpStage {
         let top = bh / 2
         // Winner chip.
         let d: CGFloat = 50
-        let ring = SKSpriteNode(texture: PileUpArt.chipRing(diameter: d, color: p.gold, active: true))
-        ring.size = CGSize(width: PileUpArt.chipTextureSide(d), height: PileUpArt.chipTextureSide(d))
+        let ring = SKSpriteNode(texture: PileUpArt.plate(diameter: d, rim: p.gold))
+        ring.size = CGSize(width: PileUpArt.plateSide(d), height: PileUpArt.plateSide(d))
         ring.position = CGPoint(x: 0, y: top - 34)
         ring.zPosition += 2
         root.addChild(ring)
