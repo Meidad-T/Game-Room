@@ -1,9 +1,10 @@
 import SpriteKit
 import UIKit
 
-/// One Pile Up card as a SpriteKit node: face or back, flips, lifts (playable), dims (unplayable), springs and flies.
-/// Everything is sized from one `width` (height = width * 1.42). Position / zRotation / scale of the node itself
-/// belong to the stage (fan layout); lift, flip and pulse animate the inner `body` so they never fight the layout.
+/// One Pile Up card as a SpriteKit node: face or back, flips, lifts (playable), idles with a slow bob, dims
+/// (unplayable), greys out (nothing playable), springs and flies. Everything is sized from one `width` (height =
+/// width * 1.42). Position / zRotation / scale of the node itself belong to the stage (hand rows); the bob animates
+/// an inner holder, lift / flip / pulse animate the inner `body`, so none of them fight the layout.
 final class PileUpCardNode: SKNode {
     static let nodeName = "pileup-card"
 
@@ -15,16 +16,34 @@ final class PileUpCardNode: SKNode {
     private(set) var isFaceUp: Bool
     private(set) var isLifted = false
     private(set) var isDimmed = false
+    private(set) var isGreyed = false
+    private(set) var isBobbing = false
 
     /// Holds the card art; lift / flip / pulse animate this (not the node).
     let body = SKNode()
+    /// Between the node and `body`: the idle bob of a playable card.
+    private let bobber = SKNode()
     let sprite: SKSpriteNode
     private let shade: SKSpriteNode
     private let highlight: SKSpriteNode
 
     var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
-    /// How far a playable card rises.
-    var liftHeight: CGFloat { cardSize.height * 0.12 }
+    /// How far a playable card rises (`liftScale` < 1 in tight hand rows, so a lifted card never hides the corner
+    /// indices of the row behind it).
+    var liftHeight: CGFloat { cardSize.height * 0.12 * liftScale }
+    private(set) var liftScale: CGFloat = 1
+
+    func setLiftScale(_ k: CGFloat, animated: Bool) {
+        guard abs(k - liftScale) > 0.001 else { return }
+        liftScale = k
+        guard isLifted else { return }
+        body.removeAction(forKey: "lift")
+        if animated && !reduceMotion {
+            body.run(Motion.springMove(to: CGPoint(x: 0, y: liftHeight), duration: 0.45, damping: 0.7), withKey: "lift")
+        } else {
+            body.position = CGPoint(x: 0, y: liftHeight)
+        }
+    }
 
     init(face: PileUpFace?, faceUp: Bool = true, width: CGFloat) {
         cardWidth = width
@@ -47,14 +66,15 @@ final class PileUpCardNode: SKNode {
         highlight.blendMode = .add
         highlight.zPosition = 2
         body.addChild(highlight)
-        addChild(body)
+        bobber.addChild(body)
+        addChild(bobber)
         applyTexture()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func texture(for face: PileUpFace?, up: Bool) -> SKTexture {
-        if up, let face { return PileUpArt.face(face, width: cardWidth) }
+        if up, let face { return PileUpArt.face(face, width: cardWidth, grey: isGreyed) }
         return PileUpArt.back(width: cardWidth)
     }
 
@@ -134,6 +154,40 @@ final class PileUpCardNode: SKNode {
         } else {
             sprite.colorBlendFactor = target
         }
+    }
+
+    /// Nothing playable: the face turns grey (cross-fade); back to color when it isn't.
+    func setGreyed(_ greyed: Bool, animated: Bool = true) {
+        guard greyed != isGreyed else { return }
+        isGreyed = greyed
+        guard isFaceUp else { return }
+        if animated && !reduceMotion {
+            let ghost = SKSpriteNode(texture: sprite.texture, size: cardSize)
+            ghost.zPosition = 1
+            ghost.color = sprite.color
+            ghost.colorBlendFactor = sprite.colorBlendFactor
+            body.addChild(ghost)
+            ghost.run(.sequence([.fadeOut(withDuration: 0.3), .removeFromParent()]))
+        }
+        applyTexture()
+    }
+
+    /// A playable card idles with a slow, small bob (`phase` staggers neighbours). Reduce Motion: still.
+    func setBobbing(_ on: Bool, phase: CGFloat = 0) {
+        let want = on && !reduceMotion
+        guard want != isBobbing else { return }
+        isBobbing = want
+        bobber.removeAction(forKey: "bob")
+        guard want else {
+            bobber.run(.moveTo(y: 0, duration: 0.2), withKey: "bob")
+            return
+        }
+        let amp = cardSize.height * 0.014, period: TimeInterval = 2.6
+        let start = CACurrentMediaTime()
+        bobber.run(.repeatForever(.customAction(withDuration: period) { node, _ in
+            let t = CGFloat(CACurrentMediaTime() - start)
+            node.position.y = amp * sin(t * 2 * .pi / CGFloat(period) + phase)
+        }), withKey: "bob")
     }
 
     /// Springs the node to a layout slot (fan position / rotation / scale).
