@@ -36,11 +36,28 @@ enum LiveLobbyFlow {
         return store.mergeLiveLobby(l)
     }
 
+    /// What happened to an incoming lobby packet (the reason feeds the live diagnostics).
+    enum Receipt: Equatable {
+        /// Merged into the store's union (the result; may equal what we had).
+        case merged(LiveLobby)
+        /// The match has already started on this device: lobby packets are ignored from then on.
+        case started
+        /// Couldn't be read (signature, game, rules version, sizes).
+        case unreadable(String)
+    }
+
     /// A lobby packet from another device: merged into the store (ignored once the match has started here).
+    static func receipt(_ url: URL, descriptor: GameDescriptor, store: MatchStore) -> Receipt {
+        let incoming: LiveLobby
+        do { incoming = try LiveLobby.decode(url, descriptor: descriptor) } catch { return .unreadable("\(error)") }
+        guard !store.hasLiveChain(match: incoming.matchID) else { return .started }
+        return .merged(store.mergeLiveLobby(incoming))
+    }
+
+    /// `receipt` for callers that only need the merged lobby (nil = ignored / unreadable).
     static func receive(_ url: URL, descriptor: GameDescriptor, store: MatchStore) -> LiveLobby? {
-        guard let incoming = try? LiveLobby.decode(url, descriptor: descriptor),
-              !store.hasLiveChain(match: incoming.matchID) else { return nil }
-        return store.mergeLiveLobby(incoming)
+        if case .merged(let lobby) = receipt(url, descriptor: descriptor, store: store) { return lobby }
+        return nil
     }
 
     /// The outgoing message for a lobby (spoiler-free template bubble: "Dana is starting a game · Tap to join").

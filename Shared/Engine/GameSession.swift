@@ -34,6 +34,10 @@ public protocol MatchTransport: AnyObject {
     /// The local player's profile (`PlayerProfile` wire string), written into their seat of every turn they send.
     /// Default: `ProfileStore.shared.wireProfile`.
     var localProfileCode: String { get }
+    /// LIVE: packets of `match` the container can see right now without `didReceive` (Messages: the conversation's
+    /// selected message when it belongs to `match` — Messages may refresh it when the session's bubble updates).
+    /// Polled every 2 s while a live lobby / match is on screen, so it must be cheap. Default: none.
+    func observedLivePackets(match: String) -> [URL]
 }
 
 extension MatchTransport {
@@ -43,6 +47,7 @@ extension MatchTransport {
         completion(true)
     }
     public var now: Date { Date() }
+    public func observedLivePackets(match: String) -> [URL] { [] }
 }
 
 /// A container screen that can take LIVE packets for the match it shows (Messages `didReceive`).
@@ -52,6 +57,13 @@ public protocol LiveReceiving: AnyObject {
     var liveMatchID: String? { get }
     /// A packet for that match arrived from another device while it is open.
     func receiveLive(_ url: URL)
+    /// Catch up on anything that may have been missed (re-activation, polling): idempotent, no-op when nothing changed.
+    /// Default: nothing.
+    func refreshLive()
+}
+
+extension LiveReceiving {
+    public func refreshLive() {}
 }
 
 /// A finished turn, ready to become an iMessage.

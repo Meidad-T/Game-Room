@@ -8,7 +8,7 @@ extension MatchStore {
     public static let didChange = Notification.Name("GameRoomMatchStoreDidChange")
 
     /// Per-match keys of this extension (pruned with the others in `touch`).
-    static let liveKinds = ["watched.", "cap.", "lobby.", "chain."]
+    static let liveKinds = ["watched.", "cap.", "lobby.", "chain.", "inbox."]
     /// Cached bubble summaries kept (newest first out of the index when over).
     static let maxBubbleSummaries = 160
 

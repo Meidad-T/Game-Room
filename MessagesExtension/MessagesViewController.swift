@@ -1,5 +1,6 @@
 import UIKit
 import Messages
+import CryptoKit
 
 /// The iMessage app. Compact = game picker; expanded = the game. Implements `MatchTransport`, so games
 /// never import Messages.
@@ -22,6 +23,10 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
     private var transcript: TranscriptBubbleController?
     /// Last opened bubble URL (willBecomeActive + didSelect can both deliver the same tap).
     private var lastOpen: (url: String, at: Date)?
+    /// The chat the game on screen was opened in (a re-activation in the same chat keeps a live screen).
+    private var hostChatKey: String?
+    /// `observedLivePackets` cache: the last selected-message URL looked at and its match id.
+    private var observedCache: (url: String, matchID: String?)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -50,6 +55,7 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         // later (launch() asks for expanded and presents once the transition lands). Showing the picker here was
         // the "opens the game menu instead of my turn" bug.
         selectedHandled = false
+        if keepLiveScreen(for: conversation) { return }
         if let message = conversation.selectedMessage, message.url != nil {
             selectedHandled = true
             open(message)
@@ -60,6 +66,33 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         } else {
             showPicker()
         }
+    }
+
+    override func didBecomeActive(with conversation: MSConversation) {
+        super.didBecomeActive(with: conversation)
+        // LIVE: catch up on anything that arrived while we weren't active (no didReceive then).
+        if let live = host as? LiveReceiving, live.liveMatchID != nil { live.refreshLive() }
+    }
+
+    /// LIVE: Messages re-activated us (e.g. back from another app) while our lobby / match is still up in this same
+    /// chat. Keep it and catch up (the selected message too, if it's this match) instead of rebuilding the screen or
+    /// showing the picker. Returns true if it kept the screen.
+    private func keepLiveScreen(for conversation: MSConversation) -> Bool {
+        guard presentationStyle == .expanded, let live = host as? LiveHostViewController, let id = live.liveMatchID,
+              hostChatKey == Self.chatKey(of: conversation) else { return false }
+        let selected = conversation.selectedMessage
+        if let url = selected?.url, matchID(url) != id { return false }
+        selectedHandled = true
+        if let s = selected?.session { sessions[id] = s }
+        LiveDiagnostics.shared.note("re-activated: kept \(LiveDiagnostics.tag(id)), catching up")
+        if let url = selected?.url { live.receiveLive(url) }
+        live.refreshLive()
+        return true
+    }
+
+    private static func chatKey(of conversation: MSConversation) -> String {
+        RecordBook.chatKey(local: conversation.localParticipantIdentifier.uuidString,
+                           remotes: conversation.remoteParticipantIdentifiers.map(\.uuidString))
     }
 
     override func didSelect(_ message: MSMessage, conversation: MSConversation) {
@@ -101,16 +134,26 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     /// LIVE: a message from another instance of this extension arrived while we're open in this chat. If it belongs
     /// to the lobby / match on screen, the host integrates it (docs/specs/LIVE_PLAY.md §4); otherwise nothing.
+    /// Packets that aren't for the screen are KEPT (lobby union / match inbox in the store) so the screen picks them up
+    /// when it opens or polls; every arrival is noted in the hidden live diagnostics.
     override func didReceive(_ message: MSMessage, conversation: MSConversation) {
         super.didReceive(message, conversation: conversation)
         flowLog("didReceive", message, conversation)
-        guard let url = message.url, let live = host as? LiveReceiving, let id = live.liveMatchID,
-              let kind = LiveLobby.kind(of: url) else { return }
-        let matchID: String
-        switch kind { case .lobby(let i), .match(let i): matchID = i }
-        guard matchID == id else { return }
-        if let s = message.session { sessions[id] = s }
-        live.receiveLive(url)
+        let live = host as? LiveReceiving
+        let screenID = live?.liveMatchID
+        let route = LiveInbox.route(message.url, screenMatchID: screenID, store: MatchStore.shared)
+        let what = "didReceive \(LiveDiagnostics.describe(message.url)) · session \(sessionTag(message.session))"
+        switch route {
+        case .screen:
+            LiveDiagnostics.shared.note(what + " → screen")
+            if let id = screenID, let s = message.session { sessions[id] = s }
+            if let url = message.url { live?.receiveLive(url) }
+        case .kept(let why):
+            LiveDiagnostics.shared.note(what + " → kept: " + why)
+            if let url = message.url, let id = matchID(url), let s = message.session { sessions[id] = s }
+        case .dropped(let why):
+            LiveDiagnostics.shared.note(what + " → dropped: " + why)
+        }
     }
 
     override func didStartSending(_ message: MSMessage, conversation: MSConversation) {
@@ -226,6 +269,9 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         if host != nil, let last = lastOpen, last.url == url.absoluteString, Date().timeIntervalSince(last.at) < 2 { return }
         lastOpen = (url.absoluteString, Date())
         if let s = message?.session, let matchID = matchID(url) { sessions[matchID] = s }
+        if game.isLive {
+            LiveDiagnostics.shared.note("open \(LiveDiagnostics.describe(url)) · session \(sessionTag(message?.session))")
+        }
         openedMessageSenderID = message.flatMap { remoteSenderID(of: $0) }
         launch(game, flowLaunch(for: message, url: url, handoffPending: handoffPending))
     }
@@ -252,6 +298,7 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         view.addSubview(vc.view)
         vc.didMove(toParent: self)
         host = vc
+        hostChatKey = activeConversation.map(Self.chatKey(of:))
     }
 
     private func showError(_ text: String) {
@@ -304,11 +351,32 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     var sendTitle: String { "Send" }
 
+    /// LIVE poll: the selected message, if it's a packet of `match` (Messages may refresh it when the session's
+    /// bubble updates). Cached per URL, so an unchanged selection costs a string compare.
+    func observedLivePackets(match: String) -> [URL] {
+        guard let url = activeConversation?.selectedMessage?.url else { return [] }
+        let key = url.absoluteString
+        if observedCache?.url != key { observedCache = (key, matchID(url)) }
+        return observedCache?.matchID == match ? [url] : []
+    }
+
+    /// Short tag of an MSSession (hash of its archived form), to compare sessions across sends / receives / phones.
+    private func sessionTag(_ session: MSSession?) -> String {
+        guard let session else { return "none" }
+        guard let data = try? NSKeyedArchiver.archivedData(withRootObject: session, requiringSecureCoding: true) else { return "?" }
+        return SHA256.hash(data: data).prefix(3).map { String(format: "%02X", $0) }.joined()
+    }
+
     func displayName(seat: Seat, playerID: String, isLocal: Bool) -> String { isLocal ? "You" : "Friend" }
 
-    /// The message for a turn, in the match's session (one bubble per match that keeps updating).
+    /// The message for a turn, in the match's session (one bubble per match that keeps updating). Without a session
+    /// on record (e.g. opened through the live-bubble handoff), the selected bubble's session is reused when it's the
+    /// same match, so a join doesn't start a second bubble.
     private func makeMessage(_ turn: OutgoingTurn) -> MSMessage {
-        let session = sessions[turn.matchID] ?? MSSession()
+        let selected = activeConversation?.selectedMessage
+        let session = sessions[turn.matchID]
+            ?? selected.flatMap { m in m.url.flatMap(matchID) == turn.matchID ? m.session : nil }
+            ?? MSSession()
         sessions[turn.matchID] = session
         let layout = MSMessageTemplateLayout()
         layout.image = turn.bubble.image
@@ -335,17 +403,28 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
     /// LIVE: send without the compose field (every action is a tap, so Messages' "recent touch" rule holds). We stay
     /// expanded. If Messages refuses, the message is staged in the field instead and the host shows "Tap Send".
     func deliverNow(_ turn: OutgoingTurn, completion: @escaping (Bool) -> Void) {
-        guard let conversation = activeConversation else { completion(false); return }
+        let what = "send \(LiveDiagnostics.describe(turn.url))"
+        guard let conversation = activeConversation else {
+            LiveDiagnostics.shared.note(what + " FAILED: no conversation")
+            completion(false)
+            return
+        }
         let message = makeMessage(turn)
+        let session = sessionTag(message.session)
         conversation.send(message) { error in
+            let code = (error as NSError?)?.code
             DispatchQueue.main.async {
-                if let error {
-                    NSLog("GameRoom send failed (\(error)); staging it instead")
-                    conversation.insert(message) { e in if let e { NSLog("GameRoom insert failed: \(e)") } }
-                    completion(false)
-                } else {
-                    MatchStore.shared.confirmSent(turn.url)
-                    completion(true)
+                MainActor.assumeIsolated {
+                    if let code {
+                        NSLog("GameRoom send failed (\(code)); staging it instead")
+                        LiveDiagnostics.shared.note(what + " FAILED (\(code)) → staged · session \(session)")
+                        conversation.insert(message) { e in if let e { NSLog("GameRoom insert failed: \(e)") } }
+                        completion(false)
+                    } else {
+                        LiveDiagnostics.shared.note(what + " ok · session \(session)")
+                        MatchStore.shared.confirmSent(turn.url)
+                        completion(true)
+                    }
                 }
             }
         }

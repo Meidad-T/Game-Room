@@ -35,6 +35,9 @@ final class LobbyViewController: UIViewController {
     private let footer = UIStackView()
     private let cancelButton = UIButton(type: .system)
     private var cardHeight: NSLayoutConstraint!
+    /// "Tap Send to share" — my lobby packet could only be staged in the compose field (same chip as the game).
+    private let sendChip = LiveToastView()
+    private var wantsSendHint = false
 
     init(descriptor: GameDescriptor, lobby: LiveLobby, transport: MatchTransport, store: MatchStore,
          icon: @escaping (CGContext, CGRect) -> Void) {
@@ -139,6 +142,15 @@ final class LobbyViewController: UIViewController {
             footer.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -24),
             footer.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -14),
         ])
+        sendChip.translatesAutoresizingMaskIntoConstraints = false
+        sendChip.setText("Tap Send to share", symbol: "arrow.up.circle.fill")
+        sendChip.alpha = wantsSendHint ? 1 : 0
+        view.addSubview(sendChip)
+        NSLayoutConstraint.activate([
+            sendChip.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -12),
+            sendChip.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            sendChip.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 16),
+        ])
         themeObserver = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.render(animated: false) }
         }
@@ -155,13 +167,32 @@ final class LobbyViewController: UIViewController {
 
     // MARK: Content
 
-    /// The lobby changed (a join arrived, or mine went out).
-    func update(_ lobby: LiveLobby) {
+    /// The lobby changed (a join arrived, or mine went out). Idempotent: the same lobby again (polling, a packet seen
+    /// twice) changes nothing on screen. Returns whether anything changed.
+    @discardableResult
+    func update(_ lobby: LiveLobby) -> Bool {
+        guard lobby != self.lobby else { return false }
         let grew = lobby.members.count > self.lobby.members.count
         self.lobby = lobby
+        guard isViewLoaded else { return true }
         render(animated: true)
         if grew { Haptics.impact(.light) }
+        return true
     }
+
+    /// My last lobby packet (join / start / cancel) could only be staged: show "Tap Send to share" until a send works.
+    func setSendHint(_ visible: Bool) {
+        wantsSendHint = visible
+        guard isViewLoaded, (sendChip.alpha > 0.5) != visible else { return }
+        if visible {
+            sendChip.transform = CGAffineTransform(translationX: 0, y: 8).scaledBy(x: 0.96, y: 0.96)
+            UIMotion.spring(0.5, damping: 0.8, { self.sendChip.alpha = 1; self.sendChip.transform = .identity })
+        } else {
+            UIMotion.spring(0.25, damping: 1, { self.sendChip.alpha = 0 })
+        }
+    }
+
+    var isSendHintVisible: Bool { wantsSendHint }
 
     private func render(animated: Bool) {
         let p = Theme.P
