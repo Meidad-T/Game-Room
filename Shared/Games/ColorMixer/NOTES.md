@@ -71,15 +71,18 @@ fun), `supportsDaylight`. Shots (main checkout): `re/shots/color_mixer_1.jpg` (p
   ~3 s while the bucket is empty.
 - POUR (long-press a pot): the pot squeezes + a colored halo; a small can (metal, band in the paint color) tips in over
   the bucket (-102°) and a ribbon falls from its lip to the impact point: quadratic curve (parabola from the lip
-  direction), width 1.6-9 pt with the flow, tapering, sine wobble growing downward, one soft shade stripe, rounded end;
-  ripples on the surface (tilted rings) and small splash drops at high flow. Flow = 0.5 + 19.5 * min(1, t/2)^2 ml/s
+  direction), width 1.8-10.4 pt with the flow, tapering, sine wobble growing downward, one soft shade stripe, rounded end;
+  a small impact mound (paint piling up, darker rim, breathing), ripples on the surface (tilted rings) and a splash
+  crown of 2-4 drops that grows with the flow; a soft additive glow pools under the pouring pot. Flow = 0.5 + 19.5 * min(1, t/2)^2 ml/s
   (taps give drops: every press is at least 0.1 ml). Selection haptic every 0.25 ml (slow) / 1 ml (fast), <= 14/s.
   Release: the tail falls in, a drop or two from the lip, the can tips back. Limits: 300 ml per paint, ~500 ml total
   (hint + warning haptic). Touch moves are ignored (a hold is never a drag); cancelled = release.
 - MIX -> `submit`, then `animate` (own live move): pots/buttons sink away; the wooden stir stick dips in and loops
-  around the visible back of the surface (2.6 turns, 1.25 s), the rings orbit/stretch, marbling streaks swirl, the mixed
-  color (from the rules) fades over everything; the stick lifts out coated in the mix. The brush flies in, dips (ring),
-  its tip takes the mix, flies to the card and sweeps the stroke from the seam rightward (0.72 s, mask reveal); the mix hex
+  around the visible back of the surface (2.6 turns, 1.25 s), the rings orbit/stretch, spiral marbling bands (two per
+  poured color, largest volumes first) wind up around a vortex, and the mixed color (from the rules) grows out of the
+  middle as an organic front that swallows the bands (covers everything by ~85%); the stick lifts out coated in the mix. The brush flies in, dips (ring),
+  its tip takes the mix, flies to the card and sweeps the stroke from the seam rightward (0.72 s, mask reveal; dry-brush end of tapering
+  bristle lanes, the middle band solid so the comparison is exact); the mix hex
   fades in. The bucket sinks away and the score ring pops in right under the card: count 0 -> score, ease-out
   (1 - (1-t)^3.4, 0.7-1.8 s), ring color: gold 100 / mint 90+ / sky 70+ / dim < 70, verdict under the number.
   100: number pop + success haptic + confetti (40 paper bits in paint colors) + 8 gold stars + a burst at the seam.
@@ -102,13 +105,41 @@ fun), `supportsDaylight`. Shots (main checkout): `re/shots/color_mixer_1.jpg` (p
   a 6.1"/6.7" phone, Dusk + Daylight.
 - A relayout mid-animation settles on the resting screen and releases the host's completion (`pending`).
 
+## Break pass (adversarial review) — `Tests/ColorMixerBreakTests.swift`
+Measured on 2,400 targets (400 matches); all asserted:
+- Look-alike pixels never score low: 45k pairs with ΔE00 < 2.5 (random sRGB neighbours + near-recipes), lowest 97.
+- Different-looking never scores high: 21k mixes scoring > 90 are all within OKLab 0.053, ΔL* 6.2, hue 16.8° (C > 20);
+  every one of 1.4k pairs with OKLab > 0.09 scores <= 90.
+- No universal recipe: the best single color over the whole sRGB cube (#737575) averages 28.9; mid grey 18.7, brown
+  22.1, "everything" 21.9. A pure paint never beats 76 on a target (white 57, black 67).
+- Precision: the tightest single-paint tolerance for 90+ is ±18%; a 0.3 ml slip of every paint is fine at <= 56 ml
+  (median 6 ml); scaled so the smallest paint is 1 ml, one tap (0.1 ml) more/less of any paint keeps 90+.
+- Leniency: 6.4/6.5 vs 6.2/6.3 (or crossed 6.3/6.2) = 100 for every pair of paints; every paint ±3% in all sign
+  patterns on 1,200 targets: lowest 98.
+- Gamut: 102/2,400 targets touch a clipped channel, ±3% there still >= 95 (lowest 100); along every two-paint line the
+  largest ΔE00 between 0.5% steps is 1.73 (no clipping jumps). Hue arcs hold for all pairs/triples (red+blue never
+  green, yellow+blue never red, tints/shades stay in their family); R+Y+B is never more vivid than the best two;
+  greys C < 1.5.
+- Rules: duplicated / stale / future / copied moves, tampered states, hostile JSON, extreme-but-legal matches; bot
+  deterministic, 240 rounds in 71...99.
+Fixed in this pass: Reset while the old paint drained (0.4 s) swallowed the next pour visually (it landed in the
+draining puddles and vanished with them while the ml labels kept it) -> the old paint now drains as a detached snapshot
+and the bucket is empty at once (`-colorMixerDemo reset`); a corrupted stored pour (NaN / over-full) is clamped so it
+can't produce an illegal move; the pot hit areas no longer reach 4 pt into the Reset/MIX row. Visual: vortex stir
+(spiral marbling bands wind up in the poured colors while the mix front grows from the middle as an organic blob),
+dry-brush stroke end (tapering bristle lanes + flecks + edge skips, solid middle band), soft additive glow under the
+pouring pot (was a flat olive ellipse), impact mound + bigger splash crown at high flow, faint wall shade on the back
+edge of the paint, ring areas now follow the poured volumes inside the rim (a big first pour of white was hidden).
+
 ## DEBUG flags (Lab)
-- `-colorMixerDemo pour|bucket|mix|stroke|score|perfect|reveal|final` (+ `-colorMixerFreeze YES` to hold the key frame,
+- `-colorMixerDemo pour|bucket|mix|stroke|score|perfect|low|reset|reveal|final` (+ `-colorMixerFreeze YES` to hold the key frame,
   or `-colorMixerFreezeAt T` seconds after launch-layout): pour = yellow pouring at full flow over red/blue; bucket =
   five paints as rings; mix / stroke / score = a decent mix of the round's target (stir / brush mid-stroke / final
-  score); perfect = the exact recipe -> 100 + confetti; reveal = the friend's bot round (then the YOUR TURN beat:
+  score); perfect = the exact recipe -> 100 + confetti; low = a clearly wrong mix (< 70); reset = Reset then an
+  immediate pour (the new paint must stay); reveal = the friend's bot round (then the YOUR TURN beat:
   `-colorMixerFreezeAt 3.75`); final = bots finish -> table. Demos set the stage state directly (the Lab HUD keeps the
   real step-0 match). Freeze = `world.speed = 0` + the update loop stops.
+- Add `-seed c0ffee` for the same match on every launch (comparable shots).
 - Examples: `tools/run_lab.sh -game color-mixer -colorMixerDemo perfect -colorMixerFreeze YES`,
   `... -labFrame 375x667 -labTopInset 70`, `... -themeMode daylight`, `-auto YES` (full bot match incl. stir/brush).
 

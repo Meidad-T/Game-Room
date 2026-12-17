@@ -701,7 +701,8 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
     private func potIndex(at p: CGPoint) -> Int? {
         guard controls.alpha > 0.5 else { return nil }
         for (i, home) in potHome.enumerated() {
-            let r = CGRect(x: home.x - potSize.width / 2 - 6, y: home.y - 26, width: potSize.width + 12, height: potSize.height + 40)
+            // Down to the ml label, but not into the Reset / MIX row (a tap on a button's top edge must not pour).
+            let r = CGRect(x: home.x - potSize.width / 2 - 6, y: home.y - 21, width: potSize.width + 12, height: potSize.height + 35)
             if r.contains(p) { return i }
         }
         return nil
