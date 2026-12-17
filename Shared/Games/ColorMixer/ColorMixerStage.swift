@@ -41,6 +41,9 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
     private let banner = SKSpriteNode()
     private let bannerLabel = SKLabelNode()
     private let hint = SKLabelNode()
+    /// Under the score ring when both players have played the round: "ROUND 1 · You 96 · Alex 88" (tall screens).
+    private let summary = SKLabelNode()
+    private var summaryFits = false
     private let brush = SKNode()
     private let brushBody = SKSpriteNode()
     private let brushTip = SKSpriteNode()
@@ -93,6 +96,10 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         hint.verticalAlignmentMode = .center
         hint.zPosition = 7
         world.addChild(hint)
+        summary.verticalAlignmentMode = .center
+        summary.zPosition = 6
+        summary.alpha = 0
+        world.addChild(summary)
         table.zPosition = 20
         world.addChild(table)
         brush.zPosition = 25
@@ -224,6 +231,9 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         bannerMaxWidth = min(w - 40, 300)
         banner.alpha = 0
         hint.position = CGPoint(x: area.midX, y: cardBottom - 15)
+        summary.position = CGPoint(x: area.midX, y: ringCenter.y - ringRadius - 34)
+        summaryFits = summary.position.y - 12 > area.minY + Self.panelZone
+        summary.alpha = 0
 
         let bl = min(max(cw * 0.3, 64), 92).rounded()
         brushBody.texture = ColorMixerArt.brush(length: bl)
@@ -389,6 +399,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
             if let t = R.target(s, round: 0, seat: seat) { card.setTarget(t, caption: "Target", animated: false) }
             card.clearMix(caption: "Your mix")
             ring.alpha = 0
+            summary.alpha = 0
             bucket.removeAllActions()
             bucket.empty(animated: false)
             bucket.alpha = 1
@@ -407,6 +418,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         ring.alpha = 1
         ring.setScale(1)
         ring.set(sc, final: sc, caption: ringCaption(seat, round), showVerdict: true)
+        showRoundSummary(s, round: round, animated: false)
         banner.alpha = 0
     }
 
@@ -424,6 +436,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         card.setTarget(target, caption: "Target", animated: animated)
         card.clearMix(caption: "Your mix")
         banner.alpha = 0
+        hideRoundSummary()
         ring.removeAllActions()
         if animated, ring.alpha > 0 {
             ring.run(.group([.fadeOut(withDuration: 0.25), .scale(to: 0.9, duration: 0.25)]))
@@ -748,8 +761,42 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
             }
         } else {
             mode = .idle
+            if after.step > 0 { showRoundSummary(after, round: R.roundFor(step: after.step - 1), animated: true) }
             callPending()
         }
+    }
+
+    private func showRoundSummary(_ s: R.State, round: Int, animated: Bool) {
+        summary.removeAllActions()
+        guard summaryFits, let a = R.score(s, seat: 0, round: round), let b = R.score(s, seat: 1, round: round) else {
+            summary.alpha = 0
+            return
+        }
+        let t = NSMutableAttributedString(string: "ROUND \(round + 1)   ", attributes: [
+            .font: Theme.pro(11, .bold), .kern: 1.4, .foregroundColor: Theme.P.textFaint])
+        for (seat, sc) in [(0, a), (1, b)] {
+            if seat == 1 {
+                t.append(NSAttributedString(string: "   ·   ", attributes: [.font: Theme.pro(14, .medium), .foregroundColor: Theme.P.textFaint]))
+            }
+            t.append(NSAttributedString(string: (seat == localSeat ? "You" : name(seat)) + "  ", attributes: [
+                .font: Theme.pro(14, .semibold), .foregroundColor: color(for: seat)]))
+            let best = sc >= (seat == 0 ? b : a)
+            t.append(NSAttributedString(string: "\(sc)", attributes: [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 15, weight: best ? .bold : .medium),
+                .foregroundColor: best ? Theme.P.text : Theme.P.textDim]))
+        }
+        summary.attributedText = t
+        if animated {
+            summary.alpha = 0
+            summary.run(.sequence([.wait(forDuration: 0.1), .fadeIn(withDuration: 0.3)]))
+        } else {
+            summary.alpha = 1
+        }
+    }
+
+    private func hideRoundSummary() {
+        summary.removeAllActions()
+        if summary.alpha > 0 { summary.run(.fadeOut(withDuration: 0.2)) }
     }
 
     /// My mix: stir -> brush sample -> stroke next to the target -> score count-up -> celebration.
@@ -758,6 +805,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         guard let bucket, let card, let ring else { completion(); return }
         setControls(visible: false, animated: true)
         setHint(nil)
+        hideRoundSummary()
         ring.alpha = 0
         bucket.alpha = 1
         bucket.stir(to: ColorMixerArt.ui(mix), duration: 1.25) { [weak self] in
@@ -782,6 +830,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         bucket.run(.fadeOut(withDuration: 0.2))
         ring.removeAllActions()
         ring.run(.fadeOut(withDuration: 0.2))
+        hideRoundSummary()
         banner.alpha = 0
         swapCard(duration: 0.2) { [weak self] in
             guard let self else { return }
@@ -954,7 +1003,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
             n.removeAllActions()
             if animated { n.run(.fadeOut(withDuration: 0.3)) } else { n.alpha = 0 }
         }
-        fade(card); fade(bucket); fade(ring); fade(banner); fade(hint)
+        fade(card); fade(bucket); fade(ring); fade(banner); fade(hint); fade(summary)
         setControls(visible: false, animated: animated)
         table.removeAllChildren()
         let area = playArea
@@ -1005,7 +1054,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
             table.addChild(edge)
         }
         let left = -cw / 2 + 18
-        let cols: [CGFloat] = [-cw / 2 + cw * 0.5, -cw / 2 + cw * 0.8]
+        let cols: [CGFloat] = [-cw / 2 + cw * 0.47, -cw / 2 + cw * 0.78]
         let colW = cw * 0.28
         var y = ch / 2 - 24
         label("GAME OVER", 12, .bold, dim, x: left, y: y, align: .left, kern: 1.8)
@@ -1047,9 +1096,14 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         table.addChild(rule)
         y -= rh * 0.62
         label("AVERAGE", 12, .bold, dim, x: left, y: y, align: .left, kern: 1.6)
+        // Rounded averages that tie while the sums differ get one decimal, so the winner is visible.
+        let precise = winner != nil && R.average(s, seat: 0) == R.average(s, seat: 1)
         for seat in 0..<R.seats {
             let won = winner == seat
-            label("\(R.average(s, seat: seat) ?? 0)", 26, .heavy, won ? Theme.P.gold : text, x: cols[seat], y: y)
+            let n = max(1, R.roundsPlayed(s, seat: seat)), total = R.total(s, seat: seat)
+            let tenths = (20 * total + n) / (2 * n)
+            let t = precise ? "\(tenths / 10).\(tenths % 10)" : "\(R.average(s, seat: seat) ?? 0)"
+            label(t, 26, .heavy, won ? Theme.P.gold : text, x: cols[seat], y: y)
         }
         if winner == nil { label("DRAW", 10, .bold, dim, x: 0, y: y - 22, kern: 1.4) }
         if animated {
