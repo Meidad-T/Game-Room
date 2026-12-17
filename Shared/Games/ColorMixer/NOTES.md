@@ -2,7 +2,8 @@
 
 Status: v1 playable (science + rules + studio stage + art + tests + Lab demos). `id` "color-mixer", category `.paint`,
 rulesVersion 1, accent lagoon 0x23B5C8, `revealsScoresInBubble: true` (knowing the friend's round score is part of the
-fun), `supportsDaylight`. Shots: `re/shots/color_mixer_*.jpg`.
+fun), `supportsDaylight`. Shots (main checkout): `re/shots/color_mixer_1.jpg` (pour, rings, stir, brush stroke),
+`color_mixer_2.jpg` (score, 100 + confetti, friend reveal + YOUR TURN, final), `color_mixer_3.jpg` (Daylight, iPhone SE).
 
 ## Files
 - `ColorMixerColor.swift`, `ColorMixerPigments.swift`, `ColorMixerScore.swift`, `ColorMixerTargets.swift` — the color
@@ -88,8 +89,12 @@ fun), `supportsDaylight`. Shots: `re/shots/color_mixer_*.jpg`.
   YOUR TURN pill beat (0.85 s) and my round: the card slides out/in, my target paints in left->right, the bucket rises
   empty, pots spring up staggered.
 - Lab autoplay playing MY seat: the bot's paints go in instantly, then the normal stir/brush/score.
+- Round summary (resting screen = card + score ring): once both players have played a round, a line under the ring
+  "ROUND 1   You 96 · Alex 88" (seat colors, better score bold) — only where it fits above `panelZone` (not on SE;
+  the HUD shows the averages and "R1 96 · R2 88" anyway).
 - Last move: after the score, 1.0 s, then the GAME OVER card: rows R1-R3 x players (tiny touching target|mix chip +
-  score; better score bold, 100 gold), AVERAGE (winner gold), the winner's column lane in the seat color + burst; DRAW.
+  score; better score bold, 100 gold), AVERAGE (winner gold; one decimal when the rounded averages tie but the sums
+  don't), the winner's column lane in the seat color + burst; DRAW.
   Kept above `panelZone` + 40.
 - Layout (`layoutStage`): card at the top of `playArea` (height 20% of it, 106-134), pots + buttons at the bottom,
   bucket width = min(66% width, 270, free height / 1.22) standing behind the pots; the can sits under the card; score ring
