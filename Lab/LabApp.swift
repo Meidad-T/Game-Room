@@ -34,6 +34,8 @@ import UIKit
 ///   -labLive bots       LIVE games: every other seat is a bot "device" (own store, ~0.3–0.7 s network delay, 0.8–1.8 s
 ///                       thinking) so the live UI can be watched; -labIdle K makes bot K (1 = first bot) never act
 ///                       (watch timer rings, claims, "ran out of time", removal after 3 timeouts)
+///   -labSendFails YES   LIVE games: every auto-send "fails" (Messages staged it): the lobby / game show "Tap Send"
+///   -uiLiveDiagnostics YES  LIVE games: open the hidden delivery diagnostics panel (normally: triple-tap the top) — DEBUG
 ///   -uiRivalry YES      records preview — DEBUG. With -uiDrawer: the drawer header with a 1:1 record + face
 ///                       (`group` = a group chat, `new` = known friend, no games yet, `long` = a long name). With
 ///                       -game: Player 1 starts with a 5–3-ish history vs Player 2 (result card eyebrow, pre-filled seat)
@@ -83,6 +85,7 @@ struct LabFlags {
     var labLobby: Int? { d.object(forKey: "labLobby") == nil ? nil : d.integer(forKey: "labLobby") }
     var labLiveBots: Bool { d.string(forKey: "labLive")?.lowercased() == "bots" || labLobby != nil }
     var labIdle: Int? { d.object(forKey: "labIdle") == nil ? nil : d.integer(forKey: "labIdle") }
+    var labSendFails: Bool { d.bool(forKey: "labSendFails") }
 }
 
 final class LabRootViewController: UIViewController, MatchTransport {
@@ -295,7 +298,8 @@ final class LabRootViewController: UIViewController, MatchTransport {
     /// another seat must act now (multi-move turns stay with the same player).
     func deliverNow(_ turn: OutgoingTurn, completion: @escaping (Bool) -> Void) {
         guard let game = GameCatalog.game(id: turn.gameID), game.isLive else { deliver(turn); completion(true); return }
-        completion(true)
+        LiveDiagnostics.shared.note("send \(LiveDiagnostics.describe(turn.url)) \(flags.labSendFails ? "FAILED → staged (lab)" : "ok")")
+        completion(!flags.labSendFails)
         store.confirmSent(turn.url)
         print("GAMEROOM-LIVE: game=\(turn.gameID) moves=\(turn.moveCount) lobby=\(turn.isLobby) finished=\(turn.isFinished) urlLength=\(turn.url.absoluteString.count)")
         if let net = liveNet { net.hostSent(turn.url); return }

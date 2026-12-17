@@ -67,6 +67,7 @@ final class LiveHostViewController: UIViewController, LiveReceiving, UIGestureRe
             showLobby(lobby)
             pendingSend = LiveLobbyFlow.turn(lobby, descriptor: descriptor, transport: transport, iconDrawer: icon)
         case .open(let url):
+            markFed(url)   // the bubble that opened us (often still the selected message the poll looks at)
             switch LiveLobby.kind(of: url) {
             case .lobby(let id)?:
                 if let chain = store.liveChainURL(match: id) { showGame(.open(chain)) }
@@ -87,6 +88,9 @@ final class LiveHostViewController: UIViewController, LiveReceiving, UIGestureRe
         if let t = pendingSend { pendingSend = nil; send(t) }
         startPolling()
         refreshLive()
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "uiLiveDiagnostics"), !isShowingDiagnostics { toggleDiagnostics() }   // Lab review flag
+        #endif
     }
 
     override func viewDidDisappear(_ animated: Bool) {

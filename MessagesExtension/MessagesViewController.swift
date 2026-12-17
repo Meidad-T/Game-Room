@@ -133,9 +133,9 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
     }
 
     /// LIVE: a message from another instance of this extension arrived while we're open in this chat. If it belongs
-    /// to the lobby / match on screen, the host integrates it (docs/specs/LIVE_PLAY.md §4); otherwise nothing.
-    /// Packets that aren't for the screen are KEPT (lobby union / match inbox in the store) so the screen picks them up
-    /// when it opens or polls; every arrival is noted in the hidden live diagnostics.
+    /// to the lobby / match on screen, the host integrates it (docs/specs/LIVE_PLAY.md §4). Otherwise it is KEPT
+    /// (lobby union / match inbox in the store) so that screen picks it up when it opens or polls — this may also be a
+    /// transcript instance or a moment before the screen is up. Every arrival is noted in the hidden live diagnostics.
     override func didReceive(_ message: MSMessage, conversation: MSConversation) {
         super.didReceive(message, conversation: conversation)
         flowLog("didReceive", message, conversation)
