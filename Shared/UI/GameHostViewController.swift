@@ -3,7 +3,7 @@ import SpriteKit
 
 /// The full-screen game screen, shared by every game: SpriteKit stage + HUD + replay banner + panels.
 /// Owns the turn flow so games never deal with messages, sending, replays or results.
-final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceiving {
+final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceiving, LiveSendHinting {
     typealias R = P.Rules
 
     /// Owner token of the Dusk scene override (games without a Daylight look). Cleared when this host goes away.
@@ -606,6 +606,9 @@ final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceivi
             self.animateSteps(Array(steps.dropFirst()), isReplay: isReplay, completion: completion)
         }
     }
+
+    /// The container's own live packet (the start) could only be staged: the same "Tap Send" chip as my moves.
+    func setSendHint(_ visible: Bool) { setChip(sendChip, visible: visible) }
 
     /// A packet for this match from another device (Messages `didReceive`, Lab bots).
     func receiveLive(_ url: URL) {

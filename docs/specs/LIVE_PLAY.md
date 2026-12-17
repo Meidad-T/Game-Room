@@ -92,6 +92,24 @@ live receive, per-entry timestamps, timeout claims, fork choice. Kicking idle pl
   - Opening a bubble uses the same integration against the stored chain (MatchStore keeps the latest accepted packet
     URL per live match), so a shorter WINNING fork is accepted even if it has fewer moves (live games replace the
     `known`-count stale guard with this rule; classic games keep the old guard unchanged).
+- **Delivery robustness** (owner's real-device report: a friend's Ready only showed after reopening the game).
+  `didReceive` only fires while our extension is active in that chat and can't be watched in the simulator, so:
+  - every arrival is routed by `LiveInbox.route` (Shared/Engine/LiveDelivery.swift): the match on screen →
+    `receiveLive`; anything else is KEPT — lobby packets merge into the store's union, chains become the match's
+    unverified inbox candidate (`MatchStore.liveInboxURL`) — so a packet that lands before the screen is up, while
+    another match shows, or in another extension instance (transcript bubble) is not lost;
+  - while a live lobby / match is on screen `LiveHostViewController` polls every 2 s (main run loop, common modes,
+    stopped when it disappears) and on appear / `didBecomeActive` / same-chat re-activation (`refreshLive`): the
+    store's lobby union, the inbox candidate, and `MatchTransport.observedLivePackets` (Messages: the selected message,
+    which Messages may refresh when the session's bubble updates). Each URL is integrated once; the lobby's `update`
+    is a no-op when nothing changed, so polling is cheap and silent;
+  - a re-activation in the same chat (e.g. back from another app) keeps the live screen and catches up instead of
+    showing the picker; a message without a known session reuses the selected bubble's session (no second bubble);
+  - Join shows my Ready at once; if `send` fails (staged with `insert`) the lobby shows the same "Tap Send to share"
+    chip as the game (also for the host's own lobby / start), so nobody waits for a packet that never left;
+  - hidden on-device diagnostics: triple-tap the top of a live lobby / match → a glass panel with the last 12 events
+    (didReceive: kind, match, session tag, → screen / kept / dropped + why; poll hits; send ok / FAILED + error code;
+    re-activation). In memory only, harmless in release. Lab: `-uiLiveDiagnostics YES`, `-labSendFails YES`.
 - The stage gets live hooks: `liveTurnChanged(seat: Seat?, deadline: Date?)` (draw your own timer ring),
   `liveToast(_ text: String)` (optional), and the session exposes `canClaim(now:)` so the stage can show "Dana ran out
   of time — your turn".

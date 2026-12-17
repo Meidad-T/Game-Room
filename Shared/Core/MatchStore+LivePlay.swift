@@ -37,4 +37,17 @@ extension MatchStore {
 
     /// True once this device knows a started chain for `match` (lobby packets for it are ignored from then on).
     public func hasLiveChain(match: String) -> Bool { defaults.string(forKey: prefix + "chain." + match) != nil }
+
+    /// The newest live packet of `match` that arrived while it wasn't on screen (Messages `didReceive` for another
+    /// screen, or before the screen was up). UNVERIFIED: only a candidate the live screen integrates (verifies, fork
+    /// choice) when it opens or polls — never trusted on its own.
+    public func liveInboxURL(match: String) -> URL? {
+        defaults.string(forKey: prefix + "inbox." + match).flatMap(URL.init(string:))
+    }
+
+    /// Keeps `url` as the inbox candidate of `match` (the newest arrival wins; integration sorts out older chains).
+    public func saveLiveInbox(match: String, url: URL) {
+        defaults.set(url.absoluteString, forKey: prefix + "inbox." + match)
+        touch(match)
+    }
 }
