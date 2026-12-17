@@ -73,7 +73,7 @@ enum MathQuizArt {
         let tex = GameArt.texture("mq-tok-\(t)-\(Int(size))", size: sz) { ctx, r in
             UIGraphicsPushContext(ctx)
             let o = CGPoint(x: pad, y: pad)
-            NSAttributedString(string: t, attributes: [.font: f, .foregroundColor: UIColor(white: 0.42, alpha: 0.55)])
+            NSAttributedString(string: t, attributes: [.font: f, .foregroundColor: Theme.pick(UIColor(white: 0.42, alpha: 0.55), UIColor(white: 0.62, alpha: 0.4))])
                 .draw(at: CGPoint(x: o.x, y: o.y + drop))
             attr.draw(at: o)
             UIGraphicsPopContext()

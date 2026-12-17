@@ -75,6 +75,8 @@ final class MathQuizStage: GameStage<MathQuizRules> {
     private var counting = false
     private var justRevealed = false
     private var clockFrozen = false
+    /// The round card being animated by `animate` (its completion is still due).
+    private var pendingCard: (R.State, Seat, Int)?
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
     #if DEBUG
     private var demoNoStore = false
@@ -187,6 +189,8 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         case .feedback, .done:
             if qs.indices.contains(qIndex) { makeTokens(qs[qIndex], answered: true, size: tokenSize(qs[qIndex]), color: MathQuizArt.right) }
         case .interrupted: showInterruptedCard()
+        case .card:
+            if let p = pendingCard { showRoundCard(p.0, seat: p.1, round: p.2, animated: false, reveal: false) } else { show(s) }
         default: show(s)
         }
     }
@@ -196,7 +200,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         glyphLayer.removeAllChildren()
         glyphTints = []
         let spots: [(CGFloat, CGFloat, CGFloat, Int)] = [
-            (0.09, 0.88, 34, 2), (0.9, 0.82, 44, 0), (0.16, 0.6, 26, 3), (0.86, 0.55, 30, 1), (0.07, 0.33, 42, 0),
+            (0.09, 0.9, 34, 2), (0.93, 0.68, 40, 0), (0.16, 0.6, 26, 3), (0.86, 0.55, 30, 1), (0.07, 0.33, 42, 0),
             (0.92, 0.3, 28, 3), (0.5, 0.97, 22, 1), (0.28, 0.08, 30, 2), (0.74, 0.1, 38, 1), (0.6, 0.72, 18, 0),
         ]
         let roles: [Role] = [.first, .op, .second, .third, .equals]
@@ -207,7 +211,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
             let tint = MathQuizArt.color(roles[i % roles.count])
             g.color = tint
             g.colorBlendFactor = 1
-            g.alpha = Theme.isDay ? 0.32 : 0.2
+            g.alpha = Theme.isDay ? 0.28 : 0.2
             g.position = CGPoint(x: size.width * sp.0, y: size.height * sp.1)
             g.zRotation = CGFloat(i % 3) * 0.2 - 0.2
             glyphLayer.addChild(g)
@@ -992,6 +996,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
                            align: SKLabelHorizontalAlignmentMode = .center, parent: SKNode? = nil) -> SKLabelNode {
         let l = MathQuizArt.label(attr, align: align)
         l.position = CGPoint(x: x, y: y)
+        l.zPosition = 2
         (parent ?? cardNode).addChild(l)
         return l
     }
@@ -1017,6 +1022,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         var rows: [SKNode] = []
         for i in 0..<R.questionsPerRound {
             let row = SKNode()
+            row.zPosition = 1
             row.position = CGPoint(x: 0, y: top - 52 - rh * (CGFloat(i) + 0.5))
             cardNode.addChild(row)
             rows.append(row)
@@ -1026,6 +1032,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
             dot.color = clean ? MathQuizArt.right : MathQuizArt.wrong
             dot.colorBlendFactor = 1
             dot.position = CGPoint(x: left + 30, y: 0)
+            dot.zPosition = 1
             row.addChild(dot)
             _ = cardLabel(MathQuizArt.text("\(i + 1)", 11, .heavy, color: .white), x: left + 30, y: 0, parent: row)
             let q = questions[i]
@@ -1044,6 +1051,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         let line = SKSpriteNode(color: Theme.pick(UIColor(white: 1, alpha: 0.12), UIColor(white: 0, alpha: 0.08)),
                                 size: CGSize(width: cw - 36, height: 1))
         line.position = CGPoint(x: 0, y: -ch / 2 + 64)
+        line.zPosition = 1
         cardNode.addChild(line)
         _ = cardLabel(MathQuizArt.text("ROUND TIME", 11, .bold, color: dim, kern: 1.6, rounded: false), x: left + 20, y: fy + 10, align: .left)
         let other = 1 - seat
@@ -1078,8 +1086,14 @@ final class MathQuizStage: GameStage<MathQuizRules> {
                 if let total { self?.pulse(total, to: 1.12) }
                 self?.haptic(.medium)
             },
-            .wait(forDuration: reveal ? 0.55 : 0.5),
-        ])) { completion?() }
+        ]))
+        // The completion runs on the scene (a relayout may rebuild the card; `animate` must still complete).
+        pendingCard = (s, seat, round)
+        removeAction(forKey: "cardDone")
+        run(.sequence([.wait(forDuration: countAt + 0.45 + (reveal ? 0.55 : 0.5)), .run { [weak self] in
+            self?.pendingCard = nil
+            completion?()
+        }]), withKey: "cardDone")
     }
 
     // MARK: Interrupted round
@@ -1114,6 +1128,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         }
         let w = MathQuizArt.token("ROUND INTERRUPTED", size: min(30, (cw - 40) / 9.6))
         w.color = MathQuizArt.wrong
+        w.zPosition = 2
         w.position = CGPoint(x: 0, y: 40)
         cardNode.addChild(w)
         _ = cardLabel(MathQuizArt.text("Started, then closed: no fresh round.", 15, .semibold, color: Theme.P.text, rounded: false), x: 0, y: -4)
@@ -1150,15 +1165,16 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         let text = Theme.P.text, dim = Theme.P.textDim
         let totals = [R.total(s, seat: 0), R.total(s, seat: 1)]
         let winner: Seat? = totals[0] == totals[1] ? nil : (totals[0] < totals[1] ? 0 : 1)
-        let cols: [CGFloat] = [cw * 0.1, cw * 0.34]
+        let cols: [CGFloat] = [cw * 0.06, cw * 0.33]
         _ = cardLabel(MathQuizArt.text("GAME OVER", 13, .heavy, color: MathQuizArt.amber, kern: 2, rounded: false), x: 0, y: top - 26)
         let rowY = { (i: Int) -> CGFloat in top - 48 - rh * (CGFloat(i) + 0.5) }
         if let w = winner {
-            let hl = SKSpriteNode(texture: MathQuizArt.roundedRect(CGSize(width: cw * 0.23, height: rh * 4 - 6), radius: 16))
-            hl.size = CGSize(width: cw * 0.23, height: rh * 4 - 6)
+            let hl = SKSpriteNode(texture: MathQuizArt.roundedRect(CGSize(width: cw * 0.26, height: rh * 4 - 6), radius: 16))
+            hl.size = CGSize(width: cw * 0.26, height: rh * 4 - 6)
             hl.color = color(for: w)
             hl.colorBlendFactor = 1
             hl.alpha = Theme.isDay ? 0.16 : 0.2
+            hl.zPosition = 1
             hl.position = CGPoint(x: cols[w], y: (rowY(0) + rowY(3)) / 2)
             cardNode.addChild(hl)
         }
@@ -1281,6 +1297,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
                 self.clearPlay()
                 self.shownState = s
                 self.mode = .card
+                self.updateHint()
                 self.showRoundCard(s, seat: R.seatFor(step: s0.step), round: 0, animated: true, reveal: false)
             case "reveal":
                 let friend = 1 - me
