@@ -200,19 +200,52 @@ final class ColorMixerBucketNode: SKNode {
 
     private func newPuddle(_ p: ColorMixerPigment) {
         puddleSeed &+= 0x9E37
-        let n = SKShapeNode(path: ColorMixerArt.blobPath(radius: 100, seed: puddleSeed, wobble: puddles.isEmpty ? 0.02 : 0.07))
-        n.fillColor = ColorMixerArt.ui(p)
-        n.strokeColor = .clear
+        let color = ColorMixerArt.ui(p)
+        let first = puddles.isEmpty
+        let n = SKShapeNode(path: ColorMixerArt.blobPath(radius: 100, seed: puddleSeed, wobble: first ? 0.02 : 0.11))
+        n.fillColor = color
+        n.strokeColor = first ? .clear : (p == .black ? UIColor(white: 1, alpha: 0.12) : color.shade(-0.22).withAlphaComponent(0.45))
+        n.lineWidth = 2.5
         n.zPosition = CGFloat(puddles.count + 1) * 0.1
         n.setScale(0.001)
         // Pours land near the impact point (back-center), with a little scatter.
         let ip = paintPoint(impactPoint)
         let rot = swirl.zRotation
-        let scatter = CGPoint(x: CGFloat.random(in: -10...10), y: CGFloat.random(in: -8...6))
-        let q = CGPoint(x: (ip.x + scatter.x) * 0.55, y: (ip.y + scatter.y) * 0.55)
+        let scatter = CGPoint(x: CGFloat.random(in: -26...26), y: CGFloat.random(in: -20...14))
+        let q = CGPoint(x: (ip.x + scatter.x) * 0.5, y: (ip.y + scatter.y) * 0.5)
         // Into swirl space (it rotates slowly).
         n.position = CGPoint(x: q.x * cos(-rot) - q.y * sin(-rot), y: q.x * sin(-rot) + q.y * cos(-rot))
         n.zRotation = CGFloat.random(in: 0...6.28)
+        if !first {
+            // Marbling: thin tendrils of this paint curling into the older rings, and a few "cells" of the paint
+            // underneath showing through (children scale with the puddle).
+            for _ in 0..<2 {
+                let path = CGMutablePath()
+                let a0 = CGFloat.random(in: 0...6.28), r0 = CGFloat.random(in: 98...106), len = CGFloat.random(in: 0.9...1.6)
+                for k in 0...16 {
+                    let t = CGFloat(k) / 16
+                    let a = a0 + len * t, r = r0 + 22 * t
+                    let pt = CGPoint(x: cos(a) * r, y: sin(a) * r)
+                    if k == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+                }
+                let tendril = SKShapeNode(path: path)
+                tendril.strokeColor = color
+                tendril.lineWidth = CGFloat.random(in: 3.5...6)
+                tendril.lineCap = .round
+                n.addChild(tendril)
+            }
+            if let prev = puddles.last?.pigment {
+                for _ in 0..<Int.random(in: 1...3) {
+                    let r = CGFloat.random(in: 5...10)
+                    let cell = SKShapeNode(circleOfRadius: r)
+                    cell.fillColor = ColorMixerArt.ui(prev)
+                    cell.strokeColor = .clear
+                    let a = CGFloat.random(in: 0...6.28), d = CGFloat.random(in: 35...78)
+                    cell.position = CGPoint(x: cos(a) * d, y: sin(a) * d)
+                    n.addChild(cell)
+                }
+            }
+        }
         swirl.addChild(n)
         puddles.append(Puddle(pigment: p, ml: 0, node: n))
         if puddles.count > 28 {
@@ -538,8 +571,9 @@ final class ColorMixerBucketNode: SKNode {
         let exit = SKAction.group([.moveBy(x: g.w * 0.3, y: g.w * 0.5, duration: 0.3), .fadeOut(withDuration: 0.3),
                                    .rotate(toAngle: -0.6, duration: 0.3)])
         mixed.run(.wait(forDuration: duration + 0.35), withKey: "stir")
+        // The brush may start while the stick lifts out.
         stick.run(.sequence([enter, .run { [weak self] in self?.stickCoat.alpha = 0.5 }, stirAction,
-                             .run { [weak self] in self?.finishStir(mix) }, exit])) { completion() }
+                             .run { [weak self] in self?.finishStir(mix); completion() }, exit]))
     }
 
     private func finishStir(_ mix: UIColor) {

@@ -51,6 +51,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
     private var bucketHome = CGPoint.zero
     private var ringCenter = CGPoint.zero
     private var ringRadius: CGFloat = 60
+    private var bannerMaxWidth: CGFloat = 260
 
     /// The round being poured (my turn), its millilitres per paint, the press in progress.
     private var liveStep: Int?
@@ -115,10 +116,11 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
     override func layoutStage() {
         let area = playArea
         guard area.width > 40, area.height > 220 else { return }
+        if pouring != nil { endPour() }                 // the bucket is rebuilt below
         cancelTimeline()
         let w = area.width
-        let top = area.maxY - 4
-        let bannerH: CGFloat = 24
+        // The HUD's status line already says "Round 1 of 3": the banner is only a transient pop ("YOUR TURN").
+        let top = area.maxY - 10
         let cw = min(w - 32, 360).rounded()
         let ch = min(max(area.height * 0.2, 106), 134).rounded()
         let spacing = min((w - 16) / 5, 80)
@@ -129,18 +131,19 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         let btnY = area.minY + 10 + btnH / 2
         let mlY = btnY + btnH / 2 + 14
         let potY = mlY + 11 + potH / 2
-        let bannerY = top - bannerH / 2
-        cardCenter = CGPoint(x: area.midX, y: bannerY - bannerH / 2 - 8 - ch / 2)
+        cardCenter = CGPoint(x: area.midX, y: top - ch / 2)
         let cardBottom = cardCenter.y - ch / 2
         let potTop = potY + potH / 2
         let avail = cardBottom - potTop - 4
-        let bw = max(110, min(w * 0.6, 250, avail / 1.22).rounded())
+        let bw = max(110, min(w * 0.66, 270, avail / 1.22).rounded())
         let g = ColorMixerArt.Bucket(w: bw)
         let base = potTop - 2
         let rimY = base + g.bodyH + g.bottomRY
         bucketHome = CGPoint(x: area.midX + bw * 0.04, y: rimY)
         ringRadius = max(44, min(bw * 0.34, 74, rimY - g.bodyH * 0.3 - (area.minY + Self.panelZone) - 22))
-        ringCenter = CGPoint(x: area.midX, y: max(rimY - g.bodyH * 0.3, area.minY + Self.panelZone + ringRadius + 20))
+        // The score ring sits right under the card (the bucket fades away after the mix), above the Send panel.
+        ringCenter = CGPoint(x: area.midX, y: max(area.minY + Self.panelZone + ringRadius + 20,
+                                                  cardBottom - 54 - ringRadius))
 
         background.texture = ColorMixerArt.studio(size: size, tableY: base + g.bodyH * 0.55,
                                                   pool: CGPoint(x: area.midX, y: base + g.bodyH * 0.2))
@@ -159,7 +162,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         let b = ColorMixerBucketNode(width: bw)
         b.position = bucketHome
         b.zPosition = 2
-        b.canLift = max(bw * 0.2, min(bw * 0.5, cardBottom - rimY - b.canWidth * 0.75 - 4))
+        b.canLift = max(bw * 0.2, min(bw * 0.5, cardBottom - rimY - b.canWidth * 0.62 - 14))
         world.addChild(b)
         bucket = b
 
@@ -217,7 +220,9 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         mixLabel.attributedText = NSAttributedString(string: "MIX", attributes: [
             .font: Theme.pro(18, .bold), .kern: 2.4, .foregroundColor: Theme.P.onPrimary])
 
-        banner.position = CGPoint(x: area.midX, y: bannerY)
+        banner.position = CGPoint(x: area.midX, y: cardBottom - 25)
+        bannerMaxWidth = min(w - 40, 300)
+        banner.alpha = 0
         hint.position = CGPoint(x: area.midX, y: cardBottom - 15)
 
         let bl = min(max(cw * 0.3, 64), 92).rounded()
@@ -332,20 +337,30 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         seat == localSeat ? "Your" : "\(name(seat))'s"
     }
 
-    private func setBanner(_ text: String, color: UIColor? = nil, pop: Bool = false) {
+    /// A transient pill over the card ("YOUR TURN · ROUND 2 OF 3"); the HUD status line shows the round otherwise.
+    private func setBanner(_ text: String, pop: Bool = false) {
+        bannerLabel.setScale(1)
         bannerLabel.attributedText = NSAttributedString(string: text, attributes: [
-            .font: Theme.pro(11, .bold), .kern: 1.6, .foregroundColor: color ?? Theme.P.textDim])
-        let w = max(110, bannerLabel.frame.width + 30)
-        banner.texture = ColorMixerArt.pill(size: CGSize(width: w.rounded(), height: 24),
-                                            fill: Theme.P.card.withAlphaComponent(Theme.isDay ? 0.82 : 0.6),
-                                            edge: Theme.P.cardEdge, key: "banner")
-        banner.size = CGSize(width: w.rounded(), height: 24)
+            .font: Theme.pro(12, .bold), .kern: 1.6, .foregroundColor: UIColor.white])
+        let maxW = bannerMaxWidth
+        if bannerLabel.frame.width + 36 > maxW { bannerLabel.setScale((maxW - 36) / max(1, bannerLabel.frame.width)) }
+        let w = min(maxW, max(120, bannerLabel.frame.width + 40)).rounded()
+        banner.texture = ColorMixerArt.pill(size: CGSize(width: w, height: 30), fill: ColorMixerArt.paperInk.withAlphaComponent(0.92),
+                                            edge: nil, key: "banner")
+        banner.size = CGSize(width: w, height: 30)
+        banner.removeAllActions()
         banner.alpha = 1
+        banner.setScale(1)
         if pop, !reduceMotion {
-            banner.removeAllActions()
-            banner.setScale(0.85)
-            banner.run(Motion.springScale(to: 1, duration: 0.45, damping: 0.55))
+            banner.setScale(0.7)
+            banner.alpha = 0
+            banner.run(.group([.fadeIn(withDuration: 0.15), Motion.springScale(to: 1, duration: 0.45, damping: 0.55)]))
         }
+    }
+
+    private func hideBanner() {
+        guard banner.alpha > 0 else { return }
+        banner.run(.group([.fadeOut(withDuration: 0.2), .scale(to: 0.9, duration: 0.2)]))
     }
 
     private func setHint(_ text: String?) {
@@ -378,7 +393,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
             bucket.empty(animated: false)
             bucket.alpha = 1
             bucket.position = bucketHome
-            setBanner(roundBanner(0))
+            banner.alpha = 0
             return
         }
         let last = s.step - 1, seat = R.seatFor(step: last), round = R.roundFor(step: last)
@@ -392,7 +407,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         ring.alpha = 1
         ring.setScale(1)
         ring.set(sc, final: sc, caption: ringCaption(seat, round), showVerdict: true)
-        setBanner(roundBanner(round))
+        banner.alpha = 0
     }
 
     private func ringCaption(_ seat: Seat, _ round: Int) -> String {
@@ -408,7 +423,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         card.alpha = 1
         card.setTarget(target, caption: "Target", animated: animated)
         card.clearMix(caption: "Your mix")
-        setBanner(roundBanner(round))
+        banner.alpha = 0
         ring.removeAllActions()
         if animated, ring.alpha > 0 {
             ring.run(.group([.fadeOut(withDuration: 0.25), .scale(to: 0.9, duration: 0.25)]))
@@ -428,6 +443,28 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         setControls(visible: true, animated: animated)
         updateControls()
         setHint(totalMl == 0 ? "Hold a paint to pour · tap for a drop" : "Mix when the ratio feels right")
+        if totalMl == 0 { invitePots() }
+    }
+
+    /// While the bucket is empty the pots do a small wave every few seconds ("press me").
+    private func invitePots() {
+        stopInvite()
+        guard !reduceMotion else { return }
+        for (i, pot) in pots.enumerated() {
+            let hop = SKAction.moveBy(x: 0, y: 6, duration: 0.16)
+            hop.timingMode = .easeOut
+            let land = SKAction.moveBy(x: 0, y: -6, duration: 0.3)
+            land.timingMode = .easeIn
+            pot.run(.sequence([.wait(forDuration: 1.4 + 0.07 * Double(i)),
+                               .repeatForever(.sequence([hop, land, .wait(forDuration: 3.2)]))]), withKey: "invite")
+        }
+    }
+
+    private func stopInvite() {
+        for (i, pot) in pots.enumerated() where pot.action(forKey: "invite") != nil {
+            pot.removeAction(forKey: "invite")
+            pot.position = potHome[i]
+        }
     }
 
     private func setControls(visible: Bool, animated: Bool) {
@@ -498,6 +535,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         let go: () -> Void = { [weak self] in
             guard let self, self.mode == .intro, self.liveStep == s.step, let card = self.card else { return }
             self.mode = .play
+            self.hideBanner()
             if card.alpha > 0.5, s.step > 0 {
                 self.swapCard(duration: 0.24) { [weak self] in self?.showPlay(s, animated: true) }
             } else {
@@ -506,7 +544,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         }
         if justRevealed {
             justRevealed = false
-            setBanner("YOUR TURN · \(roundBanner(R.roundFor(step: s.step)))", color: Theme.P.text, pop: true)
+            setBanner("YOUR TURN · \(roundBanner(R.roundFor(step: s.step)))", pop: true)
             haptic(.light)
             after(0.85, go)
         } else {
@@ -545,6 +583,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
             hapticNotify(.warning)
             return
         }
+        stopInvite()
         pouring = i
         pourTouch = touch
         pourTime = 0
@@ -591,6 +630,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         haptic(.medium)
         press(resetButton)
         setHint("Hold a paint to pour · tap for a drop")
+        invitePots()
     }
 
     private func press(_ b: SKSpriteNode) {
@@ -742,17 +782,17 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         bucket.run(.fadeOut(withDuration: 0.2))
         ring.removeAllActions()
         ring.run(.fadeOut(withDuration: 0.2))
-        setBanner(roundBanner(round))
+        banner.alpha = 0
         swapCard(duration: 0.2) { [weak self] in
             guard let self else { return }
             card.setTarget(target, caption: seat == self.localSeat ? "Target" : "\(self.possessive(seat)) target", animated: false)
             card.clearMix(caption: "\(self.possessive(seat)) mix", placeholderText: "")
         }
-        after(0.5) { [weak self] in
+        after(0.4) { [weak self] in
             guard let self else { return }
             self.brushSample(mix, card: card, dip: false) { [weak self] in
-                self?.countScore(score, caption: self?.ringCaption(seat, round) ?? "", duration: 0.9, full: false) { [weak self] in
-                    self?.after(0.3, completion)
+                self?.countScore(score, caption: self?.ringCaption(seat, round) ?? "", duration: 0.85, full: false) { [weak self] in
+                    self?.after(0.25, completion)
                 }
             }
         }
@@ -800,7 +840,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
             fly.timingMode = .easeOut
             steps = [.fadeIn(withDuration: 0.08), .group([fly, .rotate(toAngle: -0.75, duration: 0.22)])]
         }
-        let sweepD: TimeInterval = dip ? 0.72 : 0.5
+        let sweepD: TimeInterval = dip ? 0.72 : 0.45
         let sweep = SKAction.customAction(withDuration: sweepD) { [weak self, weak card] node, el in
             guard let self, let card else { return }
             let t = CGFloat(el / sweepD)
@@ -1067,10 +1107,11 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         let d = UserDefaults.standard
         let freezeAt: Double? = d.object(forKey: "colorMixerFreezeAt") != nil ? d.double(forKey: "colorMixerFreezeAt")
             : (d.bool(forKey: "colorMixerFreeze") ? [
-                "pour": 1.6, "bucket": 1.2, "mix": 1.15, "stroke": 2.75, "score": 6.2, "perfect": 5.6,
-                "reveal": 2.6, "final": 1.6,
+                "pour": 1.6, "bucket": 1.2, "mix": 1.5, "stroke": 3.85, "score": 6.4, "perfect": 6.5,
+                "reveal": 2.9, "final": 1.6,
             ][demo] : nil)
-        after(0.7) { [weak self] in
+        // Scheduled on the scene itself: `clock` is cleared whenever the host shows a state.
+        run(.wait(forDuration: 0.7)) { [weak self] in
             guard let self, let s0 = self.shownState else { return }
             var rng = SeededRandom(seed: s0.seed, stream: 99)
             func advance(_ s: R.State, to step: Int) -> R.State {
@@ -1132,9 +1173,8 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
                 self.showSummary(before)
                 self.shownState = after
                 self.animate(move, by: friend, from: before, to: after, isReplay: true) { [weak self] in
-                    guard let self, freezeAt == nil else { return }
-                    self.mode = .idle
-                    self.enterReady()
+                    self?.mode = .idle
+                    self?.enterReady()                  // -> the "YOUR TURN" beat (-colorMixerFreezeAt 3.5 holds it)
                 }
             case "final":
                 let s = advance(s0, to: R.steps)
@@ -1144,7 +1184,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
                 break
             }
             if let f = freezeAt {
-                self.after(max(0, f - 0.7)) { [weak self] in
+                self.run(.wait(forDuration: max(0, f - 0.7))) { [weak self] in
                     self?.frozen = true
                     self?.world.speed = 0
                 }

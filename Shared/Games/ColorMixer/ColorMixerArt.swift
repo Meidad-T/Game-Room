@@ -696,9 +696,9 @@ enum ColorMixerArt {
     static func drawIcon(_ ctx: CGContext, _ rect: CGRect) {
         GameArt.duskTile(ctx, rect)
         let w = rect.width
-        let g = Bucket(w: w * 0.62)
+        let g = Bucket(w: w * 0.68)
         // Map bucket node coords to the tile: rim center at (midX, 40% height).
-        let o = CGPoint(x: rect.midX, y: rect.minY + w * 0.42)
+        let o = CGPoint(x: rect.midX, y: rect.minY + w * 0.4)
         func P(_ p: CGPoint) -> CGPoint { CGPoint(x: o.x + p.x, y: o.y - p.y) }
         func Ps(_ pts: [CGPoint]) -> [CGPoint] { pts.map(P) }
         let metal = UIColor(hex: 0xA9B3CF), metalDark = UIColor(hex: 0x6C7695)
@@ -746,10 +746,10 @@ enum ColorMixerArt {
         ctx.clip()
         ctx.setFillColor(ui(.blue).cgColor)
         ctx.fill(inner)
-        let c = CGPoint(x: inner.midX - inner.width * 0.06, y: inner.midY - inner.height * 0.02)
-        for (k, p) in [(0.72, ColorMixerPigment.white), (0.6, .yellow), (0.36, .red)] as [(CGFloat, ColorMixerPigment)] {
+        let c = CGPoint(x: inner.midX - inner.width * 0.08, y: inner.midY + inner.height * 0.06)
+        for (k, p) in [(0.74, ColorMixerPigment.white), (0.58, .yellow), (0.34, .red)] as [(CGFloat, ColorMixerPigment)] {
             let rw = inner.width * k, rh = inner.height * k
-            let dx = (p == .red ? inner.width * 0.07 : 0)
+            let dx = p == .red ? inner.width * 0.1 : (p == .yellow ? inner.width * 0.04 : 0)
             ctx.setFillColor(ui(p).cgColor)
             ctx.fillEllipse(in: CGRect(x: c.x - rw / 2 + dx, y: c.y - rh / 2, width: rw, height: rh))
         }
