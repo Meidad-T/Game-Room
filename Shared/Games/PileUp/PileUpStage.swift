@@ -616,19 +616,23 @@ final class PileUpStage: GameStage<PileUpRules> {
         let sign: CGFloat = s.direction >= 0 ? -1 : 1
         let target = L.trackAngle(s.turn, me: localSeat)
         let hook = s.turn == localSeat ? meHook : seatHook
+        // On MY turn the arrow sweeps down to my side, then fades away (its resting tip would sit under my cards; my
+        // side's glow + "Your turn" say it). On someone else's turn it rests pointing at them.
+        let restAlpha: CGFloat = s.turn == localSeat ? 0 : Self.arrowRestAlpha
         let passedBack = s.log.contains { $0.kind == .skipped || $0.kind == .reversed }
         let newAction = s.actions != shownTurnActions
         let changed = shownTurn != s.turn || (newAction && passedBack)
         if let from = shownTurn, changed, newAction, animated, !reduceMotion {
-            sweepArrow(from: L.trackAngle(from, me: localSeat), to: target, sign: sign, fullLoop: from == s.turn, hook: hook)
+            sweepArrow(from: L.trackAngle(from, me: localSeat), to: target, sign: sign, fullLoop: from == s.turn, hook: hook,
+                       restAlpha: restAlpha)
         } else if shownTurn == nil || changed {
             arrowNode.removeAllActions()
             setArrow(head: target, tail: target - sign * Self.arrowRest, hook: hook)
             if shownTurn == nil && animated && !reduceMotion {
                 arrowNode.alpha = 0
-                arrowNode.run(.fadeAlpha(to: Self.arrowRestAlpha, duration: 0.3))
+                arrowNode.run(.fadeAlpha(to: restAlpha, duration: 0.3))
             } else {
-                arrowNode.alpha = Self.arrowRestAlpha
+                arrowNode.alpha = restAlpha
             }
         }
         shownTurn = s.turn
@@ -653,7 +657,8 @@ final class PileUpStage: GameStage<PileUpRules> {
 
     /// The light arrow travels along the track from the previous seat to the next (through skipped seats, the other
     /// way after a Reverse, a full loop when the turn comes back), then rests pointing at the seat and dims.
-    func sweepArrow(from a: CGFloat, to b: CGFloat, sign: CGFloat, fullLoop: Bool, hook: CGFloat = 0) {
+    func sweepArrow(from a: CGFloat, to b: CGFloat, sign: CGFloat, fullLoop: Bool, hook: CGFloat = 0,
+                    restAlpha: CGFloat = PileUpStage.arrowRestAlpha) {
         arrowNode.removeAllActions()
         var delta = (sign * (b - a)).truncatingRemainder(dividingBy: 2 * .pi)
         if delta < 0 { delta += 2 * .pi }
@@ -661,7 +666,7 @@ final class PileUpStage: GameStage<PileUpRules> {
         // At rest the arrow still reads "from the last player to this one" (up to `arrowRest` of the way back).
         let rest: CGFloat = max(0.5, min(Self.arrowRest, delta))
         let end = a + sign * delta
-        guard delta > 0 else { setArrow(head: end, tail: end - sign * rest, hook: hook); return }
+        guard delta > 0 else { setArrow(head: end, tail: end - sign * rest, hook: hook); arrowNode.alpha = restAlpha; return }
         let dur = 0.42 + 0.15 * Double(delta)
         arrowNode.alpha = 1
         let sweep = SKAction.customAction(withDuration: dur) { [weak self] _, elapsed in
@@ -673,7 +678,7 @@ final class PileUpStage: GameStage<PileUpRules> {
             self?.setArrow(head: head, tail: head - sign * len, hook: hook * k * k * (3 - 2 * k))
         }
         arrowNode.run(.sequence([sweep, .run { [weak self] in self?.setArrow(head: end, tail: end - sign * rest, hook: hook) },
-                                 .wait(forDuration: 1.5), .fadeAlpha(to: Self.arrowRestAlpha, duration: 0.6)]))
+                                 .wait(forDuration: restAlpha == 0 ? 0.6 : 1.5), .fadeAlpha(to: restAlpha, duration: 0.6)]))
     }
 
     // MARK: Hand
