@@ -23,6 +23,8 @@ final class ColorMixerBucketNode: SKNode {
     private let mixed = SKShapeNode(circleOfRadius: 118)
     private let ripples = SKNode()
     private let meniscus = SKShapeNode(circleOfRadius: 100)
+    /// Where the stream lands: thick paint piling up for a moment before it spreads (paint space, so it is tilted).
+    private let mound = SKShapeNode(circleOfRadius: 10)
     private let stream = SKShapeNode()
     private let streamShade = SKShapeNode()
     private let drops = SKNode()
@@ -88,7 +90,7 @@ final class ColorMixerBucketNode: SKNode {
         mixed.alpha = 0
         mixed.zPosition = 50
         paint.addChild(mixed)
-        streaks.zPosition = 60
+        streaks.zPosition = 40
         paint.addChild(streaks)
         ripples.zPosition = 70
         paint.addChild(ripples)
@@ -98,6 +100,19 @@ final class ColorMixerBucketNode: SKNode {
         meniscus.zPosition = 80
         meniscus.alpha = 0
         paint.addChild(meniscus)
+        // The bucket wall shades the back edge of the paint a little (soft and short: two faint bands).
+        for (width, alpha) in [(26.0, 0.05), (12.0, 0.06)] as [(CGFloat, CGFloat)] {
+            let band = SKShapeNode(path: CGPath(ellipseIn: CGRect(x: -100, y: -100, width: 200, height: 200), transform: nil))
+            band.fillColor = .clear
+            band.strokeColor = UIColor(white: 0, alpha: alpha * (Theme.isDay ? 1 : 1.5))
+            band.lineWidth = width
+            band.position = CGPoint(x: 0, y: -4)
+            meniscus.addChild(band)
+        }
+        mound.zPosition = 68
+        mound.lineWidth = 2.2
+        mound.alpha = 0
+        paint.addChild(mound)
 
         stream.zPosition = 2
         stream.strokeColor = .clear
@@ -195,6 +210,7 @@ final class ColorMixerBucketNode: SKNode {
         totalMl += ml
         layoutPuddles()
         floorNode.isHidden = true
+        meniscus.removeAllActions()
         meniscus.alpha = 1
     }
 
@@ -262,7 +278,7 @@ final class ColorMixerBucketNode: SKNode {
         var cum = 0.0
         for i in stride(from: puddles.count - 1, through: 0, by: -1) {
             cum += puddles[i].ml
-            let r = i == 0 ? 132 : 118 * CGFloat((cum / totalMl).squareRoot())
+            let r = i == 0 ? 132 : 104 * CGFloat((cum / totalMl).squareRoot())   // areas ~ volumes inside the rim (r 100)
             puddles[i].node.setScale(max(0.001, r / 100))
             if i == 0 { puddles[i].node.position = .zero }
         }
@@ -282,14 +298,24 @@ final class ColorMixerBucketNode: SKNode {
     func empty(animated: Bool) {
         endPour(immediate: true)
         guard animated, totalMl > 0 else { clear(); return }
-        let startF = shownF
+        // The old paint drains away as a snapshot below the live layer, while the bucket's state is already empty:
+        // pouring again right after Reset starts a clean surface (it used to land in the draining puddles and vanish
+        // with them).
+        let ghost = SKNode()
+        ghost.name = "drain"
+        ghost.zPosition = -1
+        ghost.zRotation = swirl.zRotation
+        paint.addChild(ghost)
+        for p in puddles { p.node.removeFromParent(); ghost.addChild(p.node) }
+        puddles.removeAll()
         totalMl = 0
-        paint.run(.sequence([
-            .group([.customAction(withDuration: 0.35) { [weak self] _, t in
-                        self?.applyLevel(startF * (1 - CGFloat(t / 0.35))) },
-                    .fadeOut(withDuration: 0.35)]),
-            .run { [weak self] in self?.clear() },
-        ]))
+        let level = shownF
+        ghost.run(.sequence([.group([.fadeOut(withDuration: 0.4), .scale(to: 0.92, duration: 0.4)]), .removeFromParent()]))
+        meniscus.removeAllActions()
+        meniscus.run(.fadeOut(withDuration: 0.4))
+        floorNode.isHidden = false
+        // The level eases down in `tick` (target 0); keep it from snapping.
+        applyLevel(level)
     }
 
     private func clear() {
@@ -297,10 +323,14 @@ final class ColorMixerBucketNode: SKNode {
         paint.alpha = 1
         for p in puddles { p.node.removeFromParent() }
         puddles.removeAll()
+        paint.children.filter { $0.name == "drain" }.forEach { $0.removeFromParent() }
         streaks.removeAllChildren()
         ripples.removeAllChildren()
         mixed.alpha = 0
+        mixed.setScale(1)
         mixed.removeAllActions()
+        mound.alpha = 0
+        meniscus.removeAllActions()
         totalMl = 0
         floorNode.isHidden = false
         meniscus.alpha = 0
@@ -314,6 +344,7 @@ final class ColorMixerBucketNode: SKNode {
         totalMl = max(ml, 1)
         mixed.fillColor = c
         mixed.alpha = 1
+        mixed.setScale(1)
         floorNode.isHidden = true
         meniscus.alpha = 1
         applyLevel(Self.fill(totalMl))
@@ -344,6 +375,11 @@ final class ColorMixerBucketNode: SKNode {
             stream.strokeColor = .clear
             stream.lineWidth = 0
         }
+        mound.fillColor = ColorMixerArt.ui(p)
+        mound.strokeColor = p == .white ? UIColor(white: 0, alpha: 0.14)
+            : ColorMixerArt.ui(p).shade(p == .black ? 0.25 : -0.2).withAlphaComponent(0.55)
+        mound.removeAllActions()
+        mound.alpha = 0
         streamPhase = .starting
         streamHead = 0
         streamTail = 0
@@ -364,12 +400,14 @@ final class ColorMixerBucketNode: SKNode {
             streamPhase = .off
             stream.path = nil
             streamShade.path = nil
+            mound.alpha = 0
             can.removeAllActions()
             can.alpha = 0
             return
         }
         streamPhase = .ending
         streamTail = 0
+        mound.run(.sequence([.wait(forDuration: 0.12), .group([.fadeOut(withDuration: 0.3), .scale(to: mound.xScale * 1.6, duration: 0.3)])]))
         let from = can.zRotation
         can.removeAllActions()
         can.run(.sequence([
@@ -421,7 +459,7 @@ final class ColorMixerBucketNode: SKNode {
             if rippleTimer <= 0, streamHead >= 1 {
                 spawnRipple(small: streamFlow < 0.25)
                 rippleTimer = 0.22 - 0.12 * streamFlow
-                if streamFlow > 0.35, Bool.random() { spawnSplash() }
+                if streamFlow > 0.3 || (streamFlow > 0.12 && Bool.random()) { spawnSplash() }
             }
         }
         drawStream()
@@ -440,7 +478,7 @@ final class ColorMixerBucketNode: SKNode {
         let t1 = streamPhase == .starting ? streamHead : 1
         guard t1 - t0 > 0.01 else { stream.path = nil; streamShade.path = nil; return }
         let n = 18
-        let base = 1.6 + 7.5 * streamFlow
+        let base = 1.8 + 8.6 * streamFlow
         let amp = 0.4 + 2.0 * streamFlow
         var left = [CGPoint](), right = [CGPoint](), mid = [CGPoint]()
         for i in 0...n {
@@ -470,7 +508,16 @@ final class ColorMixerBucketNode: SKNode {
         shade.move(to: mid[0])
         for p in mid.dropFirst() { shade.addLine(to: p) }
         streamShade.path = shade
-        streamShade.lineWidth = max(0.8, base * 0.28)
+        streamShade.lineWidth = max(0.8, base * 0.3)
+        // The impact mound: a little wider than the ribbon, breathing with the flow (hidden while the tail falls in).
+        if streamPhase != .ending, t1 >= 1, totalMl > 0 {
+            let unit = max(0.01, surfRX / 100)
+            let r = (base * 0.65 + 2) / unit / 10
+            mound.position = paintPoint(p1)
+            mound.xScale = r * (1 + 0.1 * sin(streamPhaseT * 11))
+            mound.yScale = r * (1 + 0.1 * cos(streamPhaseT * 9))
+            if mound.action(forKey: "in") == nil, mound.alpha < 1 { mound.run(.fadeIn(withDuration: 0.08), withKey: "in") }
+        }
     }
 
     private func spawnRipple(small: Bool) {
@@ -488,13 +535,13 @@ final class ColorMixerBucketNode: SKNode {
 
     private func spawnSplash() {
         let ip = impactPoint
-        for _ in 0..<2 {
-            let d = SKShapeNode(circleOfRadius: CGFloat.random(in: 1.2...2.2))
+        for _ in 0..<(streamFlow > 0.6 ? 4 : streamFlow > 0.3 ? 3 : 2) {
+            let d = SKShapeNode(circleOfRadius: CGFloat.random(in: 1.2...(1.6 + 1.4 * streamFlow)))
             d.fillColor = ColorMixerArt.ui(streamPigment)
             d.strokeColor = streamPigment == .white ? UIColor(white: 0, alpha: 0.15) : .clear
             d.position = ip
             drops.addChild(d)
-            let dx = CGFloat.random(in: -9...9), up = CGFloat.random(in: 5...11)
+            let dx = CGFloat.random(in: -12...12), up = CGFloat.random(in: 5...(8 + 8 * streamFlow))
             let rise = SKAction.moveBy(x: dx * 0.6, y: up, duration: 0.14)
             rise.timingMode = .easeOut
             let fall = SKAction.moveBy(x: dx * 0.4, y: -up, duration: 0.14)
@@ -505,42 +552,55 @@ final class ColorMixerBucketNode: SKNode {
 
     // MARK: Stir
 
-    /// The stick dips in and stirs; the rings swirl and blend into `mix` over `duration`; the stick lifts out coated.
+    /// The stick dips in and stirs: the poured rings orbit and wind into spiral marbling bands around a vortex, and the
+    /// mixed color (from the rules) grows out of the middle as an organic front that swallows the bands; the stick
+    /// lifts out coated.
     func stir(to mix: UIColor, duration: TimeInterval, completion: @escaping () -> Void) {
         endPour(immediate: true)
         swirl.removeAction(forKey: "idle")
+        mixed.path = ColorMixerArt.blobPath(radius: 118, seed: puddleSeed &+ 0x51, wobble: 0.09)
         mixed.fillColor = mix
         mixed.alpha = 0
-        let colors = puddles.map { ColorMixerArt.ui($0.pigment) }
-        // Marbling streaks (spiral arcs in the poured colors).
+        mixed.setScale(0.04)
+        // Marbling bands: two per poured color (largest volumes first, up to 3 colors), wound around the centre.
+        var volume: [ColorMixerPigment: Double] = [:]
+        for p in puddles { volume[p.pigment, default: 0] += p.ml }
+        let colors = volume.sorted { $0.value > $1.value }.prefix(3).map { ColorMixerArt.ui($0.key) }
         streaks.removeAllChildren()
-        for i in 0..<min(5, max(2, colors.count + 1)) {
+        streaks.zPosition = 40                                  // under the mix front
+        var bands: [(SKShapeNode, CGFloat, CGFloat)] = []       // node, start angle, width
+        let bandColors = colors.isEmpty ? [mix] : colors
+        for i in 0..<(bandColors.count * 2) {
+            let band = SKShapeNode()
+            let c = bandColors[i % bandColors.count]
+            band.strokeColor = c
+            band.lineCap = .round
+            band.fillColor = .clear
+            band.alpha = 0
+            streaks.addChild(band)
+            bands.append((band, CGFloat(i) * 2 * .pi / CGFloat(bandColors.count * 2) + 0.4, CGFloat(10 + (i * 5) % 9)))
+        }
+        func spiral(_ a0: CGFloat, winding: CGFloat) -> CGPath {
             let path = CGMutablePath()
-            let r0 = CGFloat(18 + i * 14), a0 = CGFloat(i) * 1.7
-            for k in 0...24 {
-                let t = CGFloat(k) / 24
-                let a = a0 + t * 2.6, r = r0 + t * 26
-                let p = CGPoint(x: cos(a) * r, y: sin(a) * r)
-                if k == 0 { path.move(to: p) } else { path.addLine(to: p) }
+            for k in 0...30 {
+                let u = CGFloat(k) / 30
+                let r = 12 + 116 * u
+                let a = a0 + winding * 2 * .pi * (1 - u)        // the inside is wound tighter
+                let pt = CGPoint(x: cos(a) * r, y: sin(a) * r)
+                if k == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
             }
-            let s = SKShapeNode(path: path)
-            s.strokeColor = colors.isEmpty ? mix : colors[(i * 2 + 1) % colors.count]
-            s.lineWidth = CGFloat(6 + (i % 3) * 3)
-            s.lineCap = .round
-            s.alpha = 0
-            streaks.addChild(s)
+            return path
         }
         let start = stickPose(0)
         stick.removeAllActions()
         stick.position = CGPoint(x: start.x + g.w * 0.35, y: start.y + g.w * 0.45)
         stick.zRotation = -0.5
         stick.alpha = 0
-        stickCoat.color = colors.last ?? mix
+        stickCoat.color = colors.first ?? mix
         stickCoat.alpha = 0
         let enter = SKAction.group([.fadeIn(withDuration: 0.12), Motion.springMove(to: start, duration: 0.32, damping: 0.85),
                                     .rotate(toAngle: -0.38, duration: 0.3)])
         let puddleStart = puddles.map { $0.node.position }
-        let streakNodes = streaks.children
         let stirAction = SKAction.customAction(withDuration: duration) { [weak self] _, el in
             guard let self else { return }
             let t = CGFloat(el / duration)
@@ -559,12 +619,19 @@ final class ColorMixerBucketNode: SKNode {
                 p.node.position = CGPoint(x: (s0.x * cos(a) - s0.y * sin(a)) * pull, y: (s0.x * sin(a) + s0.y * cos(a)) * pull)
                 p.node.xScale = p.node.yScale * (1 + 0.25 * sin(theta + CGFloat(i)))
             }
-            for (i, s) in streakNodes.enumerated() {
-                s.zRotation = -theta * (1.1 + 0.15 * CGFloat(i))
-                s.alpha = 0.85 * pow(sin(.pi * min(1, t * 1.25)), 1.4)
+            // Bands wind up (0.4 -> 2.2 turns) and turn with the stick; they come in fast and leave with the front.
+            let bandAlpha = min(1, t / 0.14) * (1 - max(0, (t - 0.72) / 0.28))
+            for (i, (band, a0, width)) in bands.enumerated() {
+                band.path = spiral(a0 - theta * (0.9 + 0.08 * CGFloat(i)), winding: 0.4 + 1.8 * e)
+                band.lineWidth = width * (1 - 0.35 * e)
+                band.alpha = 0.92 * bandAlpha
             }
-            let m = max(0, min(1, (t - 0.18) / 0.72))
-            self.mixed.alpha = m * m * (3 - 2 * m)
+            // The mix front: grows from the vortex (organic edge, turning), fully covering by ~85%.
+            let m = max(0, min(1, (t - 0.1) / 0.75))
+            let grow = m * m * (3 - 2 * m)
+            self.mixed.alpha = min(1, max(0, (t - 0.06) * 8))
+            self.mixed.setScale(max(0.04, 0.08 + 1.1 * grow))
+            self.mixed.zRotation = -theta * 0.7
             self.stickCoat.color = Self.blend(self.stickCoat.color, mix, 0.06)
             if Int(el * 9) != Int((el - 0.016) * 9) { self.stirRipple() }
         }
@@ -581,6 +648,7 @@ final class ColorMixerBucketNode: SKNode {
         puddles.removeAll()
         streaks.removeAllChildren()
         mixed.alpha = 1
+        mixed.setScale(1.2)
         stickCoat.color = mix
         stickCoat.alpha = 1
     }

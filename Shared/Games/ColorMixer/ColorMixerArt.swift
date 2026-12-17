@@ -598,37 +598,97 @@ enum ColorMixerArt {
         }
     }
 
-    /// The brush stroke on the right half: straight LEFT edge (it butts against the target), softly wavy top/bottom,
-    /// a ragged bristle end on the right. White, tinted at runtime.
+    /// The brush stroke on the right half, white (tinted at runtime): a straight LEFT edge (it butts against the
+    /// target), softly wavy top/bottom edges with a few dry-brush skips near them, and a dry-brush end that breaks into
+    /// bristle streaks of different lengths plus a couple of flecks. The middle band is solid, so the comparison with
+    /// the target is never disturbed.
     static func stroke(size s: CGSize) -> SKTexture {
-        GameArt.texture("cmix-stroke-\(Int(s.width))x\(Int(s.height))", size: s) { ctx, rect in
+        GameArt.texture("cmix-stroke4-\(Int(s.width))x\(Int(s.height))", size: s) { ctx, rect in
             let w = s.width, h = s.height
-            let p = CGMutablePath()
-            p.move(to: CGPoint(x: 0, y: 0))
-            let n = 14
-            let endX = w - 10
-            for i in 1...n {
-                let x = endX * CGFloat(i) / CGFloat(n)
-                p.addLine(to: CGPoint(x: x, y: 1.2 + 1.2 * sin(CGFloat(i) * 1.7)))
+            var rng = SeededRandom(raw: UInt64(w * 131 + h * 7))
+            let bodyEnd = w - 18
+            func edge(_ x: CGFloat, _ phase: CGFloat) -> CGFloat {
+                let ease = min(1, x / 10)                        // full height at the seam
+                return ease * (1.4 + 1.1 * sin(x * 0.075 + phase) + 0.5 * sin(x * 0.21 + phase * 2))
             }
-            // Bristle fingers at the end.
-            let fingers: [(CGFloat, CGFloat)] = [(0.0, 7), (0.1, 10), (0.22, 5), (0.34, 9), (0.47, 6), (0.6, 10), (0.72, 4),
-                                                 (0.84, 8), (0.95, 5), (1.0, 2)]
-            for (f, len) in fingers {
-                let y = 1 + (h - 2) * f
-                p.addLine(to: CGPoint(x: endX + len * 0.55, y: y - 1.5))
-                p.addLine(to: CGPoint(x: endX + len, y: y))
-                p.addLine(to: CGPoint(x: endX + len * 0.4, y: y + 2.2))
-            }
-            for i in stride(from: n, through: 1, by: -1) {
-                let x = endX * CGFloat(i) / CGFloat(n)
-                p.addLine(to: CGPoint(x: x, y: h - 1.2 - 1.2 * sin(CGFloat(i) * 1.3 + 1)))
-            }
-            p.addLine(to: CGPoint(x: 0, y: h))
-            p.closeSubpath()
-            ctx.addPath(p)
+            let body = CGMutablePath()
+            body.move(to: CGPoint(x: 0, y: 0))
+            var x: CGFloat = 0
+            while x < bodyEnd { x = min(bodyEnd, x + 3); body.addLine(to: CGPoint(x: x, y: edge(x, 0.6))) }
+            while x > 0 { body.addLine(to: CGPoint(x: x, y: h - edge(x, 2.1))); x = max(0, x - 3) }
+            body.addLine(to: CGPoint(x: 0, y: h))
+            body.closeSubpath()
             ctx.setFillColor(UIColor.white.cgColor)
+            ctx.addPath(body)
             ctx.fillPath()
+            // Bristle streaks: many thin lanes across the height; their lengths follow a rounded envelope (longest in the
+            // middle) with jitter, each tapering to a point, paper showing between them: a dry-brush end.
+            let lanes = max(12, Int(h / 3.4))
+            let laneH = h / CGFloat(lanes)
+            for i in 0..<lanes {
+                let v = (CGFloat(i) + 0.5) / CGFloat(lanes)
+                let envelope = 4 + 15 * sin(.pi * v)
+                let len = envelope * CGFloat(rng.double(0.55, 1.05))
+                let thick = laneH * CGFloat(rng.double(0.6, 0.95))
+                let yc = CGFloat(i) * laneH + laneH / 2 + CGFloat(rng.double(-0.3, 0.3))
+                let x0 = bodyEnd - 12, x1 = bodyEnd + len
+                let lane = CGMutablePath()
+                lane.move(to: CGPoint(x: x0, y: yc - thick / 2))
+                lane.addLine(to: CGPoint(x: x1 - thick * 2.2, y: yc - thick / 2))
+                lane.addQuadCurve(to: CGPoint(x: x1, y: yc + thick * 0.1), control: CGPoint(x: x1 - thick * 0.4, y: yc - thick / 2))
+                lane.addQuadCurve(to: CGPoint(x: x1 - thick * 2.2, y: yc + thick / 2), control: CGPoint(x: x1 - thick * 0.6, y: yc + thick / 2))
+                lane.addLine(to: CGPoint(x: x0, y: yc + thick / 2))
+                lane.closeSubpath()
+                ctx.addPath(lane)
+                ctx.fillPath()
+            }
+            // The body ends raggedly where the bristles begin (paper notches between some lanes).
+            ctx.setBlendMode(.clear)
+            for i in 1..<lanes where rng.chance(0.5) {
+                let y = CGFloat(i) * laneH
+                let depth = CGFloat(rng.double(3, 9))
+                ctx.move(to: CGPoint(x: bodyEnd + 1, y: y - 0.45))
+                ctx.addLine(to: CGPoint(x: bodyEnd - depth, y: y))
+                ctx.addLine(to: CGPoint(x: bodyEnd + 1, y: y + 0.45))
+                ctx.closePath()
+                ctx.fillPath()
+            }
+            ctx.setBlendMode(.normal)
+            // Two flecks thrown off the end.
+            for _ in 0..<2 {
+                let r = CGFloat(rng.double(0.9, 1.7))
+                let c = CGPoint(x: w - CGFloat(rng.double(1.5, 4)), y: h * CGFloat(rng.double(0.2, 0.8)))
+                ctx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+            }
+            // Dry-brush skips: hairline gaps near the top and bottom edges, starting past the first third.
+            ctx.setBlendMode(.clear)
+            ctx.setLineCap(.round)
+            for i in 0..<4 {
+                let top = i % 2 == 0
+                let y = top ? CGFloat(rng.double(2.6, 5)) : h - CGFloat(rng.double(2.6, 5))
+                let x0 = w * CGFloat(rng.double(0.45, 0.75)), x1 = min(bodyEnd, x0 + w * CGFloat(rng.double(0.12, 0.3)))
+                ctx.setLineWidth(CGFloat(rng.double(0.5, 0.8)))
+                ctx.move(to: CGPoint(x: x0, y: y))
+                ctx.addLine(to: CGPoint(x: x1, y: y + CGFloat(rng.double(-0.6, 0.6))))
+                ctx.strokePath()
+            }
+            ctx.setBlendMode(.normal)
+        }
+    }
+
+    /// A soft round glow (white, tinted at runtime): the light under a pot while it pours.
+    static func glow(size s: CGSize) -> SKTexture {
+        GameArt.texture("cmix-glow-\(Int(s.width))x\(Int(s.height))", size: s) { ctx, rect in
+            let space = CGColorSpaceCreateDeviceRGB()
+            guard let gradient = CGGradient(colorsSpace: space, colors: [UIColor(white: 1, alpha: 1).cgColor,
+                                                                         UIColor(white: 1, alpha: 0.45).cgColor,
+                                                                         UIColor(white: 1, alpha: 0).cgColor] as CFArray,
+                                            locations: [0, 0.45, 1]) else { return }
+            ctx.saveGState()
+            ctx.scaleBy(x: 1, y: s.height / s.width)
+            let c = CGPoint(x: s.width / 2, y: s.width / 2)
+            ctx.drawRadialGradient(gradient, startCenter: c, startRadius: 0, endCenter: c, endRadius: s.width / 2, options: [])
+            ctx.restoreGState()
         }
     }
 

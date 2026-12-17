@@ -30,7 +30,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
     private var ring: ColorMixerScoreRing?
     private let controls = SKNode()
     private var pots: [SKSpriteNode] = []
-    private var halos: [SKShapeNode] = []
+    private var halos: [SKSpriteNode] = []
     private var potLabels: [SKLabelNode] = []
     private var potHome: [CGPoint] = []
     private var potSize = CGSize.zero
@@ -188,9 +188,13 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         pots = []; halos = []; potLabels = []; potHome = []
         for p in P.allCases {
             let x = area.midX + CGFloat(p.rawValue - 2) * spacing
-            let halo = SKShapeNode(ellipseOf: CGSize(width: potW * 1.35, height: potW * 0.42))
-            halo.fillColor = ColorMixerArt.ui(p).withAlphaComponent(p == .black && !Theme.isDay ? 0.6 : 0.35)
-            halo.strokeColor = .clear
+            // A soft pool of the paint's light under the pot while it pours (black glows faintly pale at dusk).
+            let halo = SKSpriteNode(texture: ColorMixerArt.glow(size: CGSize(width: potW * 1.9, height: potW * 0.7)))
+            halo.size = CGSize(width: potW * 1.9, height: potW * 0.7)
+            halo.colorBlendFactor = 1
+            halo.color = p == .black ? (Theme.isDay ? UIColor(white: 0.1, alpha: 1) : UIColor(white: 0.85, alpha: 1))
+                : (p == .white && Theme.isDay ? UIColor(hex: 0x9AA3B5) : ColorMixerArt.ui(p))
+            halo.blendMode = Theme.isDay ? .alpha : .add
             halo.position = CGPoint(x: x, y: potY - potH * 0.4)
             halo.alpha = 0
             halo.zPosition = 0
@@ -608,7 +612,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         pot.run(.group([Motion.springScale(to: 0.9, duration: 0.25, damping: 0.7),
                         .rotate(toAngle: CGFloat(i - 2) * -0.03 - 0.06, duration: 0.15)]))
         halos[i].removeAllActions()
-        halos[i].run(.fadeIn(withDuration: 0.12))
+        halos[i].run(.fadeAlpha(to: Theme.isDay ? 0.5 : 0.6, duration: 0.12))
         haptic(.light)
         setHint(nil)
     }
@@ -1165,7 +1169,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         let d = UserDefaults.standard
         let freezeAt: Double? = d.object(forKey: "colorMixerFreezeAt") != nil ? d.double(forKey: "colorMixerFreezeAt")
             : (d.bool(forKey: "colorMixerFreeze") ? [
-                "pour": 1.6, "bucket": 1.2, "mix": 1.5, "stroke": 3.85, "score": 6.4, "perfect": 6.5,
+                "pour": 1.6, "bucket": 1.2, "mix": 1.5, "stroke": 3.85, "score": 6.4, "perfect": 6.5, "low": 6.4, "reset": 2.4,
                 "reveal": 2.9, "final": 1.6,
             ][demo] : nil)
         // Scheduled on the scene itself: `clock` is cleared whenever the host shows a state.
@@ -1213,10 +1217,27 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
                 self.pourTime = 1.6
             case "bucket":
                 playScreen(s0, ml: sample)
+            case "reset":
+                // Reset, then pour again while the old paint is still draining: the new paint must stay.
+                playScreen(s0, ml: sample)
+                self.run(.sequence([.wait(forDuration: 0.4), .run { self.resetBucket() }, .wait(forDuration: 0.1),
+                                    .run { self.beginPour(2, touch: nil); self.pourTime = 1.2 }, .wait(forDuration: 0.5),
+                                    .run { self.endPour() }]))
             case "mix", "stroke", "score":
                 // A decent but imperfect mix of this round's target (~85-95).
                 let t = ColorMixerTargets.target(seed: s0.seed, round: R.roundFor(step: s0.step), seat: R.seatFor(step: s0.step))
                 let tenths = t.recipe.enumerated().map { i, v in v == 0 ? 0 : v * 6 + (i % 2 == 0 ? v : -v) }
+                mixDemo(s0, tenths: tenths)
+            case "low":
+                // A clearly wrong mix (< 70): the round's recipe with a big dose of another paint.
+                let t = ColorMixerTargets.target(seed: s0.seed, round: R.roundFor(step: s0.step), seat: R.seatFor(step: s0.step))
+                let total = t.recipe.reduce(0, +) * 6
+                var tenths = t.recipe.map { $0 * 6 }
+                for extra in [2, 4, 0, 1, 3] where (ColorMixerPaint.mix(tenths).map {
+                    ColorMixerScore.score(target: t.color, mix: $0) } ?? 0) >= 70 {
+                    tenths = t.recipe.map { $0 * 6 }
+                    tenths[extra] += extra == 4 ? total / 6 : total
+                }
                 mixDemo(s0, tenths: tenths)
             case "perfect":
                 let t = ColorMixerTargets.target(seed: s0.seed, round: R.roundFor(step: s0.step), seat: R.seatFor(step: s0.step))
