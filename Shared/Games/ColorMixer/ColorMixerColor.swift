@@ -70,7 +70,7 @@ enum ColorMixerSRGB {
 
     /// Linear light -> correctly rounded 8-bit sRGB code (binary search in the threshold table, no pow).
     static func encode8(_ linear: Double) -> Int {
-        if !(linear > encodeThresholds[0]) { return 0 }        // also catches NaN
+        if !(linear >= encodeThresholds[0]) { return 0 }       // also catches NaN
         var lo = 0, hi = encodeThresholds.count                  // answer in 1...255
         while hi - lo > 1 {
             let mid = (lo + hi) / 2

@@ -152,7 +152,7 @@ final class ColorMixerScienceTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(l, prev - 0.35, "white step \(step) on \(b)")   // 8-bit display rounding
                 prev = l; whiteRun.append(l)
             }
-            if b != [0, 0, 0, 10, 0] { XCTAssertGreaterThan(whiteRun.last!, whiteRun.first! + 10, "\(b) never got lighter") }
+            XCTAssertGreaterThan(whiteRun.last!, whiteRun.first! + 0.3 * (97 - whiteRun.first!), "\(b) never got lighter")
             prev = mix(b).lab.l
             let start = prev
             for step in 1...60 {

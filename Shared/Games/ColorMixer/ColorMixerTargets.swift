@@ -17,7 +17,8 @@ struct ColorMixerTarget: Equatable {
 /// - Round 1: 2–3 paints, Round 2: 3 paints, Round 3: 3–4 paints and always white or black.
 /// - A drawn mix is rejected (and re-drawn from the same stream) when it is near-black (L* < 18), too pale (L* > 92),
 ///   within ΔE00 8 of a single pure paint, or within ΔE00 10 of this seat's earlier targets or a lower seat's target in
-///   the same round, or (for mixes of all three primaries) a grey mud with chroma < 12.
+///   the same round, or (for mixes of all three primaries) a grey mud with chroma < 12 or a knife-edge mix that a ±10%
+///   slip of the paints moves by more than ΔE00 4.4.
 enum ColorMixerTargets {
     static let rounds = 3
     static let seats = 2
@@ -29,6 +30,9 @@ enum ColorMixerTargets {
     /// Mixes of all three primaries must keep at least this chroma: grey "mud" is dull to chase and knife-edge (a tiny
     /// change of any of the three paints swings its hue), browns and olives are fine.
     static let minMudChroma = 12.0
+    /// Mixes of all three primaries must not be knife-edge: nudging every paint by ±10% (all sign combinations) may
+    /// move the color by at most this ΔE00 (score >= ~89), so a careful player is never punished for "almost".
+    static let maxKnifeEdge = 4.4
     static let maxAttempts = 120
 
     private typealias P = ColorMixerPigment
@@ -116,7 +120,24 @@ enum ColorMixerTargets {
             let d = ColorMixerScore.deltaE00(o.lab, c.lab)
             if d < minDistanceFromOthers { bad += minDistanceFromOthers - d }
         }
+        if bad == 0, recipe[r] > 0, recipe[y] > 0, recipe[b] > 0 {
+            let e = knifeEdge(c, recipe: recipe)
+            if e > maxKnifeEdge { bad += e - maxKnifeEdge }
+        }
         return bad
+    }
+
+    /// Largest ΔE00 from `c` when every used paint is changed by ±10% (all 2^n sign patterns; amounts scaled by 50
+    /// first so tiny doses can move by 10%).
+    static func knifeEdge(_ c: ColorMixerColor, recipe: [Int]) -> Double {
+        let used = recipe.indices.filter { recipe[$0] > 0 }
+        var worst = 0.0
+        for pattern in 1..<((1 << used.count) - 1) {                 // all-up / all-down = same ratios, skipped
+            var a = recipe.map { $0 * 50 }
+            for (bit, i) in used.enumerated() { a[i] = (pattern >> bit) & 1 == 1 ? a[i] * 11 / 10 : a[i] * 9 / 10 }
+            if let m = ColorMixerPaint.mix(a) { worst = max(worst, ColorMixerScore.deltaE00(c.lab, m.lab)) }
+        }
+        return worst
     }
 
     static func draw(template: [ColorMixerPigment], avoid: [ColorMixerColor],
