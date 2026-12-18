@@ -394,10 +394,33 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     func deliver(_ turn: OutgoingTurn) {
         guard let conversation = activeConversation else { return }
-        conversation.insert(makeMessage(turn)) { error in
-            if let error { NSLog("GameRoom insert failed: \(error)") }
+        let message = makeMessage(turn)
+        // Media of the turn (e.g. a voice recording) goes first, then the game message as always.
+        sendAttachments(turn.attachments, in: conversation) {
+            conversation.insert(message) { error in
+                if let error { NSLog("GameRoom insert failed: \(error)") }
+            }
         }
         requestPresentationStyle(.compact)
+    }
+
+    /// Sends each attachment as its own message (`sendAttachment`); if Messages refuses (no recent touch), it is
+    /// staged in the compose field instead (`insertAttachment`). `then` runs on the main queue after the last one.
+    private func sendAttachments(_ items: [TurnAttachment], in conversation: MSConversation, then: @escaping () -> Void) {
+        guard let a = items.first else { then(); return }
+        let rest = Array(items.dropFirst())
+        conversation.sendAttachment(a.fileURL, withAlternateFilename: a.filename) { error in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let error else { self.sendAttachments(rest, in: conversation, then: then); return }
+                    NSLog("GameRoom attachment send failed (\(error)); staging it instead")
+                    conversation.insertAttachment(a.fileURL, withAlternateFilename: a.filename) { e in
+                        if let e { NSLog("GameRoom attachment insert failed: \(e)") }
+                        DispatchQueue.main.async { MainActor.assumeIsolated { self.sendAttachments(rest, in: conversation, then: then) } }
+                    }
+                }
+            }
+        }
     }
 
     /// LIVE: send without the compose field (every action is a tap, so Messages' "recent touch" rule holds). We stay
@@ -411,6 +434,7 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         }
         let message = makeMessage(turn)
         let session = sessionTag(message.session)
+        if !turn.attachments.isEmpty { sendAttachments(turn.attachments, in: conversation) {} }
         conversation.send(message) { error in
             let code = (error as NSError?)?.code
             DispatchQueue.main.async {

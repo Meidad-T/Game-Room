@@ -80,6 +80,19 @@ public struct OutgoingTurn {
     public var activePlayerID: String? = nil
     /// LIVE: a lobby packet (join / cancel), not a match yet.
     public var isLobby = false
+    /// Media the local player made during this turn (e.g. a voice recording), sent to the chat with the game message
+    /// (before it). Display-only: never part of the packet, replay or anti-cheat.
+    public var attachments: [TurnAttachment] = []
+}
+
+/// A file that goes to the chat with a turn (`GameStage.attachToTurn`): Messages sends it as its own message
+/// (`MSConversation.sendAttachment`, falling back to `insertAttachment`) before the game message.
+public struct TurnAttachment: Equatable {
+    /// A local file (e.g. an .m4a in the extension's tmp directory). It must exist until the turn is delivered.
+    public let fileURL: URL
+    /// The name the chat shows for it ("Sing It Back - Round 2.m4a").
+    public let filename: String
+    public init(fileURL: URL, filename: String) { self.fileURL = fileURL; self.filename = filename }
 }
 
 /// Text + art for the message bubble.
@@ -123,6 +136,14 @@ final class GameSession<R: GameRules> {
     var phase: MatchPhase { R.phase(of: current) }
     var moveCount: Int { record.moves.count }
     var hasUnsentMoves: Bool { record.moves.count > baseCount }
+    /// Files to send with the turn being played (`GameStage.attachToTurn`); cleared once it's delivered.
+    private(set) var attachments: [TurnAttachment] = []
+
+    /// Registers a file for the turn being played (replaces an earlier one with the same filename).
+    func attach(_ a: TurnAttachment) {
+        attachments.removeAll { $0.filename == a.filename }
+        attachments.append(a)
+    }
 
     /// The local player's seat: the seat holding our id, or an open seat we're allowed to claim.
     var localSeat: Seat? {
@@ -293,6 +314,7 @@ final class GameSession<R: GameRules> {
         var turn = OutgoingTurn(url: url, gameID: descriptor.id, matchID: record.matchID, moveCount: record.moves.count,
                                 isFinished: phase.isFinished, bubble: bubble)
         turn.summary = cacheOwnSummary(url)
+        if hasUnsentMoves { turn.attachments = attachments.filter { FileManager.default.fileExists(atPath: $0.fileURL.path) } }
         if descriptor.live != nil, let s = phase.activeSeat, s < record.players.count { turn.activePlayerID = record.players[s] }
         return turn
     }
@@ -305,6 +327,7 @@ final class GameSession<R: GameRules> {
         store.noteSeen(match: record.matchID, moveCount: record.moves.count)
         store.noteWatched(match: record.matchID, moveCount: record.moves.count)
         baseCount = record.moves.count
+        attachments = []
         if case .finished(let result) = phase {
             countFinish(result)
         }
