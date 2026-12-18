@@ -588,6 +588,15 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         let start = t0 ?? (ProcessInfo.processInfo.systemUptime + lead + 2 * beat)
         makeTimeline(p, t0: start)
         scheduleAudio(after: ProcessInfo.processInfo.systemUptime + 0.02)
+        #if DEBUG
+        // `-beatPadsAutoTap YES`: the stage plays its own round (bot taps fed through the real tap path + submit).
+        if demoTaps.isEmpty, UserDefaults.standard.bool(forKey: "beatPadsAutoTap") {
+            var rng = SeededRandom(seed: s.seed, stream: 0xA070)
+            let bot = R.botMove(for: R.seatFor(step: s.step), in: s, rng: &rng).t
+            demoTaps = stride(from: 0, to: bot.count - 1, by: 2).map { (bot[$0], bot[$0 + 1]) }
+            demoTapIndex = 0
+        }
+        #endif
     }
 
     private func makeTimeline(_ p: R.Pattern, t0: TimeInterval) {
@@ -682,7 +691,7 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         case .listenDone:
             guard mode == .listen else { return }
             setCenter("YOUR TURN", color: Theme.P.text, sub: "GET READY", pop: !stale)
-            setBanner("ROUND \(p.round + 1)  ·  YOUR TURN", color: Art.amber, pop: !stale)
+            setBanner("ROUND \(p.round + 1)  ·  YOUR TURN", color: Art.amberText, pop: !stale)
             clearDots()
             if !stale { haptic(.medium) }
         case .countIn(let k):
@@ -698,7 +707,7 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
             guard mode == .countIn || mode == .listen else { return }
             mode = .play
             setCenter("GO", size: min(40, centerD * 0.36), color: Art.great, pop: !stale)
-            setBanner("ROUND \(p.round + 1)  ·  PLAY", color: Art.great)
+            setBanner("ROUND \(p.round + 1)  ·  PLAY", color: Art.greatText)
             updateHint()
         case .playBeat(let b):
             if !stale { pulse(strong: false) }
@@ -823,6 +832,11 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
             return
         }
         #endif
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "beatPadsAutoTap") {
+            print("BEATPADS: round done step=\(step) taps=\(taps.count / 2) inputEnabled=\(isInputEnabled)")
+        }
+        #endif
         if isInputEnabled { submit(move) } else { pendingMove = move }
     }
 
@@ -842,6 +856,11 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         justRevealed = !own && seat != localSeat && after.result == nil
         updateHint()
         if own, score >= 70 { audio.play(.chime) }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "beatPadsAutoTap") {
+            print("BEATPADS: animate step=\(move.r) seat=\(seat) own=\(own) score=\(score) replay=\(isReplay)")
+        }
+        #endif
         showRoundCard(after, seat: seat, round: round, animated: true, reveal: !own) { [weak self] in
             guard let self else { completion(); return }
             guard after.result != nil else { completion(); return }
@@ -871,7 +890,7 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         overlay.removeAllChildren()
         header.removeAllActions()
         header.alpha = 0
-        setRing(alpha: 0.14, animated: true)
+        setRing(alpha: 0.1, animated: true)
         setCenter("")
     }
 
@@ -1005,6 +1024,9 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
     private var interruptedTaps: [Int] = []
 
     private func interrupt(_ s: R.State, _ stored: [Int]) {
+        #if DEBUG
+        print("BEATPADS: interrupted step=\(s.step) stored taps=\(stored.count / 2)")
+        #endif
         cancelIntro()
         stopTimeline()
         mode = .interrupted
@@ -1064,7 +1086,7 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         let totals = [R.total(s, seat: 0), R.total(s, seat: 1)]
         let winner: Seat? = totals[0] == totals[1] ? nil : (totals[0] > totals[1] ? 0 : 1)
         let cols: [CGFloat] = [cw * 0.06, cw * 0.33]
-        cardLabel(Art.text("GAME OVER", 13, .heavy, color: Art.amber, kern: 2), x: 0, y: top - 26)
+        cardLabel(Art.text("GAME OVER", 13, .heavy, color: Art.amberText, kern: 2), x: 0, y: top - 26)
         let rowY = { (i: Int) -> CGFloat in top - 46 - rh * (CGFloat(i) + 0.5) }
         if let w = winner {
             let hs = CGSize(width: cw * 0.26, height: rh * 5 - 6)
@@ -1097,7 +1119,7 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         }
         let verdict = winner.map { ($0 == localSeat ? "YOU WIN" : "\(name($0).uppercased()) WINS") + "  ·  HIGHEST SCORE" }
             ?? "DRAW  ·  SAME SCORE"
-        cardLabel(Art.text(verdict, 12, .heavy, color: winner.map { color(for: $0) } ?? Art.amber, kern: 1.6), x: 0, y: -ch / 2 + 26)
+        cardLabel(Art.text(verdict, 12, .heavy, color: winner.map { color(for: $0) } ?? Art.amberText, kern: 1.6), x: 0, y: -ch / 2 + 26)
         guard animated else { return }
         cardNode.alpha = 0
         cardNode.setScale(0.96)
@@ -1272,8 +1294,17 @@ final class BeatPadsPad: SKNode {
     required init?(coder aDecoder: NSCoder) { nil }
 
     private var color: UIColor { BeatPadsArt.padColor(index) }
+    /// The socket: the pad's color laid thinly over the deep dusk indigo (or over white by day); stronger when lit.
     private func socketColor(lit: Bool) -> UIColor {
-        Theme.isDay ? color.shade(lit ? 0.45 : 0.8) : color.shade(lit ? -0.4 : -0.74)
+        Theme.isDay ? Self.mix(.white, color, lit ? 0.42 : 0.17) : Self.mix(UIColor(hex: 0x1D1A3E), color, lit ? 0.5 : 0.2)
+    }
+
+    static func mix(_ a: UIColor, _ b: UIColor, _ t: CGFloat) -> UIColor {
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        a.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        b.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        return UIColor(red: r1 + (r2 - r1) * t, green: g1 + (g2 - g1) * t, blue: b1 + (b2 - b1) * t, alpha: 1)
     }
     private func shapeColor(lit: Bool) -> UIColor {
         Theme.isDay ? (lit ? color.shade(-0.1) : color) : (lit ? color.shade(0.35) : color)

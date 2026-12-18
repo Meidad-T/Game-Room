@@ -22,14 +22,18 @@ enum BeatPadsArt {
     static var early: UIColor { Theme.pick(UIColor(hex: 0x8FD0FF), UIColor(hex: 0x2F8CFF)) }
     static var late: UIColor { Theme.pick(UIColor(hex: 0xFFA285), UIColor(hex: 0xFF6B4A)) }
     static var amber: UIColor { Theme.P.gold }
+    /// Gold for small text (a deeper amber by day so it reads on white).
+    static var amberText: UIColor { Theme.pick(Theme.Dusk.gold, UIColor(hex: 0xD98A00)) }
+    /// Mint for small text.
+    static var greatText: UIColor { Theme.pick(UIColor(hex: 0x5FE0AE), UIColor(hex: 0x12A06B)) }
 
     /// Accuracy color of a note's points (the dots): mint >= 70, gold 1...69, rose 0.
     static func accuracy(_ points: Int) -> UIColor { points >= 70 ? great : (points > 0 ? okay : miss) }
 
     static func judgementColor(_ j: BeatPadsRules.Judgement) -> UIColor {
         switch j {
-        case .perfect: return amber
-        case .great: return great
+        case .perfect: return amberText
+        case .great: return greatText
         case .early: return early
         case .late: return late
         case .miss: return miss
@@ -128,7 +132,7 @@ enum BeatPadsArt {
             ctx.clip()
             ctx.setFillColor(UIColor.white.cgColor)
             ctx.fill(disc)
-            ctx.setFillColor(UIColor(white: 0.86, alpha: 1).cgColor)
+            ctx.setFillColor(UIColor(white: Theme.isDay ? 0.955 : 0.86, alpha: 1).cgColor)
             ctx.fillEllipse(in: disc.offsetBy(dx: 0, dy: d * 0.5).insetBy(dx: -d * 0.25, dy: 0))
             ctx.restoreGState()
             ctx.setStrokeColor(UIColor(white: 1, alpha: 0.9).cgColor)
