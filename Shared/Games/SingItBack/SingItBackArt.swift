@@ -43,6 +43,7 @@ enum SingItBackArt {
         l.attributedText = s
         l.horizontalAlignmentMode = align
         l.verticalAlignmentMode = .center
+        l.zPosition = 2   // above a card parent (sibling order is ignored)
         return l
     }
 

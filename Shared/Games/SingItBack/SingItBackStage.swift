@@ -615,6 +615,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         let icon = SKSpriteNode(texture: SingItBackArt.micTexture(30, color: SingItBackArt.bad, key: "off"))
         icon.size = CGSize(width: 30, height: 30)
         icon.position = CGPoint(x: -cw / 2 + 32, y: ch / 2 - 38)
+        icon.zPosition = 2
         card.addChild(icon)
         let t1 = SingItBackArt.label(SingItBackArt.text(found ? "Turn on the microphone" : "No microphone found", 16, .bold), align: .left)
         t1.position = CGPoint(x: -cw / 2 + 58, y: ch / 2 - 26)
@@ -735,8 +736,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         if let i = staff.noteIndex(at: ms), i != lastBounced {
             lastBounced = i
             staff.bounce(i)
-            nowWord.attributedText = SingItBackArt.text(p.words[i], 26, .heavy, SingItBackArt.vowelColor(p.notes[i].vowel), rounded: true)
-            nowWord.position = CGPoint(x: bottomRect.midX, y: cardTop - 70)
+            showNowWord(i)
         }
         var readings: [SingItBackRecorder.Reading] = recorder?.drainReadings() ?? []
         #if DEBUG
@@ -772,6 +772,17 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         #if DEBUG
         if demoFreeze, ms > Double(p.durationMs) * 0.62 { isPaused = true }
         #endif
+    }
+
+    /// The word being sung right now, big and in its vowel color (karaoke), with a small pop.
+    private func showNowWord(_ i: Int) {
+        guard let p = staff?.phrase, p.words.indices.contains(i) else { return }
+        nowWord.attributedText = SingItBackArt.text(p.words[i], 30, .heavy, SingItBackArt.vowelColor(p.notes[i].vowel), rounded: true)
+        nowWord.position = CGPoint(x: bottomRect.midX, y: mode == .recording ? cardTop - 74 : max(floorY + 110, cardTop - 60))
+        nowWord.removeAllActions()
+        guard !reduceMotion else { return }
+        nowWord.setScale(0.75)
+        nowWord.run(Motion.springScale(to: 1, duration: 0.3, damping: 0.5))
     }
 
     /// The phrase is over (+ the tail), or the audio was interrupted: cut the window, analyse, submit.
@@ -896,7 +907,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         run(.wait(forDuration: 2.2)) { [weak self] in
             guard let self, self.mode == .interrupted, self.shownState?.step == s.step else { return }
             self.mode = .analyzing
-            self.submit(move)
+            if self.isInputEnabled { self.submit(move) } else { self.pendingMove = move }
         }
     }
 
@@ -1031,7 +1042,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         setCaption(t.phrase, prefix: mine ? nil : "THEIR PHRASE")
         staff.showAll()
         staff.setPlayhead(ms: nil)
-        staff.setLine(linePoints(t), color: mine ? SingItBackArt.lineColor : color(for: t.seat))
+        staff.setLine(linePoints(t))
         staff.showResults(t.score.notes, animated: animated)
         setHint(mine ? nil : "Their real voice is in the chat as an audio message")
 
@@ -1081,12 +1092,13 @@ final class SingItBackStage: GameStage<SingItBackRules> {
             track.size = CGSize(width: barW, height: 6)
             track.anchorPoint = CGPoint(x: 0, y: 0.5)
             track.position = CGPoint(x: barX, y: y - 5)
+            track.zPosition = 1
             card.addChild(track)
             let fill = SKSpriteNode(color: [SingItBackArt.vowelColor(.ee), SingItBackArt.vowelColor(.eh), SingItBackArt.vowelColor(.ah)][i],
                                     size: CGSize(width: max(3, barW * CGFloat(value) / 100), height: 6))
             fill.anchorPoint = CGPoint(x: 0, y: 0.5)
             fill.position = track.position
-            fill.zPosition = 1
+            fill.zPosition = 2
             card.addChild(fill)
             fills.append((fill, fill.size.width))
         }
@@ -1223,7 +1235,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
             // The friend's line draws in real time (in step with their hum when it plays).
             var ms = (now - revealStart) * 1000 * Double(speed) - 300
             if case .hum(let h)? = playing, let at = audio.time, let m = humMs(h, at: at) { ms = m }
-            staff.setLine(linePoints(t, upTo: ms), color: color(for: t.seat))
+            staff.setLine(linePoints(t, upTo: ms))
             staff.setPlayhead(ms: ms)
         }
         guard let playing, let at = audio.time, let staff else { return }
@@ -1236,6 +1248,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
                 staff.bounce(i)
                 let r = robots[i % robots.count]
                 r.run(.sequence([.moveBy(x: 0, y: 5, duration: 0.08), .moveBy(x: 0, y: -5, duration: 0.22)]))
+                showNowWord(i)
             }
             let lv = CGFloat(audio.level(at: at))
             for m in mouths { m.yScale = 1 + lv * 3.2 }
@@ -1442,7 +1455,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
                             self.shownState = after
                             self.animate(move, by: friend, from: before, to: after, isReplay: true) {}
                             if freeze {
-                                self.run(.wait(forDuration: 0.6 + Double(p.durationMs) / 1000 * 0.75)) { [weak self] in self?.isPaused = true }
+                                self.run(.wait(forDuration: 0.6 + Double(p.durationMs) / 1000 * 0.75)) { self.isPaused = true }
                             }
                         }
                     }

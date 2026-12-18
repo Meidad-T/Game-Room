@@ -43,7 +43,7 @@ final class SingItBackStaffNode: SKNode {
         addChild(bubbleLayer)
         markLayer.zPosition = 4
         addChild(markLayer)
-        for (n, w, a) in [(glow, 9.0, 0.16), (line, 3.2, 1.0)] as [(SKShapeNode, CGFloat, CGFloat)] {
+        for (n, w, a) in [(glow, 8.0, 0.14), (line, 2.6, 0.85)] as [(SKShapeNode, CGFloat, CGFloat)] {
             n.strokeColor = SingItBackArt.lineColor.withAlphaComponent(a)
             n.lineWidth = w
             n.lineCap = .round
@@ -261,8 +261,8 @@ final class SingItBackStaffNode: SKNode {
             pen = true
             lastT = t
         }
-        line.strokeColor = color
-        glow.strokeColor = color.withAlphaComponent(0.16)
+        line.strokeColor = color.withAlphaComponent(0.85)
+        glow.strokeColor = color.withAlphaComponent(0.14)
         line.path = path
         glow.path = path
     }
