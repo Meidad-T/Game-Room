@@ -7,7 +7,7 @@ import UIKit
 /// confetti, the time flies into the total) and the next question slides in; wrong = red flash, gentle shake, "+2 s",
 /// that tile stays dimmed and the player keeps trying. No right answer by 20 s = time's up (20 s + penalties).
 ///
-/// The match creator first picks the level (Easy / Medium / Hard pills with two example questions each; default = the
+/// The match creator first picks the level (three big Easy / Medium / Hard pills; default = the
 /// last choice, Medium at first): it is sent with the first round and sets every round for both players.
 ///
 /// Flow of a round (local player): automatic intro ("ROUND 1" + rules -> READY? -> 3 · 2 · 1 in real seconds -> GO!;
@@ -90,6 +90,10 @@ final class MathQuizStage: GameStage<MathQuizRules> {
     private var pickerPillSize = CGSize(width: 260, height: 62)
     private let headerBadge = SKNode()
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
+    /// Sound: the last quarter-second the music was pushed for (intensity / tempo build with the clock) and the last
+    /// half-second of the final-seconds tick-tock.
+    private var musicBeat = -1
+    private var lastTock = -1
     #if DEBUG
     private var demoNoStore = false
     private var demoHoldTitle = false
@@ -321,6 +325,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
 
     /// The resting screen: the last round's card (or the welcome screen before the first round).
     private func showResting(_ s: R.State) {
+        stopMusic(fade: 0.5)
         mode = .idle
         liveStep = nil
         clearPlay()
@@ -439,7 +444,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         return R.clampLevel(v)
     }
 
-    /// "CHOOSE THE LEVEL": three big pills (name + two example questions) and Start. Nothing is committed here.
+    /// "CHOOSE THE LEVEL": three big pills (Easy / Medium / Hard) and Start. Nothing is committed here.
     private func showPicker(_ s: R.State, animated: Bool) {
         if mode != .picker { liveLevel = Self.savedLevel }
         cancelIntro()
@@ -502,7 +507,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         cardNode.run(.group([.fadeIn(withDuration: 0.25), Motion.springScale(to: 1, duration: 0.5, damping: 0.75)]))
     }
 
-    /// One level pill: name + two example questions; the chosen one is solid with a check, the others tinted.
+    /// One level pill: the level's name; the chosen one is solid with a check, the others tinted.
     private func renderPill(_ level: Int, size: CGSize) {
         guard let pill = pickerPills[level] else { return }
         pill.removeAllChildren()
@@ -523,15 +528,10 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         pill.addChild(plate)
         let left = -size.width / 2 + 18
         let nameColor: UIColor = on ? .white : (Theme.isDay ? c.shade(-0.25) : c)
-        let n = MathQuizArt.label(MathQuizArt.text(R.levelName(level), 22, .heavy, color: nameColor), align: .left)
-        n.position = CGPoint(x: left, y: size.height * 0.17)
+        let n = MathQuizArt.label(MathQuizArt.text(R.levelName(level), size.height < 62 ? 23 : 26, .heavy, color: nameColor), align: .left)
+        n.position = CGPoint(x: left, y: 0)
         n.zPosition = 2
         pill.addChild(n)
-        let ex = MathQuizArt.levelExamples[level].joined(separator: "   ·   ")
-        let e = MathQuizArt.label(MathQuizArt.text(ex, 15, .bold, color: on ? UIColor(white: 1, alpha: 0.9) : Theme.P.textDim), align: .left)
-        e.position = CGPoint(x: left, y: -size.height * 0.2)
-        e.zPosition = 2
-        pill.addChild(e)
         // Check (chosen) / empty ring.
         let d: CGFloat = 24
         let ring = SKSpriteNode(texture: MathQuizArt.circle(d, ring: on ? 0 : 2), size: CGSize(width: d, height: d))
@@ -564,6 +564,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         liveLevel = level
         UserDefaults.standard.set(level, forKey: Self.levelKey)
         hapticSelection()
+        playSound(.select, pitch: [0.94, 1, 1.08][level])
         for l in [before, level] { renderPill(l, size: pickerPillSize) }
         if let pill = pickerPills[level], !reduceMotion {
             pill.removeAllActions()
@@ -576,6 +577,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
     private func startFromPicker() {
         guard mode == .picker, let s = shownState, s.step == 0 else { return }
         haptic(.medium)
+        playSound(.tap)
         if let b = cardNode.childNode(withName: "start"), !reduceMotion {
             b.run(.sequence([.scale(to: 0.95, duration: 0.06), .scale(to: 1, duration: 0.1)]))
         }
@@ -663,12 +665,16 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         }
         introWord("ROUND \(round + 1)", color: MathQuizArt.amber, sub: lines, subColors: colors, badge: liveLevel)
         haptic(.medium)
+        playSound(.whoosh, volume: 0.6)
+        // The quiz music comes in as a calm bed under the intro and builds through the countdown.
+        startMusic(.quiz, tempo: Self.baseTempo, intensity: 0.2)
         #if DEBUG
         if demoHoldTitle { return }
         #endif
         introClock.run(.wait(forDuration: 1.8)) { [weak self] in
             guard let self, self.introID == id, self.mode == .intro else { return }
             self.introWord("READY?", color: MathQuizArt.right)
+            self.setMusicIntensity(0.3)
             self.introClock.run(.wait(forDuration: 0.85)) { [weak self] in self?.countdown(s, n: 3, id: id) }
         }
     }
@@ -682,12 +688,14 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         if n <= 0 {
             introWord("GO!", color: MathQuizArt.right, big: true)
             haptic(.medium)
+            playSound(.go)
             countClock.run(.wait(forDuration: 0.55)) { [weak self] in self?.go(s, id: id) }
             return
         }
         let colors = [MathQuizArt.color(.second), MathQuizArt.color(.op), MathQuizArt.color(.first)]
         introWord("\(n)", color: colors[min(n, 3) - 1], big: true)
         haptic(.light)
+        playSound(.tick, pitch: n == 1 ? 1.12 : 1)
         countClock.run(.wait(forDuration: 1.0)) { [weak self] in self?.countdown(s, n: n - 1, id: id) }
     }
 
@@ -793,6 +801,10 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         renderDots()
         setClock(0, color: Theme.P.textFaint)
         updateHint()
+        // Every question starts the build again: calm-ish bed at the base tempo.
+        musicBeat = -1
+        lastTock = -1
+        startMusic(.quiz, tempo: Self.baseTempo, intensity: 0.38)
         let q = qs[i]
         makeTokens(q, answered: false, size: tokenSize(q))
         for t in tokens { t.alpha = 0 }
@@ -826,6 +838,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
             }
         }
         haptic(.light)
+        playSound(.pop, volume: 0.5, pitch: 0.92 + 0.07 * Float(idx.first ?? 0))
     }
 
     /// Spring pop-in (overshoot) + a small burst in the token's color.
@@ -907,6 +920,29 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         let ms = Int((now - shownAt) * 1000)
         if ms >= R.capMs { timeUp(); return }
         setClock(ms + wrongOptions(qIndex).count * R.penaltyMs, color: now < clockTintUntil ? MathQuizArt.wrong : nil)
+        updateSound(elapsedMs: ms)
+    }
+
+    /// Base tempo of the quiz music; it climbs to `baseTempo + 22` while a question's clock runs.
+    private static let baseTempo: Double = 140
+
+    /// The music builds while the clock runs (more layers in ~8 s, faster over the whole 20 s) and a clock tick-tock
+    /// (every half second) marks the last 5 seconds. Pushed 4x a second, not every frame.
+    private func updateSound(elapsedMs ms: Int) {
+        let beat = ms / 250
+        if beat != musicBeat {
+            musicBeat = beat
+            let t = Double(ms) / 1000
+            setMusicIntensity(0.42 + 0.58 * min(1, t / 8))
+            if beat % 2 == 0 { setMusicTempo(Self.baseTempo + 22 * min(1, t / Double(R.capMs / 1000))) }
+        }
+        let left = R.capMs - ms
+        guard left <= 5000 else { return }
+        let half = left / 500
+        if half != lastTock {
+            lastTock = half
+            playSound(.tick, volume: 0.75 + 0.05 * Float(10 - half), pitch: half % 2 == 0 ? 1.08 : 0.86)
+        }
     }
 
     // MARK: Taps
@@ -924,6 +960,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
             introFast = true
             introClock.speed = 3
             hapticSelection()
+            playSound(.tap, volume: 0.6)
             updateHint()
         case .answering:
             guard let tile = tiles.first(where: { !$0.locked && hits($0, p) }) else { return }
@@ -977,6 +1014,8 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         let tp = scenePoint(tile)
         confetti(at: CGPoint(x: tp.x, y: tp.y + tileSize.height * 0.3))
         hapticNotify(.success)
+        playSound(.correct, at: tp)
+        setMusicIntensity(0.3)
         dotStates[qIndex] = wrongs > 0 ? .penalty : .clean
         renderDots()
         fly("+\(R.format(pts))", from: CGPoint(x: playArea.midX, y: (tileY + questionY) / 2 + 6), color: MathQuizArt.right,
@@ -1000,6 +1039,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         clockKey = ""
         pulse(clockLabel, to: 1.22)
         hapticNotify(.warning)
+        playSound(.wrong, at: tp)
     }
 
     /// No right answer by 20 s: the answer is shown in gold, 20 s (+ penalties) go into the total.
@@ -1022,6 +1062,8 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         dotStates[qIndex] = .penalty
         renderDots()
         hapticNotify(.warning)
+        playSound(.wrong, pitch: 0.9)
+        setMusicIntensity(0.25)
         fly("+\(R.format(pts))", from: CGPoint(x: playArea.midX, y: (tileY + questionY) / 2 - 22), color: MathQuizArt.wrong,
             from: before, to: roundMs)
         scheduleNext(after: 1.5)
@@ -1076,6 +1118,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         mode = .done
         updateHint()
         persist()
+        stopMusic(fade: 0.9)
         let out = SKAction.fadeOut(withDuration: 0.25)
         questionNode.run(out)
         tilesNode.run(out)
@@ -1288,7 +1331,10 @@ final class MathQuizStage: GameStage<MathQuizRules> {
             r.position = CGPoint(x: p.x + 16, y: p.y)
             r.run(.sequence([.wait(forDuration: 0.15 + step * Double(i)),
                              .group([.fadeIn(withDuration: 0.2), Motion.springMove(to: p, duration: 0.4, damping: 0.75)]),
-                             .run { [weak self] in self?.hapticSelection() }]))
+                             .run { [weak self] in
+                                 self?.hapticSelection()
+                                 self?.playSound(.tick, volume: 0.45, pitch: 1 + 0.06 * Float(i))
+                             }]))
         }
         let countAt = 0.15 + step * Double(rows.count - 1) + 0.22
         total.run(.sequence([
@@ -1300,6 +1346,9 @@ final class MathQuizStage: GameStage<MathQuizRules> {
                 total?.attributedText = MathQuizArt.text("\(R.format(rt)) s", 30, .heavy, color: MathQuizArt.amber, mono: true)
                 if let total { self?.pulse(total, to: 1.12) }
                 self?.haptic(.medium)
+                // Round-end fanfare for my own finished round; a friend's recap / the last round (the result card
+                // plays win / lose next) get a lighter sparkle.
+                if !reveal, s.result == nil { self?.playSound(.win, volume: 0.75) } else { self?.playSound(.sparkle) }
             },
         ]))
         // The completion runs on the scene (a relayout may rebuild the card; `animate` must still complete).
@@ -1326,6 +1375,8 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         showInterruptedCard()
         updateHint()
         hapticNotify(.warning)
+        stopMusic(fade: 0.4)
+        playSound(.wrong, volume: 0.7)
         let move = Self.interruptedMove(s, stored, level: level)
         run(.sequence([.wait(forDuration: 2.2), .run { [weak self] in
             guard let self, self.mode == .interrupted, self.shownState?.step == s.step else { return }

@@ -67,6 +67,8 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
     private var liveDone: (step: Int, move: R.Move)?
     private var rebuildOverlay: (() -> Void)?
     private var frozen = false
+    /// Next pop (sorted by rise time) whose "pop" sound hasn't played yet.
+    private var popSoundCursor = 0
 
     private var viewer: Seat { localSeat ?? 0 }
 
@@ -304,6 +306,27 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
         bopTimes = [:]
         clock = 0
         shownSecond = -1
+        popSoundCursor = 0
+    }
+
+    // MARK: Sound
+
+    /// The "arcade" track during a round (live and replayed): FAST at the track's own pace, FRENZY faster and fuller;
+    /// the last 5 seconds bring every layer in.
+    private func startRoundMusic(calm: Bool) {
+        let frenzy = roundIndex > 0
+        startMusic(.arcade, tempo: frenzy ? 158 : 140, intensity: calm ? 0.3 : (frenzy ? 0.72 : 0.55))
+    }
+
+    /// One soft pop per mole as it rises (panned toward its burrow); quieter in Frenzy (twice the moles).
+    private func playPopSounds(_ ms: Int) {
+        while popSoundCursor < pops.count, pops[popSoundCursor].upMs <= ms {
+            let p = pops[popSoundCursor]
+            popSoundCursor += 1
+            guard ms - p.upMs < 200, p.hole >= 0, p.hole < burrows.count else { continue }
+            let pitch: Float = p.kind == .gold ? 1.25 : (p.kind == .bomb ? 0.8 : 1)
+            playSound(.pop, at: burrows[p.hole].center, volume: roundIndex > 0 ? 0.3 : 0.38, pitch: pitch)
+        }
     }
 
     private func reset() {
@@ -369,10 +392,12 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
     private func startCountdown() {
         guard phase == .intro, isInputEnabled else { return }
         haptic(.light)
+        playSound(.tap)
         reset()
         loadPops(seed: shownState?.seed ?? MatchSeed(0), round: roundIndex, seat: viewer)
         phase = .countdown
         clock = 0
+        startRoundMusic(calm: true)
         let lit = A.startButton(startButton.size, lit: true)
         startButton.texture = lit
         countdownStep(0)
@@ -398,14 +423,17 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
             badge.run(.sequence([.wait(forDuration: 0.45), .group([.fadeOut(withDuration: 0.25), .scale(to: 1.15, duration: 0.25)]),
                                  .removeFromParent()]))
             haptic(.medium)
+            playSound(.go)
         } else {
             hapticSelection()
+            playSound(.tick)
         }
     }
 
     private func beginLive() {
         phase = .live
         clock = 0
+        startRoundMusic(calm: false)
         startButton.texture = A.startButton(startButton.size, lit: false)
         if let s = shownState { BurrowBopRoundStore.save(BurrowBopRoundStore.id(s), log: log) }
     }
@@ -433,6 +461,8 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
         badge.setScale(0.7)
         badge.run(Motion.springScale(to: 1, duration: 0.4, damping: 0.55))
         overlay.addChild(badge)
+        stopMusic(fade: 0.5)
+        playSound(.go, volume: 0.8, pitch: 0.75)
         if wasLive {
             hapticNotify(.success)
             guard let state = shownState else { return }
@@ -516,6 +546,7 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
             guard let self, self.generation == gen else { return }
             self.phase = .replay
             self.clock = 0
+            self.startRoundMusic(calm: false)
         }]))
     }
 
@@ -677,6 +708,7 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
         guard let r = reveal, revealReady else { return }
         if revealWatchRect.insetBy(dx: -10, dy: -10).contains(p) {
             haptic(.light)
+            playSound(.tap)
             startReplay(r.move, seat: r.seat, step: r.before.step, seed: r.before.seed, after: r.after, completion: pendingCompletion)
         } else {
             finishReveal()
@@ -780,6 +812,7 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
             }
         }
         renderMoles(ms)
+        playPopSounds(ms)
         let secs = (R.roundMs - ms + 999) / 1000
         if secs != shownSecond {
             shownSecond = secs
@@ -790,6 +823,8 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
                 timeDisplay.setScale(1.12)
                 timeDisplay.run(Motion.springScale(to: 1, duration: 0.35), withKey: "bump")
                 if phase == .live && secs <= 3 { hapticSelection() }
+                if secs <= 3 { playSound(.tick, volume: 0.7, pitch: 1.1) }
+                if secs == 5 { setMusicIntensity(1) }
             }
         }
         if clock * 1000 >= Double(R.roundMs) { endRound() }
@@ -879,6 +914,7 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
         guard let i = hit else {
             Motion.burst(at: CGPoint(x: b.center.x, y: b.center.y - b.width * 0.08), in: fx,
                          colors: [A.pal.dirtLight, A.pal.dirt], count: 6, radius: b.width * 0.28, dotSize: 2.2, zPosition: 5)
+            playSound(.tap, at: b.center, volume: 0.55, pitch: 0.7)   // the mallet thumps the dirt
             return
         }
         bopTimes[i] = t
@@ -888,6 +924,7 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
         scoreDisplay.setScale(1.1)
         scoreDisplay.run(Motion.springScale(to: 1, duration: 0.35), withKey: "bump")
         popup(kind, at: CGPoint(x: head.x, y: head.y + b.width * 0.35))
+        playBopSound(kind, at: b.center)
         if kind == .bomb {
             explode(at: CGPoint(x: b.center.x, y: b.center.y + b.width * 0.3), size: b.width)
         } else {
@@ -907,6 +944,23 @@ final class BurrowBopStage: GameStage<BurrowBopRules> {
         case .gold: haptic(.heavy)
         case .decoy, .hedgehog: hapticNotify(.warning)
         case .bomb: hapticNotify(.error)
+        }
+    }
+
+    /// Bonk for a mole, + a glitter for gold, a gentle "buh" for the traps, a soft low boom (thud + puff) for a bomb.
+    private func playBopSound(_ kind: R.Kind, at p: CGPoint) {
+        switch kind {
+        case .normal:
+            playSound(.bonk, at: p)
+        case .gold:
+            playSound(.bonk, at: p, pitch: 1.12)
+            playSound(.sparkle, at: p)
+        case .decoy, .hedgehog:
+            playSound(.bonk, at: p, volume: 0.7, pitch: 0.85)
+            playSound(.wrong, at: p, volume: 0.55)
+        case .bomb:
+            playSound(.bonk, at: p, volume: 1.1, pitch: 0.45)
+            playSound(.splash, at: p, volume: 0.7, pitch: 0.5)
         }
     }
 

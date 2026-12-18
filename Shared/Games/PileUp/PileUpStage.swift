@@ -376,6 +376,7 @@ final class PileUpStage: GameStage<PileUpRules> {
         renderHand(s, animated: animated, incomingFromDeck: [])
         renderStatus(s)
         renderBanner(s, animated: animated)
+        updateMusic(s)
         if isMyTurn(s), s.pick != nil, picker == nil { openPicker(card: nil, cancellable: false, s: s) }
         if picker != nil, !isMyTurn(s) { closePicker() }
         updateTimers()
@@ -383,6 +384,16 @@ final class PileUpStage: GameStage<PileUpRules> {
         #if DEBUG
         if let d = demo { applyDemoExtras(d, s) }
         #endif
+    }
+
+    /// The "lounge" track, low, under the whole match (a live table: it doesn't stop between turns); a pending stack
+    /// adds a little more drive. Stops when someone wins (the host plays the fanfare).
+    private func updateMusic(_ s: PileUpState) {
+        #if DEBUG
+        if demo != nil { return }
+        #endif
+        guard s.winner == nil else { stopMusic(fade: 1); return }
+        startMusic(.lounge, intensity: s.stack > 0 ? 0.42 : 0.28)
     }
 
     func renderSeats(_ s: PileUpState, animated: Bool) {
@@ -895,6 +906,7 @@ final class PileUpStage: GameStage<PileUpRules> {
         guard isMyTurn(s), demo == nil else { return }
         if !doneButton.isHidden, doneButton.frame.insetBy(dx: -6, dy: -6).contains(p) {
             hapticSelection()
+            playSound(.tap)
             submit(.dumpDone)
             return
         }
@@ -922,6 +934,7 @@ final class PileUpStage: GameStage<PileUpRules> {
         let card = PileUpCards.all[id]
         guard PileUpEngine.canPlay(card, in: s) else {
             hapticNotify(.warning)
+            playSound(.wrong, volume: 0.45)
             if !reduceMotion {
                 node.body.run(.sequence([.moveBy(x: -5, y: 0, duration: 0.05), .moveBy(x: 10, y: 0, duration: 0.08),
                                          .moveBy(x: -5, y: 0, duration: 0.05)]))
@@ -931,6 +944,7 @@ final class PileUpStage: GameStage<PileUpRules> {
         }
         if card.isWild && s.dump == nil {
             hapticSelection()
+            playSound(.select)
             openPicker(card: id, cancellable: true, s: s)
             return
         }
