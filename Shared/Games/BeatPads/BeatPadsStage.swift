@@ -533,7 +533,7 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
             lines.append("Your total so far: \(R.total(s, seat: R.seatFor(step: s.step)))")
             colors.append(Theme.P.textDim)
         }
-        introWord("ROUND \(round + 1)", color: Art.amber, sub: lines, subColors: colors)
+        introWord("ROUND \(round + 1)", color: Art.amberText, sub: lines, subColors: colors)
         haptic(.medium)
         #if DEBUG
         if demoHoldTitle { return }
@@ -698,7 +698,7 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
             guard mode == .listen || mode == .countIn else { return }
             mode = .countIn
             if k == 0 { updateHint() }
-            setCenter("\(4 - k)", size: min(46, centerD * 0.42), color: k == 0 ? Art.amber : Theme.P.text, pop: !stale)
+            setCenter("\(4 - k)", size: min(46, centerD * 0.42), color: k == 0 ? Art.amberText : Theme.P.text, pop: !stale)
             if !stale {
                 pulse(strong: true)
                 haptic(k == 0 ? .medium : .light)
@@ -934,7 +934,7 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         let text = Theme.P.text, dim = Theme.P.textDim
         let who = seat == localSeat ? "YOU" : name(seat).uppercased()
         cardLabel(Art.text("ROUND \(round + 1)  ·  \(who)", 12, .bold, color: color(for: seat), kern: 1.6), x: 0, y: top - 26)
-        let big = cardLabel(Art.text("\(animated ? 0 : score)", 50, .heavy, color: Art.amber, mono: true), x: 0, y: top - 70)
+        let big = cardLabel(Art.text("\(animated ? 0 : score)", 50, .heavy, color: Art.amberText, mono: true), x: 0, y: top - 70)
         cardLabel(Art.text("POINTS  ·  \(R.bpm[round]) BPM", 11, .bold, color: dim, kern: 1.4), x: 0, y: top - 104)
         // Dots, one per note.
         let p = R.pattern(seed: s.seed, seat: seat, round: round)
@@ -1000,10 +1000,10 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         big.run(.sequence([
             .wait(forDuration: countAt),
             Motion.count(from: 0, to: Double(score), duration: countFor) { [weak big] v in
-                big?.attributedText = Art.text("\(Int(v))", 50, .heavy, color: Art.amber, mono: true)
+                big?.attributedText = Art.text("\(Int(v))", 50, .heavy, color: Art.amberText, mono: true)
             },
             .run { [weak self, weak big] in
-                big?.attributedText = Art.text("\(score)", 50, .heavy, color: Art.amber, mono: true)
+                big?.attributedText = Art.text("\(score)", 50, .heavy, color: Art.amberText, mono: true)
                 if let big, let self, !self.reduceMotion {
                     big.run(.sequence([.scale(to: 1.12, duration: 0.1), Motion.springScale(to: 1, duration: 0.4, damping: 0.55)]))
                 }
@@ -1111,7 +1111,7 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
             for seat in 0..<2 {
                 let best = v[seat] > v[1 - seat]
                 let isTotal = r == 3
-                let c: UIColor = isTotal ? (winner == seat ? Art.amber : text) : (best ? text : dim)
+                let c: UIColor = isTotal ? (winner == seat ? Art.amberText : text) : (best ? text : dim)
                 let l = cardLabel(Art.text("\(v[seat])", isTotal ? 24 : 18, isTotal || best ? .heavy : .semibold, color: c, mono: true),
                                   x: cols[seat], y: y)
                 if isTotal { totalLabels.append(l) }

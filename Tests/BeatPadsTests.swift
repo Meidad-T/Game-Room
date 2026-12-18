@@ -285,6 +285,36 @@ final class BeatPadsTests: XCTestCase {
         XCTAssertEqual(R.validate(none, by: 0, in: s), .ok)
     }
 
+    func testIconDrawsThreeLitPads() {
+        let w: CGFloat = 60
+        let f = UIGraphicsImageRendererFormat()
+        f.scale = 2
+        let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: w), format: f).image { ctx in
+            BeatPadsGame.drawIcon(in: ctx.cgContext, rect: CGRect(x: 0, y: 0, width: w, height: w))
+        }
+        guard let cg = img.cgImage, let data = cg.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else {
+            return XCTFail("no image")
+        }
+        func pixel(_ x: CGFloat, _ y: CGFloat) -> (CGFloat, CGFloat, CGFloat) {
+            let px = Int(x * 2), py = Int(y * 2), bpp = cg.bitsPerPixel / 8
+            let o = py * cg.bytesPerRow + px * bpp
+            // BGRA or RGBA: compare as a set of channels via the bitmap info.
+            let little = cg.bitmapInfo.contains(.byteOrder32Little)
+            let r = CGFloat(bytes[o + (little ? 2 : 0)]) / 255, g = CGFloat(bytes[o + 1]) / 255, b = CGFloat(bytes[o + (little ? 0 : 2)]) / 255
+            return (r, g, b)
+        }
+        // Each pad's disc (left of its white glyph, above the shade) shows the pad's own color.
+        let c = CGPoint(x: w / 2, y: w * 0.53), rr = w * 0.27, pd = w * 0.3
+        for (kind, deg) in [(1, -90.0), (0, 150.0), (4, 30.0)] {
+            let a = CGFloat(deg) * .pi / 180
+            let p = CGPoint(x: c.x + cos(a) * rr - pd * 0.38, y: c.y + sin(a) * rr - pd * 0.08)
+            var er: CGFloat = 0, eg: CGFloat = 0, eb: CGFloat = 0, ea: CGFloat = 0
+            BeatPadsArt.duskPads[kind].getRed(&er, green: &eg, blue: &eb, alpha: &ea)
+            let (r, g, b) = pixel(p.x, p.y)
+            XCTAssertLessThan(abs(r - er) + abs(g - eg) + abs(b - eb), 0.12, "pad \(kind) at \(p): \((r, g, b))")
+        }
+    }
+
     func testMoveRoundTripsThroughJSONAndContract() throws {
         let s = newMatch()
         let m = R.Move(r: 0, t: taps(pat(s)) { $0 * 7 - 20 })
