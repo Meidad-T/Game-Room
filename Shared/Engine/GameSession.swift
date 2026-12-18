@@ -139,10 +139,12 @@ final class GameSession<R: GameRules> {
     /// Files to send with the turn being played (`GameStage.attachToTurn`); cleared once it's delivered.
     private(set) var attachments: [TurnAttachment] = []
 
-    /// Registers a file for the turn being played (replaces an earlier one with the same filename).
+    /// Registers a file for the turn being played (replaces an earlier one with the same filename). Kept with the
+    /// unsent turn (`persistPending`), so a turn Messages restores unsent still carries it.
     func attach(_ a: TurnAttachment) {
         attachments.removeAll { $0.filename == a.filename }
         attachments.append(a)
+        if hasUnsentMoves { persistPending() }
     }
 
     /// The local player's seat: the seat holding our id, or an open seat we're allowed to claim.
@@ -226,8 +228,14 @@ final class GameSession<R: GameRules> {
                    mine.record.moves.prefix(n).map({ R.wireCompacted($0.m) }) == record.moves.map({ R.wireCompacted($0.m) }) {
                     store.noteSeen(match: record.matchID, moveCount: n)
                     Self.noteVerifiedOpen(url, decoded, local: local, store: store, watched: n)
-                    return GameSession(descriptor: descriptor, transport: transport, store: store, record: mine.record,
-                                       states: mine.states, baseCount: n, replayFrom: mine.states.count - 1, problem: nil)
+                    let restored = GameSession(descriptor: descriptor, transport: transport, store: store, record: mine.record,
+                                               states: mine.states, baseCount: n, replayFrom: mine.states.count - 1, problem: nil)
+                    // The unsent turn's media (e.g. a voice recording) comes back with it; gone files are skipped.
+                    restored.attachments = (p.attachments ?? []).compactMap { pair in
+                        guard pair.count == 2 else { return nil }
+                        return TurnAttachment(fileURL: URL(fileURLWithPath: pair[0]), filename: pair[1])
+                    }
+                    return restored
                 } else if p.baseCount < n {
                     store.clearPending(match: record.matchID)
                 }
@@ -283,7 +291,8 @@ final class GameSession<R: GameRules> {
     func persistPending() {
         guard let url = try? MatchCodec.encode(record, finalState: current, senderID: transport.localPlayerID, compactBefore: baseCount) else { return }
         store.savePending(.init(matchID: record.matchID, gameID: descriptor.id, conversation: transport.conversationKey,
-                                baseCount: baseCount, url: url.absoluteString, savedAt: Date()))
+                                baseCount: baseCount, url: url.absoluteString, savedAt: Date(),
+                                attachments: attachments.isEmpty ? nil : attachments.map { [$0.fileURL.path, $0.filename] }))
     }
 
     /// Writes the local player's current profile into their seat (display-only; other seats keep what arrived).

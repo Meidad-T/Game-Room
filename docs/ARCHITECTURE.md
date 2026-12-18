@@ -73,8 +73,9 @@ one first with `MSConversation.sendAttachment(_:withAlternateFilename:)` (falls 
 compose field if Messages refuses), then inserts the game message exactly as before; live `deliverNow` sends them
 alongside. The Lab transport only logs them (`GAMEROOM-ATTACH:`). Attachments are display-only: never in the packet,
 replay, fingerprint or anti-cheat (the receiving game only reads the signed moves). Files live in the extension's tmp
-directory and are cleaned up by the game that made them. Tests: `Tests/SingItBackRulesTests.swift`
-(`testTurnAttachmentReachesTheTransport`).
+directory and are cleaned up by the game that made them. They are kept with the unsent turn (`MatchStore.Pending.
+attachments`, path + filename): a turn restored unsent (Messages closed before Send) goes out with them. Tests:
+`Tests/SingItBackRulesTests.swift` (`testTurnAttachmentReachesTheTransport`, `testUnsentTurnKeepsItsAttachment`).
 
 ## Turn flow + message bubbles (live, spoiler-free)
 

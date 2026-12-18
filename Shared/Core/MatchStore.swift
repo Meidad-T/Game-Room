@@ -49,6 +49,9 @@ public final class MatchStore {
         /// Full packet URL including the unsent local moves.
         public var url: String
         public var savedAt: Date
+        /// Media of the unsent turn (`OutgoingTurn.attachments`: local file path + chat filename), so a turn restored
+        /// unsent still goes out with them. nil in records saved before attachments existed.
+        public var attachments: [[String]]? = nil
     }
 
     public func pending(match: String) -> Pending? {

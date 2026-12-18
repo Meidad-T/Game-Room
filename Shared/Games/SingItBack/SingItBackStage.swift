@@ -81,6 +81,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
     private var introFast = false
     private var countBase: Double?
     private var countShown = 0
+    private var micRestarts = 0
     /// Host time (CACurrentMediaTime) when note 1 is due.
     private var goTime: Double = 0
     private var stopTime: Double = 0
@@ -259,6 +260,12 @@ final class SingItBackStage: GameStage<SingItBackRules> {
             if let t = shownTake { showTake(t, animated: false, buttons: mode == .reveal ? revealButtons(t) : ownButtons(t)) } else { show(s) }
         case .recording, .countIn, .analyzing, .interrupted:
             if let step = liveStep { setPhrase(R.phrase(s, step: step)); staff?.showAll() }
+            if mode == .recording || mode == .countIn {
+                // The mic + meter were rebuilt hidden: show them again where they belong.
+                micNode.position = CGPoint(x: bottomRect.midX, y: cardTop - 118)
+                micNode.alpha = 1
+                staff?.setLine(livePoints.filter { $0.ms >= -300 })
+            }
         case .intro, .demo, .ready, .asking, .noMic:
             cancelIntro()
             mode = .idle
@@ -270,11 +277,6 @@ final class SingItBackStage: GameStage<SingItBackRules> {
     // MARK: State
 
     override func show(_ state: R.State) {
-        // My latest take (a turn restored unsent goes out with its recording; only unsent turns carry attachments).
-        if state.step > 0, let me = localSeat, R.seatFor(step: state.step - 1) == me,
-           R.take(state, seat: me, round: R.roundFor(step: state.step - 1)) == .sung {
-            reattachTake(state, step: state.step - 1)
-        }
         if state.result != nil { showFinal(state, animated: false); return }
         if let live = liveStep, live == state.step,
            [.intro, .demo, .ready, .asking, .noMic, .countIn, .recording, .analyzing, .interrupted].contains(mode) { return }
@@ -675,6 +677,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
             recorder = r
         }
         mode = .countIn
+        micRestarts = 0
         clearBottom()
         setBanner("ROUND \(R.roundFor(step: step) + 1) · SING", color: SingItBackArt.accent)
         setHint("Get ready to sing")
@@ -872,7 +875,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
     private static func takeFilename(step: Int) -> String { "Sing It Back - Round \(R.roundFor(step: step) + 1).m4a" }
 
     /// Attaches my recording of `step` to the turn being played again, if it still exists: a take re-sent after the
-    /// stage was closed ("YOUR TAKE WAS SAVED"), or a turn Messages restored unsent (closed before Send).
+    /// stage was closed ("YOUR TAKE WAS SAVED"). (A turn Messages restores unsent keeps its attachments in the core.)
     private func reattachTake(_ s: R.State, step: Int) {
         let url = Self.takeURL(s, step: step)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
@@ -894,16 +897,28 @@ final class SingItBackStage: GameStage<SingItBackRules> {
             return
         }
         #endif
+        // Never stuck on "Listening back...": a take the rules would refuse (an analyzer edge case) goes as silence.
+        var move = move
+        if R.validate(move, by: R.seatFor(step: s.step), in: s) != .ok {
+            NSLog("SingItBack: take refused by validate (\(R.validate(move, by: R.seatFor(step: s.step), in: s))); sending silence")
+            move = R.move(step: s.step, features: .empty, take: R.Take(rawValue: move.x) ?? .sung)
+        }
         SingItBackRoundStore.save(SingItBackRoundStore.key(s, move.r), move: move)
         if isInputEnabled { submit(move) } else { pendingMove = move }
     }
 
-    /// The count-in's recorder stopped (hardware change): start a fresh one, the count goes on.
+    /// The count-in's recorder stopped (hardware change) or stalled: start a fresh one, the count goes on (a few
+    /// times at most: a route that keeps flapping ends in the "No microphone found" card).
     private func restartRecorder() {
         guard mode == .countIn else { return }
         recorder?.stop()
+        micRestarts += 1
         let r = SingItBackRecorder()
-        do { try r.start(); recorder = r } catch {
+        do {
+            guard micRestarts <= 3 else { throw SingItBackRecorder.Failure.noInput }
+            try r.start()
+            recorder = r
+        } catch {
             NSLog("SingItBack: microphone restart failed: \(error)")
             recorder = nil
             countBase = nil
@@ -1042,8 +1057,8 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         setPhrase(t.phrase)
         setCaption(t.phrase, prefix: "THEIR PHRASE")
         staff?.popIn(stagger: 0.06, reduceMotion: reduceMotion)
-        setHint("Their real voice is in the chat as an audio message")
         let sung = sung(t)
+        setHint(sung ? Self.voiceHint : nil)
         let duration = Double(t.phrase.durationMs) / 1000 + 0.7
         run(.wait(forDuration: 0.6)) { [weak self] in
             guard let self, self.mode == .reveal else { return }
@@ -1060,6 +1075,9 @@ final class SingItBackStage: GameStage<SingItBackRules> {
     }
 
     // MARK: The take card (own result / friend's reveal)
+
+    /// Only a sung take has a recording in the chat (skips / interrupted rounds don't).
+    private static let voiceHint = "Their real voice is in the chat as an audio message"
 
     /// The take's contour as a line in the phrase's key and time (the score's key shift and start offset removed).
     private func linePoints(_ t: Take, upTo limit: Double = .infinity) -> [(ms: Double, tenths: Double?)] {
@@ -1093,7 +1111,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         staff.setPlayhead(ms: nil)
         staff.setLine(linePoints(t))
         staff.showResults(t.score.notes, animated: animated)
-        setHint(mine ? nil : "Their real voice is in the chat as an audio message")
+        setHint(mine || !sung(t) ? nil : Self.voiceHint)
 
         let kind = R.take(t.after, seat: t.seat, round: round)
         let cw = min(bottomRect.width - 20, 400), ch = cardHeight

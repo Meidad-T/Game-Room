@@ -274,6 +274,45 @@ final class SingItBackRulesTests: XCTestCase {
         s2.attach(TurnAttachment(fileURL: file.appendingPathExtension("gone"), filename: "x.m4a"))
         XCTAssertTrue(try XCTUnwrap(s2.outgoingTurn(names: [], iconDrawer: { _, _ in })).attachments.isEmpty)
     }
+    /// Messages closed before Send: the turn is restored unsent on reopening, WITH its recording (kept with the
+    /// pending turn); a vanished file is skipped.
+    @MainActor func testUnsentTurnKeepsItsAttachment() throws {
+        let mine = MatchStore(defaults: UserDefaults(suiteName: "gr-tests-sib")!, prefix: "sib3.")
+        let theirs = MatchStore(defaults: UserDefaults(suiteName: "gr-tests-sib")!, prefix: "sib4.")
+        mine.reset(); theirs.reset()
+        let me = SingItBackFakeTransport(id: "me"), friend = SingItBackFakeTransport(id: "friend")
+        var rng = SeededRandom(raw: 8)
+        let d = SingItBackGame.descriptor
+        // R1: me, then the friend.
+        let a = GameSession<R>.make(.new(seed: MatchSeed(62)), descriptor: d, transport: me, store: mine)
+        XCTAssertNotNil(a.submit(R.botMove(for: 0, in: a.current, rng: &rng)))
+        let t1 = try XCTUnwrap(a.outgoingTurn(names: [], iconDrawer: { _, _ in }))
+        a.markDelivered()
+        let b = GameSession<R>.make(.open(t1.url), descriptor: d, transport: friend, store: theirs)
+        XCTAssertNotNil(b.submit(R.botMove(for: 1, in: b.current, rng: &rng)))
+        let t2 = try XCTUnwrap(b.outgoingTurn(names: [], iconDrawer: { _, _ in }))
+        b.markDelivered()
+        // R2: I sing (the stage attaches before submitting), then close without sending.
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("sib-test-unsent.m4a")
+        try Data([1, 2, 3]).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let c = GameSession<R>.make(.open(t2.url), descriptor: d, transport: me, store: mine)
+        XCTAssertNil(c.problem)
+        c.attach(TurnAttachment(fileURL: file, filename: "Sing It Back - Round 2.m4a"))
+        XCTAssertNotNil(c.submit(R.botMove(for: 0, in: c.current, rng: &rng)))
+        // Reopened: the unsent turn is back, with the recording.
+        let again = GameSession<R>.make(.open(t2.url), descriptor: d, transport: me, store: mine)
+        XCTAssertNil(again.problem)
+        XCTAssertTrue(again.hasUnsentMoves)
+        let turn = try XCTUnwrap(again.outgoingTurn(names: [], iconDrawer: { _, _ in }))
+        XCTAssertEqual(turn.attachments, [TurnAttachment(fileURL: file, filename: "Sing It Back - Round 2.m4a")])
+        // The file is gone (tmp cleanup): the turn still goes, without it.
+        try FileManager.default.removeItem(at: file)
+        let late = GameSession<R>.make(.open(t2.url), descriptor: d, transport: me, store: mine)
+        XCTAssertTrue(try XCTUnwrap(late.outgoingTurn(names: [], iconDrawer: { _, _ in })).attachments.isEmpty)
+        XCTAssertEqual(late.current.step, 3)
+    }
+
     // MARK: Recording file + anti-redo store
 
     /// The take is written as a small mono AAC .m4a that plays back (what goes to the chat).
