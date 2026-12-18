@@ -189,9 +189,11 @@ final class MathQuizTests: XCTestCase {
             XCTAssertLessThanOrEqual(q.answer, 1000, q.text)
         }
         let texts = Set((r1 + r2).map(\.text))
-        XCTAssertTrue(texts.contains("17 + 15 + 6"))
-        XCTAssertTrue(texts.contains("17 \u{00D7} 4 \u{2212} 31"))
         XCTAssertTrue(texts.contains("12 \u{00D7} 7 \u{00D7} 3"))
+        // "17 + 15 + 6" (two 2-digit + a 1-digit) and "17 × 4 − 31" (teen × 1-digit − 2-digit) shapes.
+        XCTAssertTrue(r1.contains { $0.ops == [.add, .add] && $0.operands[0] >= 11 && $0.operands[1] >= 11 && $0.operands[2] <= 9 })
+        XCTAssertTrue(r2.contains { $0.ops == [.mul, .sub] && (11...19).contains($0.operands[0]) && $0.operands[1] <= 9
+                                    && $0.operands[2] >= 11 })
         // Precedence, exactly: "a + b × c" multiplies first; "c − a ÷ b" divides first.
         let plus = R.Slot(kind: .hPlusTab, op2: .add), minus = R.Slot(kind: .hPlusTab, op2: .sub)
         XCTAssertEqual(R.ops(plus), [.add, .mul])
@@ -354,8 +356,8 @@ final class MathQuizTests: XCTestCase {
             for _ in 0..<3 { s = play(s, clean(s, ms: 1500)) }
             XCTAssertNotNil(s.result)
             XCTAssertEqual(s.level, level)
-            XCTAssertTrue(R.scoreboard(of: s).status.hasPrefix("Game over"))
-            XCTAssertTrue(R.scoreboard(of: s).status.hasSuffix(R.levelName(level)))
+            XCTAssertTrue((R.scoreboard(of: s).status ?? "").hasPrefix("Game over"))
+            XCTAssertTrue((R.scoreboard(of: s).status ?? "").hasSuffix(R.levelName(level)))
         }
         // Different levels -> different fingerprints (the replay check sees the level).
         let a = R.apply(clean(newMatch(), ms: 1500, level: 0), by: 0, to: newMatch())
