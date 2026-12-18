@@ -218,7 +218,7 @@ final class LabRootViewController: UIViewController, MatchTransport {
     }
 
     func present(_ vc: UIViewController) {
-        if let h = host { h.willMove(toParent: nil); h.view.removeFromSuperview(); h.removeFromParent() }
+        if let h = host { h.willMove(toParent: nil); h.view.removeFromSuperview(); h.removeFromParent(); GameSound.stopMusic(fade: 0.4) }
         addChild(vc)
         vc.view.frame = view.bounds
         vc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -322,7 +322,7 @@ final class LabRootViewController: UIViewController, MatchTransport {
     }
 
     func closeGame() {
-        if let h = host { h.willMove(toParent: nil); h.view.removeFromSuperview(); h.removeFromParent() }
+        if let h = host { h.willMove(toParent: nil); h.view.removeFromSuperview(); h.removeFromParent(); GameSound.stopMusic(fade: 0.4) }
         host = nil
     }
 

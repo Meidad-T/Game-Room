@@ -243,6 +243,7 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
         h.view.removeFromSuperview()
         h.removeFromParent()
         host = nil
+        GameSound.stopMusic(fade: 0.4)   // party screens too (game hosts already stop their stage's music)
     }
 
     private func pick(_ game: AnyGame) {

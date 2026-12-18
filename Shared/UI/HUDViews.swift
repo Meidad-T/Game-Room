@@ -285,16 +285,46 @@ final class ScoreHUDView: UIView {
     /// Diameter of the avatar image inside a circle (a small gap separates it from the seat ring).
     static var avatarDiameter: CGFloat { circleSize - PlayerCircle.avatarInset * 2 }
 
+    /// Tapping MY circle (the local seat) calls this: the host opens the sound / haptics quick settings under it.
+    var onLocalAvatarTap: (() -> Void)?
+    private var localSeat: Seat?
+
     /// `avatars[seat]`: the player's circular avatar (`avatarDiameter` wide), nil = show the initial.
     func configure(names: [String], localSeat: Seat?, avatars: [UIImage?] = []) {
         circles.forEach { $0.removeFromSuperview() }
+        self.localSeat = localSeat
         circles = names.enumerated().map { seat, name in
             let c = PlayerCircle(color: Theme.seatColor(seat), name: name, avatar: seat < avatars.count ? avatars[seat] : nil)
             c.isHidden = barHidden
+            if seat == localSeat {
+                c.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(localTapped)))
+                c.isAccessibilityElement = true
+                c.accessibilityTraits = .button
+                c.accessibilityLabel = name
+                c.accessibilityHint = "Opens music, sound effects and haptics"
+            }
             addSubview(c)
             return c
         }
         setNeedsLayout()
+    }
+
+    /// My circle's frame (HUD coordinates), nil when spectating or the bar is hidden.
+    var localCircleFrame: CGRect? {
+        guard !barHidden, let s = localSeat, s >= 0, s < circles.count else { return nil }
+        return circles[s].frame
+    }
+
+    @objc private func localTapped() {
+        // A quick dim-and-back (not a scale: the HUD lays its circles out by frame).
+        localCircleView?.alpha = 0.6
+        UIView.animate(withDuration: 0.3, delay: 0, options: [.allowUserInteraction], animations: { self.localCircleView?.alpha = 1 })
+        onLocalAvatarTap?()
+    }
+
+    private var localCircleView: UIView? {
+        guard let s = localSeat, s >= 0, s < circles.count else { return nil }
+        return circles[s]
     }
 
     func update(_ board: Scoreboard, active: Seat?) {

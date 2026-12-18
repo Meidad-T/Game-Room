@@ -55,12 +55,20 @@ open class GameStage<R: GameRules>: SKScene {
     /// `color(for:)`, your scoreboard).
     open var hidesHUD: Bool { false }
 
+    /// Where the host puts the small "my avatar" button that opens the sound / haptics quick settings when `hidesHUD`
+    /// is true (with the score bar shown, tapping your own avatar circle opens them). Default: top-left of the safe
+    /// area. Return `.hidden` if you open them yourself from your own header (`showQuickSettings(below:)`).
+    open var quickSettingsButton: QuickSettingsButtonPlacement { .topLeading }
+    /// Override to `false` if you play your own win / lose sounds (the host plays `.win` / `.lose` on the result card).
+    open var playsResultSounds: Bool { true }
+
     /// A player's avatar (their Game Room profile picture) as a circular image `diameter` points wide, or nil if they
     /// have none (then draw their initial). Supplied by the host; games that draw their own header use it.
     public func avatarImage(for seat: Seat, diameter: CGFloat) -> UIImage? { avatarProvider?(seat, diameter) }
     var avatarProvider: ((Seat, CGFloat) -> UIImage?)?
 
     var submitHandler: ((R.Move) -> Void)?
+    var quickSettingsHandler: ((CGRect) -> Void)?
     var attachHandler: ((TurnAttachment) -> Void)?
     var insets: UIEdgeInsets = .zero { didSet { if insets != oldValue { relayout() } } }
     private var didSetUp = false
