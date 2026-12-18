@@ -109,7 +109,7 @@ final class SingItBackEngineTests: XCTestCase {
         XCTAssertEqual(la.display(ticks: 2), "la")
         XCTAssertEqual(la.display(ticks: 6), "laaa")
         XCTAssertEqual(la.display(ticks: 12), "laaaaa")
-        XCTAssertEqual(la.display(ticks: 12, glide: true), "laaaaaa")
+        XCTAssertEqual(la.display(ticks: 12, glide: true), "laaaaa")
         XCTAssertEqual(bo.display(ticks: 8), "bohhhh")
         XCTAssertEqual(no.display(ticks: 6), "nooo")
         XCTAssertEqual(beep.display(ticks: 6), "beeeep")

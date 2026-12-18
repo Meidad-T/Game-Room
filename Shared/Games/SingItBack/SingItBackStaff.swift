@@ -85,19 +85,40 @@ final class SingItBackStaffNode: SKNode {
         let n = p.notes.count
         guard n > 0 else { return }
         bubbleHeight = max(24, min(36, inner.height * 0.21))
-        let words = p.words
-        // Word widths at a font that lets the minimum widths fit.
-        var font = min(17, bubbleHeight * 0.52)
+        // Word widths at a font that lets the minimum widths fit; when even that is too tight (an 8-note R3 on an
+        // SE), the long notes stretch less ("laaaaa" -> "laaa").
+        let glide = p.notes.map(\.isGlide)
+        func words(_ level: Int) -> [String] {
+            guard level > 0 else { return p.words }
+            return p.notes.map { n in
+                n.syl.display(extra: n.isGlide ? 4 - level : min(3 - level, SingItBackSyllable.extraLetters(ticks: n.length)))
+            }
+        }
         func textW(_ s: String, _ f: CGFloat) -> CGFloat {
             NSAttributedString(string: s, attributes: [.font: SingItBackArt.rounded(f, .heavy)]).size().width
         }
-        var minW: [CGFloat] = []
-        for _ in 0..<4 {
-            minW = words.map { textW($0, font) * 0.84 + 12 }
-            let need = minW.reduce(0, +) + CGFloat(n) * 3
-            if need <= inner.width * 0.96 || font <= 10 { break }
-            font = max(10, font * inner.width * 0.96 / need)
+        var font: CGFloat = 10, wordW: [CGFloat] = [], minW: [CGFloat] = []
+        var shown = p.words
+        // The glide's slot is its swoosh (the word's bubble sits at its start, the ribbon runs out from under it):
+        // at least 90 pt, up to ~40 % of the lane.
+        func plain() -> CGFloat { wordW.enumerated().reduce(0) { $0 + (glide[$1.offset] ? 0 : $1.element) } }
+        func glideMin(_ i: Int) -> CGFloat { max(wordW[i] + 30, 90) }
+        for level in 0...2 {
+            shown = words(level)
+            font = min(17, bubbleHeight * 0.52)
+            var need: CGFloat = 0
+            for _ in 0..<5 {
+                wordW = shown.map { textW($0, font) * 0.84 + 10 }
+                need = plain() + p.notes.indices.filter { glide[$0] }.reduce(0) { $0 + glideMin($1) } + CGFloat(n) * 3
+                if need <= inner.width * 0.96 || font <= 10 { break }
+                font = max(10, font * inner.width * 0.96 / need)
+            }
+            if need <= inner.width * 0.96 { break }
         }
+        let words = shown
+        let glides = CGFloat(glide.filter { $0 }.count)
+        let room = (inner.width * 0.96 - plain() - CGFloat(n) * 3) / max(1, glides)
+        minW = wordW.indices.map { glide[$0] ? max(glideMin($0), min(inner.width * 0.4, room)) : wordW[$0] }
         // Slots: a note's slot runs to the next onset (its own length for the last note).
         let gaps: [Double] = (0..<n).map { i in Double(i + 1 < n ? p.onsetMs(i + 1) - p.onsetMs(i) : p.lengthMs(i)) }
         func total(_ k: CGFloat) -> CGFloat { (0..<n).reduce(0) { $0 + max(minW[$1] + 3, k * CGFloat(gaps[$1])) } }
@@ -141,7 +162,7 @@ final class SingItBackStaffNode: SKNode {
             let note = p.notes[i]
             let slot = max(minW[i] + 3, k * CGFloat(gaps[i]))
             // A glide's bubble is just its word: the swoosh is the rest of the note.
-            let w = note.isGlide ? minW[i] : min(slot - 3, max(minW[i], k * CGFloat(p.lengthMs(i))))
+            let w = note.isGlide ? wordW[i] : min(slot - 3, max(minW[i], k * CGFloat(p.lengthMs(i))))
             let size = CGSize(width: w.rounded(), height: bubbleHeight.rounded())
             let b = SKSpriteNode(texture: SingItBackArt.bubbleTexture(word: words[i], size: size, vowel: note.vowel,
                                                                       fontSize: font.rounded(), layer: .fill))
@@ -170,7 +191,7 @@ final class SingItBackStaffNode: SKNode {
                 s.lineCap = .round
                 connectors.addChild(s)
             }
-            if note.isGlide { addSwoosh(p, i, from: home.x + w / 2 - 6) }
+            if note.isGlide { addSwoosh(p, i, from: CGPoint(x: home.x, y: home.y)) }
         }
     }
 
@@ -179,7 +200,7 @@ final class SingItBackStaffNode: SKNode {
 
     /// The glide: a thick ribbon along its path from the bubble, an arrow where it arrives, a wobble on the held end,
     /// "squeak!" / "growl!" at the extremes.
-    private func addSwoosh(_ p: SingItBackPhrase, _ i: Int, from startX: CGFloat) {
+    private func addSwoosh(_ p: SingItBackPhrase, _ i: Int, from start: CGPoint) {
         let note = p.notes[i]
         let on = Double(p.onsetMs(i)), len = Double(p.lengthMs(i))
         let color = SingItBackArt.vowelColor(note.vowel)
@@ -188,18 +209,25 @@ final class SingItBackStaffNode: SKNode {
             CGPoint(x: x(ms: on + u * len), y: y(tenths: p0 + 10 * SingItBackPhrases.glideSemis(note.legs, at: u)))
         }
         let arriveU = 0.85
+        // From the bubble's edge (at the start pitch), bending into the path where it leaves the bubble.
         let ribbon = CGMutablePath()
-        var started = false
-        var last = CGPoint.zero, before = CGPoint.zero
+        ribbon.move(to: start)
+        var last = start, before = start
+        var joined = false
         for k in 0...60 {
             let u = arriveU * Double(k) / 60
-            var pt = point(u)
-            guard pt.x >= startX else { continue }
-            if !started { pt.x = startX; ribbon.move(to: pt); started = true } else { ribbon.addLine(to: pt) }
+            let pt = point(u)
+            guard pt.x >= start.x + bubbles[i].size.width / 2 + 4 else { continue }
+            if !joined {
+                ribbon.addQuadCurve(to: pt, control: CGPoint(x: (start.x + pt.x) / 2, y: start.y))
+                joined = true
+            } else {
+                ribbon.addLine(to: pt)
+            }
             before = last
             last = pt
         }
-        guard started else { return }
+        guard joined else { return }
         let w = max(7, bubbleHeight * 0.36)
         let band = SKShapeNode(path: ribbon)
         band.strokeColor = color.withAlphaComponent(0.5)

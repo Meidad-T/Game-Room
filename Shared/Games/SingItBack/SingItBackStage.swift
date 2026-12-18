@@ -3,8 +3,9 @@ import QuartzCore
 import SpriteKit
 import UIKit
 
-/// Sing It Back: a little concert stage. The phrase sits on a glass staff as rounded syllable bubbles placed by pitch
-/// (karaoke for robots); the robot choir stands on the stage floor below.
+/// Sing It Back: a little concert stage. The phrase (one syllable, "la la laaaa", then a looong glide) sits on a glass
+/// lane as rounded syllable bubbles placed by pitch, the glide as a big swoosh with an arrow; the robot choir stands
+/// on the stage floor below.
 ///
 /// Own round (automatic intro ~0.4 s after the round becomes playable): ROUND n title -> the bubbles pop in -> LISTEN:
 /// the robot choir sings it (bubbles bounce in time, a playhead sweeps) -> "Hear again" / "Sing it!" -> microphone
@@ -12,11 +13,14 @@ import UIKit
 /// on) -> GO = note 1 is due (round committed, see `SingItBackRoundStore`) -> recording: playhead + live pitch line +
 /// level meter, stops by itself `tailMs` after the phrase -> "Listening back..." (analysis off the main thread) ->
 /// the take's features are the Move (`submit`), the recording is attached to the turn (`attachToTurn`) -> the result:
-/// score count-up, Pitch / Rhythm / Words bars, a verdict, "Play mine back", confetti >= 90.
-/// Friend's round (`animate` of the other seat): their bubbles, their sung line drawing in time while the robot
-/// re-sings their contour, their score; "Play their hum" / "Your turn". Last move -> GAME OVER table.
+/// score count-up, Pitch / Rhythm / Sound bars, the GLIDE pill on the swoosh, a verdict, "Play mine back", confetti >= 90,
+/// "Your recording goes to the chat for <friend>" (every sung round's turn carries its .m4a).
+/// Friend's round (`animate` of the other seat): their bubbles, their sung line drawing in time while the round's
+/// voice re-sings their contour, their score; "Their recording is in the chat — tap it to listen"; "Play their hum" /
+/// "Your turn". Last move -> GAME OVER table.
 ///
-/// DEBUG Lab flags: `-singItBackDemo phrase|demo|countin|recording|analysis|verdict|reveal|final`, `-singItBackFreeze YES`.
+/// DEBUG Lab flags: `-singItBackDemo phrase|demo|countin|recording|analysis|verdict|reveal|final`, `-singItBackFreeze YES`,
+/// `-singItBackRound 1|2|3` (phrase / demo), `-singItBackVoice chipmunk|opera|bear|robot`.
 final class SingItBackStage: GameStage<SingItBackRules> {
     typealias R = SingItBackRules
 
@@ -1654,9 +1658,13 @@ final class SingItBackStage: GameStage<SingItBackRules> {
             let freeze = self.demoFreeze
             switch demo {
             case "phrase", "demo":
-                self.startIntro(s0)
+                // `-singItBackRound 1|2|3` picks the round (default: the match's current one).
+                let round = UserDefaults.standard.integer(forKey: "singItBackRound")
+                let s1 = (1...R.rounds).contains(round) ? advance(s0, to: R.step(round: round - 1, seat: me)) : s0
+                self.shownState = s1
+                self.startIntro(s1)
                 if freeze {
-                    let p = R.phrase(s0, step: s0.step)
+                    let p = R.phrase(s1, step: s1.step)
                     if demo == "phrase" {
                         self.run(.wait(forDuration: 1.5 + 0.11 * Double(p.notes.count) + 0.6)) { [weak self] in self?.isPaused = true }
                     } else {

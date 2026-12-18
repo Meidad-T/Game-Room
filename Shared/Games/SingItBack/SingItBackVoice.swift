@@ -76,8 +76,10 @@ enum SingItBackVoice {
         var vowelTable: [SingItBackFormants.Set4]? = nil   // own formant table (ee, eh, ah, oh, oo), e.g. measured data
         var gain = 0.5               // output peak
         var seed: UInt64 = 1
+        var wobbleDepth = 0.0        // semitones (peak) of a comic wobble on a glide's held end (the Robot Choir demo)
+        var wobbleRate = 7.0         // Hz
 
-        static let robot = Style(formantScale: 1.1, vibratoDepth: 0.18, choir: 3)
+        static let robot = Style(formantScale: 1.1, vibratoDepth: 0.18, choir: 3, wobbleDepth: 0.9)
         static let man = Style(formantScale: 1.0, tilt: 1.1)
         static let woman = Style(formantScale: 1.17, tilt: 1.0)
         static let child = Style(formantScale: 1.3, tilt: 0.9)
@@ -254,7 +256,13 @@ enum SingItBackVoice {
             let g = style.glideMs / 1000
             midi = prevMidi + (n.midi - prevMidi) * smooth((t - (n.onset - 0.6 * g)) / g)
         }
-        if !n.legs.isEmpty { midi += SingItBackPhrases.glideSemis(n.legs, at: (t - n.onset) / max(0.05, n.duration), ease: 0.3) }
+        if !n.legs.isEmpty {
+            let u = (t - n.onset) / max(0.05, n.duration)
+            midi += SingItBackPhrases.glideSemis(n.legs, at: u, ease: 0.3)
+            if style.wobbleDepth > 0, u > 0.8 {
+                midi += style.wobbleDepth * min(1, (u - 0.8) / 0.12) * sin(2 * .pi * style.wobbleRate * (t - n.onset - 0.8 * n.duration))
+            }
+        }
         let vib = style.vibratoDepth * smooth((t - n.onset - 0.15) / 0.3) * sin(2 * .pi * style.vibratoRate * t + Double(style.seed % 7))
         let wander = style.drift * (0.6 * sin(2 * .pi * 0.7 * t + Double(style.seed % 5)) + 0.4 * sin(2 * .pi * 1.9 * t + 1.3))
         c.midi = midi + vib + wander

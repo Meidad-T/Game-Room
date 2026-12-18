@@ -57,8 +57,8 @@ struct SingItBackSyllable: Equatable {
     /// Extra letters for a note `ticks` long (long notes stretch: "la", "laaa", "laaaa", "laaaaa").
     static func extraLetters(ticks: Int) -> Int { ticks >= 12 ? 4 : (ticks >= 8 ? 3 : (ticks >= 6 ? 2 : 0)) }
 
-    /// What to write on screen for a note `ticks` long (a glide stretches the most: "laaaaaa").
-    func display(ticks: Int, glide: Bool = false) -> String { display(extra: glide ? 5 : Self.extraLetters(ticks: ticks)) }
+    /// What to write on screen for a note `ticks` long (a glide stretches the most: "laaaaa").
+    func display(ticks: Int, glide: Bool = false) -> String { display(extra: glide ? 4 : Self.extraLetters(ticks: ticks)) }
 
     func display(extra: Int) -> String {
         guard extra > 0 else { return text }
@@ -137,7 +137,7 @@ struct SingItBackPhrase: Codable, Equatable {
     var glideIndex: Int? { notes.lastIndex { $0.isGlide } }
     /// Notes before the glide.
     var melodyCount: Int { notes.filter { !$0.isGlide }.count }
-    /// Words to show on screen, one per note (long notes stretch: "laaaa"; the glide "laaaaaa").
+    /// Words to show on screen, one per note (long notes stretch: "laaaa"; the glide "laaaaa").
     var words: [String] { notes.map { $0.syl.display(ticks: $0.length, glide: $0.isGlide) } }
 }
 
