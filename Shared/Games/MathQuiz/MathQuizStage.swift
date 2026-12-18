@@ -16,7 +16,7 @@ import UIKit
 /// (`MathQuizRoundStore`); reopening an interrupted round submits what was played (the rest = 20 s each).
 /// A friend's (or bot's) round plays as a short recap card (<= 2.5 s), then my round's intro.
 ///
-/// DEBUG Lab flags: `-mathQuizDemo picker|intro|question|answers|correct|wrong|summary|reveal|final`, `-mathQuizFreeze YES`,
+/// DEBUG Lab flags: `-mathQuizDemo picker|pick|intro|question|answers|correct|wrong|summary|reveal|final`, `-mathQuizFreeze YES`,
 /// `-mathQuizLevel 0|1|2` (the creator's level in demos / the picker's default).
 final class MathQuizStage: GameStage<MathQuizRules> {
     typealias R = MathQuizRules
@@ -1454,6 +1454,13 @@ final class MathQuizStage: GameStage<MathQuizRules> {
     #if DEBUG
     private var demoDone = false
 
+    /// A tap at a scene point through the same hit tests as `touchesBegan` (picker only).
+    private func demoTap(_ p: CGPoint) {
+        guard mode == .picker else { return }
+        if pickerStart.contains(p) { startFromPicker(); return }
+        if let hit = pickerHits.first(where: { $0.rect.contains(p) }) { selectLevel(hit.level) }
+    }
+
     private func runDemoIfNeeded() {
         guard !demoDone, let demo = UserDefaults.standard.string(forKey: "mathQuizDemo") else { return }
         demoDone = true
@@ -1478,8 +1485,16 @@ final class MathQuizStage: GameStage<MathQuizRules> {
             self.demoNoStore = true
             if s0.step == 0 { self.liveLevel = Self.savedLevel }
             switch demo {
-            case "picker":
-                if s0.step == 0 { self.showPicker(s0, animated: true) }
+            case "picker", "pick":
+                guard s0.step == 0 else { break }
+                self.showPicker(s0, animated: true)
+                guard demo == "pick" else { break }
+                // Drives the real taps: pick Hard, then Start (the intro holds its title with -mathQuizFreeze YES).
+                self.demoHoldTitle = freeze
+                let pick = self.pickerHits.first { $0.level == 2 }?.rect, start = self.pickerStart
+                self.run(.sequence([.wait(forDuration: 0.9), .run { [weak self] in
+                    if let r = pick { self?.demoTap(CGPoint(x: r.midX, y: r.midY)) }
+                }, .wait(forDuration: 0.8), .run { [weak self] in self?.demoTap(CGPoint(x: start.midX, y: start.midY)) }]))
             case "intro":
                 self.demoHoldTitle = freeze
                 self.shownState = s0
