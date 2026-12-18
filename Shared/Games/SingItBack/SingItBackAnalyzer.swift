@@ -62,6 +62,24 @@ enum SingItBackAnalyzer {
         return (frames, notes)
     }
 
+    /// Live pitch for a "you are here" line while singing: the MIDI pitch (fractional) of the latest ~50 ms of
+    /// `samples`, or nil when silent / unvoiced.
+    static func livePitch(_ samples: ArraySlice<Float>, sampleRate: Double) -> Double? {
+        let need = Int(Double(yinWindow + tauMax + 1 + 4 * hop) * sampleRate / rate) + 64
+        let tail = Array(samples.suffix(need))
+        let frames = rawFrames(prepare(tail, sampleRate: sampleRate))
+        let voiced = frames.suffix(4).filter { $0.aperiodicity <= 0.35 && $0.db > -55 && $0.midi > 0 }.map(\.midi)
+        return voiced.count >= 2 ? median(voiced) : nil
+    }
+
+    /// RMS level of `samples` in dBFS (for a level meter).
+    static func level(_ samples: ArraySlice<Float>) -> Float {
+        guard !samples.isEmpty else { return -120 }
+        var ms: Float = 0
+        Array(samples).withUnsafeBufferPointer { vDSP_measqv($0.baseAddress!, 1, &ms, vDSP_Length($0.count)) }
+        return 10 * log10(ms + 1e-12)
+    }
+
     // MARK: - Resampling / conditioning
 
     static func prepare(_ samples: [Float], sampleRate: Double) -> [Float] {
@@ -110,7 +128,10 @@ enum SingItBackAnalyzer {
 
     // MARK: - Pitch + energy
 
-    static func track(_ x: [Float]) -> [Frame] {
+    static func track(_ x: [Float]) -> [Frame] { voice(rawFrames(x)) }
+
+    /// Per-frame level + YIN pitch/aperiodicity, before voicing decisions.
+    static func rawFrames(_ x: [Float]) -> [Frame] {
         let n = x.count
         let span = yinWindow + tauMax + 1
         guard n >= span else { return [] }
@@ -175,6 +196,13 @@ enum SingItBackAnalyzer {
                 frames[f].midi = 69 + 12 * log2(hz / 440)
             }
         }
+        return frames
+    }
+
+    /// Voicing + octave guard + smoothing.
+    static func voice(_ raw: [Frame]) -> [Frame] {
+        var frames = raw
+        let count = frames.count
         // Voicing: periodic enough and loud enough (relative to the loudest part, and absolutely).
         let sorted = frames.map(\.db).sorted()
         let peak = sorted.isEmpty ? -120 : sorted[min(sorted.count - 1, sorted.count * 98 / 100)]

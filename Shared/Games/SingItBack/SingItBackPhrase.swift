@@ -208,7 +208,7 @@ enum SingItBackPhrases {
         for i in 0..<n {
             if tpl.repeats[i], i > 0 { semis[i] = semis[i - 1]; continue }
             let base = tpl.levels[i] * range
-            semis[i] = max(0, min(range, (base + 500) / 1000 + rng.int(in: -1...1)))
+            semis[i] = max(0, min(range, (base + 500) / 1000 + rng.int(in: -2...2)))
             // No accidental repeats: nudge away from the previous pitch.
             if i > 0, semis[i] == semis[i - 1] { semis[i] = semis[i] >= range ? semis[i] - 2 : semis[i] + 2 }
         }

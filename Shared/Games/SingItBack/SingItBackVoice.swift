@@ -94,6 +94,33 @@ enum SingItBackVoice {
         return out
     }
 
+    /// The robot choir re-singing a RECORDING from its features (the friend's take, as data that fits in the
+    /// message): every sung note follows the 50 ms pitch contour (legato steps, so scoops, wobbles and cracks come
+    /// through), with the vowel that was heard and a soft "l" at each note start.
+    static func performance(of features: SingItBackFeatures, leadIn: Double = 0.3) -> [SungNote] {
+        guard let first = features.notes.first else { return [] }
+        let step = SingItBackFeatures.contourStepMs
+        var out: [SungNote] = []
+        for n in features.notes {
+            let vowel = SingItBackVowel(rawValue: n.v) ?? .ah
+            let base = Double(n.p > 0 ? n.p : (features.contourBase + 150)) / 10
+            var t = n.on
+            var firstPiece = true
+            while t < n.on + n.dur {
+                let len = min(step, n.on + n.dur - t)
+                let k = (t + len / 2 - features.contourStart) / step
+                let level = k >= 0 && k < features.contour.count ? features.contour[k] : 0
+                let midi = features.contourPitch(level).map { Double($0) / 10 } ?? base
+                out.append(SungNote(onset: leadIn + Double(t - first.on) / 1000, duration: Double(len) / 1000,
+                                    midi: abs(midi - base) > 7 ? base : midi,
+                                    consonant: firstPiece ? .l : .none, vowel: vowel))
+                firstPiece = false
+                t += len
+            }
+        }
+        return out
+    }
+
     static func render(phrase: SingItBackPhrase, style: Style = .robot, sampleRate: Double = 24000) -> [Float] {
         render(performance(of: phrase, style: style), style: style, sampleRate: sampleRate)
     }
@@ -184,7 +211,7 @@ enum SingItBackVoice {
         let cStart = starts[i]
         let nextStart = i + 1 < notes.count ? starts[i + 1] : Double.infinity
         let end = n.onset + n.duration
-        let legato = nextStart < end + 0.03
+        let legato = nextStart <= end + 0.03
         var voiceEnd = legato ? nextStart : end
         if n.coda == .p { voiceEnd = min(voiceEnd, end) - 0.04 }
 
@@ -254,6 +281,7 @@ enum SingItBackVoice {
         switch n.consonant {
         case .m, .n: startAmp = 0.3
         case .l, .r: startAmp = 0.45
+        case .none where i > 0 && notes[i - 1].onset + notes[i - 1].duration >= n.onset - 0.03: startAmp = 1   // legato step
         default: startAmp = 0.15
         }
         c.amp = startAmp + (1 - startAmp) * smooth(since / 0.03)
@@ -297,7 +325,7 @@ enum SingItBackVoice {
         var starts: [Double] = []
         for (i, n) in notes.enumerated() {
             var s = n.onset - consonantLength(n.consonant)
-            if i > 0 { s = max(s, notes[i - 1].onset + 0.08) }
+            if i > 0 { s = max(s, min(n.onset, notes[i - 1].onset + 0.08)) }
             starts.append(s)
         }
         let block = 32
