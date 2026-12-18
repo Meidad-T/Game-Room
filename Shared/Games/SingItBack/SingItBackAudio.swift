@@ -171,11 +171,18 @@ final class SingItBackAudio: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    /// Writes mono PCM as AAC (.m4a).
-    static func writeM4A(_ x: [Float], sampleRate: Double, to url: URL) throws {
+    /// Writes mono PCM as AAC (.m4a), at half the rate when it's >= 32 kHz (a voice needs no more; half the bytes).
+    static func writeM4A(_ input: [Float], sampleRate inRate: Double, to url: URL) throws {
         try? FileManager.default.removeItem(at: url)
+        var x = input, sampleRate = inRate
+        if sampleRate >= 32_000 {
+            x = stride(from: 0, to: input.count - 1, by: 2).map { (input[$0] + input[$0 + 1]) / 2 }
+            sampleRate /= 2
+        }
         let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: sampleRate,
-                                       AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64_000]
+                                       AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 48_000,
+                                       AVEncoderBitRateStrategyKey: AVAudioBitRateStrategy_Constant,
+                                       AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue]
         let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         guard let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(max(1, x.count))),
               let ch = buf.floatChannelData else { throw NSError(domain: "SingItBack", code: 1) }

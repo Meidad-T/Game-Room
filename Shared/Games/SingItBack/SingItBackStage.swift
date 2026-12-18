@@ -1055,12 +1055,14 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         let left = -cw / 2 + 18
         // Header: whose take + the round summary.
         let other = 1 - t.seat
-        let h1 = SingItBackArt.label(SingItBackArt.text(mine ? "YOUR TAKE" : "\(name(t.seat).uppercased())'S TAKE", 11, .bold,
+        let h1 = SingItBackArt.label(SingItBackArt.text(mine ? "YOUR TAKE" : "THEIR TAKE", 11, .bold,
                                                         Theme.P.textDim, kern: 1.4), align: .left)
         h1.position = CGPoint(x: left, y: ch / 2 - 18)
         card.addChild(h1)
         var summary = "TOTAL \(R.total(t.after, seat: t.seat))"
-        if let op = R.points(t.after, seat: other, round: round) { summary = "\(name(other).uppercased()) \(op) · " + summary }
+        if let op = R.points(t.after, seat: other, round: round) {
+            summary = "\(other == localSeat ? "YOU" : name(other).uppercased()) \(op) · " + summary
+        }
         let h2 = SingItBackArt.label(SingItBackArt.text(summary, 11, .bold, Theme.P.textFaint, kern: 1.0), align: .right)
         h2.position = CGPoint(x: cw / 2 - 18, y: ch / 2 - 18)
         card.addChild(h2)

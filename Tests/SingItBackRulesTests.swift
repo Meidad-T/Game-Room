@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import GameRoomLab
 
@@ -265,6 +266,42 @@ final class SingItBackRulesTests: XCTestCase {
         XCTAssertNotNil(s2.submit(R.botMove(for: 1, in: s2.current, rng: &rng)))
         s2.attach(TurnAttachment(fileURL: file.appendingPathExtension("gone"), filename: "x.m4a"))
         XCTAssertTrue(try XCTUnwrap(s2.outgoingTurn(names: [], iconDrawer: { _, _ in })).attachments.isEmpty)
+    }
+    // MARK: Recording file + anti-redo store
+
+    /// The take is written as a small mono AAC .m4a that plays back (what goes to the chat).
+    func testRecordingIsWrittenAsMonoAAC() throws {
+        let rate = 48_000.0
+        let x = (0..<Int(rate * 2)).map { Float(0.3 * sin(2 * Double.pi * 220 * Double($0) / rate)) }
+        let url = SingItBackAudio.folder.appendingPathComponent("test-take.m4a")
+        try SingItBackAudio.writeM4A(x, sampleRate: rate, to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let f = try AVAudioFile(forReading: url)
+        XCTAssertEqual(f.fileFormat.channelCount, 1)
+        XCTAssertEqual(f.fileFormat.settings[AVFormatIDKey] as? UInt32, kAudioFormatMPEG4AAC)
+        XCTAssertEqual(Double(f.length) / f.fileFormat.sampleRate, 2, accuracy: 0.1)
+        let bytes = try XCTUnwrap(try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int)
+        print("SING-IT-BACK 2 s take:", bytes, "bytes")
+        XCTAssertLessThan(bytes, 120_000)   // a few hundred KB at most for a whole take
+        XCTAssertTrue(try AVAudioPlayer(contentsOf: url).duration > 1.9)
+        // The in-memory WAV of the synth plays too.
+        XCTAssertTrue(try AVAudioPlayer(data: SingItBackAudio.wav(x, sampleRate: rate)).duration > 1.9)
+    }
+
+    func testRoundStoreKeepsTheTakeAndClears() {
+        let s = newState(71)
+        let key = SingItBackRoundStore.key(s, 0)
+        SingItBackRoundStore.clear(key)
+        XCTAssertFalse(SingItBackRoundStore.started(key))
+        SingItBackRoundStore.begin(key)
+        XCTAssertTrue(SingItBackRoundStore.started(key))
+        XCTAssertNil(SingItBackRoundStore.savedMove(key))
+        var rng = SeededRandom(raw: 8)
+        let m = R.botMove(for: 0, in: s, rng: &rng)
+        SingItBackRoundStore.save(key, move: m)
+        XCTAssertEqual(SingItBackRoundStore.savedMove(key), m)
+        SingItBackRoundStore.clear(key)
+        XCTAssertFalse(SingItBackRoundStore.started(key))
     }
 }
 
