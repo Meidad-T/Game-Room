@@ -499,6 +499,20 @@ final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceivi
         super.viewDidAppear(animated)
         if isLive { startLiveTimer() }
         GameSoundEngine.shared.resume()   // on screen = in the foreground (in case a resign/active pair was missed)
+        #if DEBUG
+        // Lab review flags: `-uiMusic quiz` (any GameMusicTrack, `-uiMusicIntensity 0.8`) plays a track on any game;
+        // `-uiQuickSettings YES` opens the quick settings row once the screen is up.
+        if let name = UserDefaults.standard.string(forKey: "uiMusic"), let track = GameMusicTrack(rawValue: name) {
+            let raw = UserDefaults.standard.double(forKey: "uiMusicIntensity"), i = raw > 0 ? raw : 0.7
+            GameSound.startMusic(track, intensity: i, owner: stage)
+        }
+        if UserDefaults.standard.bool(forKey: "uiQuickSettings") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self, QuickSettings.overlay(in: self.view) == nil else { return }
+                if let b = self.quickButton { QuickSettings.toggle(in: self.view, below: b.frame) } else { self.toggleQuickSettings() }
+            }
+        }
+        #endif
     }
 
     private func startLiveTimer() {

@@ -103,3 +103,19 @@ min 78 pt, spacing 10, card radius 20. Bubble 300×200 @3x, icon 100 pt.
 ## Next
 - Tune other games' icons to `GameArt.duskTile` (their lanes). Consider SF Pro for `Theme.font` once games migrate.
 - Real-device check of the Messages drawer + bubble in a chat (only previewed in the Lab here).
+
+## Sound (feature/sound)
+- Core sound system: `GameSound` (public API + settings `gr.music` / `gr.soundEffects`, `settingsDidChange` also
+  posted by `Haptics.isEnabled`), `GameSoundEngine` (one AVAudioEngine + one AVAudioSourceNode, `.ambient` only over
+  the default category, lazy start, idle pause, suspend/resume on resign/background, interruption / route /
+  configuration / media-reset recovery, XCTest = offline), `GameSoundMixer` (48 voices, 2 music decks, ducking,
+  limiter, trylock inbox), `GameSoundEffects` (17 synthesized effects), `GameMusicTracks` / `GameMusicInstruments` /
+  `GameMusicBank` (5 procedural tracks, 8 intensity layers, sample-accurate sequencer), `GameStage+Sound`.
+- Quick settings: `QuickSettingsView` (Music gold / Sound effects mint / Haptics sky; off = grey + strike / slashed
+  symbol), `QuickSettings.toggle(in:below:)`, `QuickSettingsAvatarButton` (+ `.mine()` for UIKit screens). Host: tap
+  my HUD circle; `hidesHUD` stages get the avatar button (`quickSettingsButton` placement; Color Contest = `.hidden`
+  + its own "You" avatar). Lab flags: `-uiQuickSettings YES`, `-uiMusic <track>` (+ `-uiMusicIntensity 0.8`).
+- Host plays `.win` / `.lose` on the result card (`playsResultSounds`), fades the stage's music at end of my turn,
+  on the result and on disappear. Containers stop music when a party screen is removed.
+- Mix tuned by measurement (no listening on the build machine): music RMS ~-17..-20 dBFS at intensity 0.5-0.95,
+  energy kept above 120 Hz so phone speakers carry it (bass in octave 2-3 with harmonics, short kick tails).
