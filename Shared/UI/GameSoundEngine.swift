@@ -287,6 +287,12 @@ final class GameSoundEngine {
     /// Nothing audible for 4 s and no music wanted: pause (saves battery; the next sound restarts it).
     private func pauseIfIdle() {
         guard let e = engine, e.isRunning else { idleTimer?.invalidate(); idleTimer = nil; return }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "uiSoundProbe") {   // Lab: `-uiSoundProbe YES` logs the live output level
+            NSLog("GAMEROOM-SOUND: peak %.3f voices %d music %@ track %@", mixer.lastPeak, mixer.activeVoices,
+                  mixer.musicAlive ? "on" : "off", playingTrack?.rawValue ?? "-")
+        }
+        #endif
         let silentFrames = mixer.framesRendered - mixer.lastAudibleFrame
         guard request == nil, playingTrack == nil, !mixer.musicAlive, mixer.activeVoices == 0,
               Double(silentFrames) > 4 * GameSoundMixer.sampleRate else { return }
