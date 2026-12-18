@@ -306,9 +306,14 @@ enum SingItBackAnalyzer {
                 for k in (f + 5)...(g - 5) {
                     let depth = max(dip(es, k, f, g), dip(ds, k, f, g))
                     guard depth >= 4.5 else { continue }
-                    // Same pitch on both sides (a held note's vibrato / room wobble, or "la la" on one note): deeper dip needed.
-                    let before = median((k - 5...k - 2).map { frames[$0].midi }), after = median((k + 2...k + 5).map { frames[$0].midi })
-                    if abs(after - before) < 0.5 && depth < dipFlat { continue }
+                    // A shallow dip only counts between two steady, different pitches (a legato note change). Same
+                    // pitch on both sides (vibrato / room wobble on a held note, or "la la" on one note) or a pitch
+                    // still moving (a slide crossing a formant) needs a deeper dip.
+                    if depth < dipFlat {
+                        let l = (k - 5...k - 2).map { frames[$0].midi }, r = (k + 2...k + 5).map { frames[$0].midi }
+                        let steady = l.max()! - l.min()! < 1.0 && r.max()! - r.min()! < 1.0
+                        if !steady || abs(median(r) - median(l)) < 0.5 { continue }
+                    }
                     if let last = cuts.last, k - last < 6 {
                         // Two minima of one dip: keep the deeper.
                         if ds[k] + es[k] < ds[last] + es[last] { cuts[cuts.count - 1] = k }
@@ -324,8 +329,11 @@ enum SingItBackAnalyzer {
                     let right = (k + 2...k + 6).map { frames[$0].midi }
                     let lm = median(left), rm = median(right)
                     let jump = abs(rm - lm)
-                    let stable = (left.max()! - left.min()!) < 1.2 && (right.max()! - right.min()!) < 1.2
-                    if jump >= 1.2 && stable {
+                    // A real step: both sides steady, and the change much bigger than the wobble inside each side
+                    // (the end of a slide or a vibrato swing is not a new note).
+                    let wobble = max(left.max()! - left.min()!, right.max()! - right.min()!)
+                    let middle = abs(frames[k + 1].midi - frames[k - 1].midi)
+                    if jump >= 1.0 && wobble < 1.2 && jump >= 2.5 * wobble && middle >= 0.4 * jump {
                         if let b = best, k - b.k <= 4 { if jump > b.jump { best = (k, jump) } } else {
                             if let b = best { stepCuts.append(b.k) }
                             best = (k, jump)

@@ -1,3 +1,4 @@
+import Accelerate
 import XCTest
 @testable import GameRoomLab
 
@@ -127,7 +128,7 @@ final class SingItBackEngineTests: XCTestCase {
     // MARK: - Vowels
 
     /// Five notes (one per vowel, varied consonants and pitches) per voice type and key; accuracy over all notes.
-    private func vowelAccuracy(deviant: Bool) -> Double {
+    private func vowelAccuracy(deviant: Bool, measured: Bool = false) -> Double {
         var ok = 0, all = 0
         let voices: [(Voice.Style, Double)] = [(.man, 43), (.woman, 53), (.child, 57)]
         for (vi, (base, low)) in voices.enumerated() {
@@ -140,6 +141,7 @@ final class SingItBackEngineTests: XCTestCase {
                 }
                 var st = base
                 st.seed = UInt64(10 * vi + k + 1)
+                if measured { st.vowelTable = SingItBackFormants.measured[["men", "women", "children"][vi]] }
                 if deviant {
                     st.formantJitter = 0.08; st.tilt += k % 2 == 0 ? 0.4 : -0.4; st.bandwidth = 1.4; st.noise = 0.05
                 }
@@ -158,9 +160,14 @@ final class SingItBackEngineTests: XCTestCase {
     func testVowelClassifierAcrossVoiceTypes() {
         let plain = vowelAccuracy(deviant: false)
         let deviant = vowelAccuracy(deviant: true)
-        print("SingItBack vowel accuracy: model voices \(plain), deviant voices \(deviant)")
+        // Voices built from MEASURED formants of men, women and children (not the model table).
+        let measured = vowelAccuracy(deviant: false, measured: true)
+        let measuredDeviant = vowelAccuracy(deviant: true, measured: true)
+        print("SingItBack vowel accuracy: model voices \(plain) / deviant \(deviant); measured voices \(measured) / deviant \(measuredDeviant)")
         XCTAssertGreaterThanOrEqual(plain, 0.93)
         XCTAssertGreaterThanOrEqual(deviant, 0.85)
+        XCTAssertGreaterThanOrEqual(measured, 0.9)
+        XCTAssertGreaterThanOrEqual(measuredDeviant, 0.85)
     }
 
     // MARK: - Scoring with the synthetic singer
@@ -177,6 +184,36 @@ final class SingItBackEngineTests: XCTestCase {
             }
         }
         print("SingItBack good copies: min \(totals.min()!) avg \(totals.reduce(0, +) / totals.count)")
+    }
+
+    /// Adds a room: exponentially decaying noise tail (`rt60` s) at `wet` relative energy on top of the direct sound.
+    private func room(_ x: [Float], rt60: Double, wet: Float) -> [Float] {
+        let n = Int(rt60 * 16000)
+        var rng = SeededRandom(raw: 5)
+        var ir = (0..<n).map { i in Float(rng.jitter(1) * exp(-6.9 * Double(i) / Double(n))) }
+        let e = ir.reduce(0) { $0 + $1 * $1 }.squareRoot()
+        for i in ir.indices { ir[i] *= wet / e }
+        ir[0] += 1
+        var padded = [Float](repeating: 0, count: x.count + n - 1)
+        padded.replaceSubrange((n - 1)..<(n - 1 + x.count), with: x)
+        var out = [Float](repeating: 0, count: x.count)
+        vDSP_conv(padded, 1, Array(ir.reversed()), 1, &out, 1, vDSP_Length(x.count), vDSP_Length(n))
+        return out
+    }
+
+    func testGoodCopiesInAReverberantRoomStillScoreWell() {
+        var totals: [Int] = []
+        for seed in UInt64(1)...6 {
+            for r in 0..<3 {
+                let p = phrase(seed &* 6007, r, Int(seed % 2))
+                let st = copier(seed)
+                let x = room(Voice.render(Voice.performance(of: p, style: st), style: st, sampleRate: 16000), rt60: 0.4, wet: 0.5)
+                totals.append(Score.score(A.analyze(samples: x, sampleRate: 16000, phraseStartMs: 400), phrase: p).total)
+            }
+        }
+        print("SingItBack good copies in a room (RT60 0.4 s): min \(totals.min()!) avg \(totals.reduce(0, +) / totals.count)")
+        XCTAssertGreaterThanOrEqual(totals.reduce(0, +) / totals.count, 85)
+        XCTAssertGreaterThanOrEqual(totals.min()!, 60)
     }
 
     func testTranspositionAndLateStartDoNotMatter() {
@@ -341,11 +378,37 @@ final class SingItBackEngineTests: XCTestCase {
         XCTAssertEqual(Score.score(f, phrase: p), s)
         // Spamming extra notes is penalised.
         var spam = exact(p, shift: 0)
-        for i in 0..<12 { spam.notes.append(SingItBackSungNote(on: 40 + i * 150, dur: 120, p: 600 + 13 * i, v: i % 5, c: 9)) }
+        for i in 0..<12 { spam.notes.append(SingItBackSungNote(on: 40 + i * 150, dur: 120, p: 480 + 20 * (i % 3), v: i % 5, c: 9)) }
         spam.notes.sort { $0.on < $1.on }
         let spammed = Score.score(spam, phrase: p)
-        XCTAssertGreaterThan(spammed.extras, 8)
-        XCTAssertLessThan(spammed.total, 75)
+        XCTAssertEqual(spammed.extras, 12)
+        XCTAssertEqual(spammed.total, 50)       // 11 over the allowance: x0.5 (the floor)
+        // Pieces of a held note at its own pitch (heard in parts / an echo) are not extra notes.
+        var pieces = exact(p, shift: 0)
+        for i in 0..<4 { pieces.notes.append(SingItBackSungNote(on: p.onsetMs(i) + 300, dur: 200, p: p.pitchTenths(i) + 4, v: 2, c: 9)) }
+        pieces.notes.sort { $0.on < $1.on }
+        XCTAssertEqual(Score.score(pieces, phrase: p).extras, 0)
+        XCTAssertEqual(Score.score(pieces, phrase: p).total, 100)
+    }
+
+    func testBotImitationsAreWellFormedAndFollowSkill() {
+        var good: [Int] = [], bad: [Int] = []
+        for seed in UInt64(1)...40 {
+            let p = phrase(seed, Int(seed % 3))
+            var rng = SeededRandom(raw: seed)
+            let a = SingItBackFeatures.imitation(of: p, skill: 1, rng: &rng)
+            let b = SingItBackFeatures.imitation(of: p, skill: 0.1, rng: &rng)
+            for f in [a, b] {
+                XCTAssertTrue(f.isWellFormed)
+                XCTAssertEqual(SingItBackFeatures(packed: f.packed()), f)
+            }
+            good.append(Score.score(a, phrase: p).total); bad.append(Score.score(b, phrase: p).total)
+        }
+        XCTAssertGreaterThanOrEqual(good.min()!, 90)
+        XCTAssertLessThan(bad.reduce(0, +) / bad.count, 70)
+        var r1 = SeededRandom(raw: 9), r2 = SeededRandom(raw: 9)
+        XCTAssertEqual(SingItBackFeatures.imitation(of: phrase(5, 2), skill: 0.6, rng: &r1),
+                       SingItBackFeatures.imitation(of: phrase(5, 2), skill: 0.6, rng: &r2))
     }
 
     func testHostileFeaturesNeverTrap() {

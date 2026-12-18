@@ -121,3 +121,42 @@ struct SingItBackFeatures: Codable, Equatable {
         self.notes = notes; self.contourStart = contourStart; self.contourBase = contourBase; self.contour = contour
     }
 }
+
+extension SingItBackFeatures {
+    /// A bot's take on `phrase` as features (no audio): `skill` 0...1 sets pitch / timing spread, vowel slips and
+    /// missed notes. Key and start offset are random (the score ignores both). Deterministic from `rng`.
+    static func imitation(of phrase: SingItBackPhrase, skill: Double, rng: inout SeededRandom) -> SingItBackFeatures {
+        let s = skill < 0 ? 0 : (skill > 1 ? 1 : skill)
+        let key = rng.int(in: -70...70)
+        let start = rng.int(in: 0...25) * 10 - 50
+        var notes: [SingItBackSungNote] = []
+        for i in phrase.notes.indices {
+            if rng.chance(0.25 * (1 - s)) { continue }                                   // missed
+            let pitchSpread = 2 + Int(40 * (1 - s))                                        // tenths
+            let timeSpread = 2 + Int(30 * (1 - s))                                         // x10 ms
+            let on = (phrase.onsetMs(i) + start) / 10 * 10 + 10 * rng.int(in: -timeSpread...timeSpread)
+            let dur = max(100, phrase.lengthMs(i) / 10 * 10 - 60)
+            var v = phrase.notes[i].vowel.rawValue
+            if rng.chance(0.4 * (1 - s)) { v = rng.int(5) }
+            let p = phrase.pitchTenths(i) + key + rng.int(in: -pitchSpread...pitchSpread)
+            notes.append(SingItBackSungNote(on: max(onRange.lowerBound, min(onRange.upperBound, on)), dur: dur,
+                                            p: max(pitchRange.lowerBound, min(pitchRange.upperBound, p)), v: v, c: 5 + rng.int(5)))
+        }
+        notes.sort { $0.on < $1.on }
+        // Contour: the notes' pitches at 50 ms steps.
+        let first = notes.first?.on ?? 0
+        let cs = (first - 250) / 10 * 10
+        let lowest = notes.map(\.p).min() ?? 600
+        let base = max(0, lowest - 50)
+        var contour: [Int] = []
+        if let last = notes.last {
+            var t = cs
+            while t < last.on + last.dur && contour.count < maxContour {
+                let n = notes.last { $0.on <= t && t < $0.on + $0.dur }
+                contour.append(n.map { max(1, min(contourLevels, ($0.p - base) / 5 + 1)) } ?? 0)
+                t += contourStepMs
+            }
+        }
+        return SingItBackFeatures(notes: notes, contourStart: max(onRange.lowerBound, cs), contourBase: base, contour: contour)
+    }
+}
