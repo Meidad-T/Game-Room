@@ -400,10 +400,21 @@ enum SingItBackAnalyzer {
             if e - k + 1 >= 3 { stretches.append((k, e, median((k...e).map { frames[$0].midi }))) }
             k = e + 1
         }
+        /// Inside one long glide (the slide that ends each phrase) the pitch keeps moving the same way before, between
+        /// and after two short "stretches" (a slow slide looks steady for a few frames): that's not two held notes.
+        func insideGlide(_ a: (a: Int, b: Int, m: Double), _ b: (a: Int, b: Int, m: Double)) -> Bool {
+            guard a.b - a.a + 1 < 10 || b.b - b.a + 1 < 10 else { return false }
+            let up = b.m > a.m
+            let before = (max(f, a.a - 12)...max(f, a.a - 3)).map { frames[$0].midi }.filter { $0 > 0 }
+            let after = (min(g, b.b + 3)...min(g, b.b + 12)).map { frames[$0].midi }.filter { $0 > 0 }
+            guard before.count >= 3, after.count >= 3 else { return false }
+            let mb = median(before), ma = median(after)
+            return up ? (mb < a.m - 0.5 && ma > b.m + 0.5) : (mb > a.m + 0.5 && ma < b.m - 0.5)
+        }
         var out: [Int] = []
         for i in stretches.indices.dropFirst() {
             let a = stretches[i - 1], b = stretches[i]
-            guard abs(b.m - a.m) >= 1.5, b.a - a.b <= 22 else { continue }
+            guard abs(b.m - a.m) >= 1.5, b.a - a.b <= 22, !insideGlide(a, b) else { continue }
             // Where the glide crosses the midpoint (the new note starts there).
             var c = (a.b + b.a + 1) / 2
             for j in (a.b + 1)...b.a where abs(frames[j].midi - b.m) < abs(frames[j].midi - a.m) { c = j; break }

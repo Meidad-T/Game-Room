@@ -354,17 +354,27 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         banner.size = CGSize(width: w.rounded(), height: 26)
     }
 
-    /// "4 NOTES · SING boop · la" — the distinct words of the phrase, in their vowel colors.
+    /// "SING  la  ×5 + A LOOONG GLIDE ↗" — the round's one syllable in its vowel color.
     private func setCaption(_ p: SingItBackPhrase, prefix: String? = nil) {
         let out = NSMutableAttributedString(attributedString: SingItBackArt.text(
-            (prefix.map { $0 + " · " } ?? "") + "\(p.notes.count) NOTES · SING  ", 11, .bold, Theme.P.textDim, kern: 1.2))
-        var seen: [String] = []
-        for n in p.notes where !seen.contains(n.syl.text) {
-            if !seen.isEmpty { out.append(SingItBackArt.text(" · ", 12, .bold, Theme.P.textFaint)) }
-            seen.append(n.syl.text)
-            out.append(SingItBackArt.text(n.syl.text, 15, .heavy, SingItBackArt.vowelColor(n.vowel), rounded: true))
-        }
+            (prefix.map { $0 + " · " } ?? "") + "SING  ", 11, .bold, Theme.P.textDim, kern: 1.2))
+        out.append(SingItBackArt.text(p.syllable.text, 16, .heavy, SingItBackArt.vowelColor(p.syllable.vowel), rounded: true))
+        out.append(SingItBackArt.text("  ×\(p.melodyCount) + A LOOONG GLIDE \(Self.arrows(p))", 11, .bold, Theme.P.textDim, kern: 1.2))
         caption.attributedText = out
+    }
+
+    /// The glide's direction(s): "↗", "↘", "↗↘".
+    private static func arrows(_ p: SingItBackPhrase) -> String {
+        guard let g = p.glideIndex else { return "" }
+        return p.notes[g].legs.map { $0 > 0 ? "↗" : "↘" }.joined()
+    }
+
+    /// "then a looong glide up to a squeak" etc.
+    private static func glideLine(_ p: SingItBackPhrase) -> String {
+        guard let g = p.glideIndex else { return "" }
+        let legs = p.notes[g].legs
+        if legs.count > 1 { return legs[0] > 0 ? "up to a squeak, down to a growl" : "down to a growl, up to a squeak" }
+        return legs[0] > 0 ? "a looong glide up to a squeak" : "a looong glide down to a growl"
     }
 
     private func setHint(_ text: String?) {
@@ -607,9 +617,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         title.position = CGPoint(x: bottomRect.midX, y: cy)
         titleNode.addChild(title)
         let p = R.phrase(s, step: s.step)
-        let words = Set(p.notes.map(\.syl.text)).count
-        let sub = ["Short and sweet", "Bigger jumps + a slide", "Wild range + a long note"][min(round, 2)]
-        let l1 = SingItBackArt.label(SingItBackArt.text("\(p.notes.count) notes · \(words) words · \(sub)", 13, .semibold, Theme.P.textDim))
+        let l1 = SingItBackArt.label(SingItBackArt.text("\(p.syllable.text) ×\(p.melodyCount), then \(Self.glideLine(p))", 13, .semibold, Theme.P.textDim))
         l1.position = CGPoint(x: bottomRect.midX, y: cy - 30)
         titleNode.addChild(l1)
         if let me = localSeat, let fp = R.points(s, seat: 1 - me, round: round) {
@@ -706,7 +714,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
             self?.askMicrophone()
         }
         let sung = pcm[Self.key(R.phrase(s, step: step))]?.preset
-        let line = sung.map { "Sung by \($0.title) · same notes + words, any key" } ?? "Same notes, same words. Any key is fine."
+        let line = sung.map { "Sung by \($0.title) · same sound + swoosh, any key" } ?? "Same notes, same swoosh. Any key is fine."
         let l = SingItBackArt.label(SingItBackArt.text(line, 13, .semibold, Theme.P.textDim))
         l.position = CGPoint(x: bottomRect.midX, y: y - 42)
         titleNode.addChild(l)
@@ -1233,7 +1241,17 @@ final class SingItBackStage: GameStage<SingItBackRules> {
     // MARK: The take card (own result / friend's reveal)
 
     /// Only a sung take has a recording in the chat (skips / interrupted rounds don't).
-    private static let voiceHint = "Their real voice is in the chat as an audio message"
+    private static let voiceHint = "Their recording is in the chat — tap it to listen"
+
+    /// My take's recording goes out with this turn (it exists: real takes, or a Lab demo take).
+    private func recordingLine(_ t: Take) -> String? {
+        var has = t.file.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        #if DEBUG
+        if t.samples != nil { has = true }
+        #endif
+        guard has, sung(t) else { return nil }
+        return "Your recording goes to the chat for \(name(1 - t.seat))"
+    }
 
     /// The take's contour as a line in the phrase's key and time (the score's key shift and start offset removed).
     private func linePoints(_ t: Take, upTo limit: Double = .infinity) -> [(ms: Double, tenths: Double?)] {
@@ -1266,8 +1284,8 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         staff.showAll()
         staff.setPlayhead(ms: nil)
         staff.setLine(linePoints(t))
-        staff.showResults(t.score.notes, animated: animated)
-        setHint(mine || !sung(t) ? nil : Self.voiceHint)
+        staff.showResults(t.score.notes, animated: animated, glide: sung(t) ? t.score.glide : -1)
+        setHint(mine ? recordingLine(t) : (sung(t) ? Self.voiceHint : nil))
 
         let kind = R.take(t.after, seat: t.seat, round: round)
         let cw = min(bottomRect.width - 20, 400), ch = cardHeight
@@ -1298,12 +1316,12 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         let big = SingItBackArt.label(bigText(animated ? 0 : score, final: !animated), align: .left)
         big.position = CGPoint(x: left - 2, y: ch / 2 - 58)
         card.addChild(big)
-        let verdict = SingItBackArt.label(SingItBackArt.text(R.verdict(score, take: kind), 15, .bold,
+        let verdict = SingItBackArt.label(SingItBackArt.text(R.verdict(score, take: kind, glide: t.score.glide), 15, .bold,
                                                              score >= 90 ? Theme.P.gold : SingItBackArt.accent), align: .left)
         verdict.position = CGPoint(x: left, y: ch / 2 - 93)
         card.addChild(verdict)
         let barX = cw * 0.03, barW = cw / 2 - barX - 18
-        let parts = [("PITCH", t.score.pitch), ("RHYTHM", t.score.rhythm), ("WORDS", t.score.words)]
+        let parts = [("PITCH", t.score.pitch), ("RHYTHM", t.score.rhythm), ("SOUND", t.score.words)]
         var fills: [(SKSpriteNode, CGFloat)] = []
         for (i, (label, value)) in parts.enumerated() {
             let y = ch / 2 - 38 - CGFloat(i) * 22
@@ -1546,7 +1564,8 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         for round in 0..<rows {
             y -= rh
             label("R\(round + 1)", 14, .bold, Theme.P.text, x: left, y: y + 7, align: .left)
-            label("\(SingItBackPhrases.specs[round].count) notes", 11, .semibold, Theme.P.textFaint, x: left, y: y - 9, align: .left)
+            let rp = R.phrase(s, step: R.step(round: round, seat: 0))
+            label("\(rp.syllable.text) + \(Self.arrows(rp))", 11, .semibold, Theme.P.textFaint, x: left, y: y - 9, align: .left)
             let p0 = R.points(s, seat: 0, round: round) ?? 0, p1 = R.points(s, seat: 1, round: round) ?? 0
             for seat in 0..<2 {
                 let pts = seat == 0 ? p0 : p1
@@ -1607,6 +1626,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
             for i in notes.indices {
                 notes[i].midi += Double(rng.int(in: -6...6))
                 notes[i].vowel = SingItBackVowel(rawValue: rng.int(5)) ?? .ah
+                notes[i].legs = []          // ...and no swoosh at all
             }
         }
         var x = SingItBackVoice.render(notes, style: st, sampleRate: rate)

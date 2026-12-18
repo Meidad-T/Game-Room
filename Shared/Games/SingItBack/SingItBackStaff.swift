@@ -1,8 +1,9 @@
 import SpriteKit
 import UIKit
 
-/// The karaoke-for-robots staff: a glass card where each note of the phrase is a rounded syllable bubble, placed left to
-/// right in time and up / down by pitch (higher = higher), plus a playhead and a sung pitch line drawn over them.
+/// The karaoke staff: one glass lane where each note of the phrase is a rounded syllable bubble ("la", "laaaa" on long
+/// notes), placed left to right in time and up / down by pitch (higher = higher), the GLIDE as a big swoosh with an
+/// arrow (and a wobble at its end), plus a playhead and a sung pitch line drawn over them.
 ///
 /// Time -> x is piecewise linear over the note onsets: every note gets at least the room its word needs, the rest
 /// is proportional to time, so long notes look long and an 8-note phrase still fits an iPhone SE.
@@ -73,6 +74,7 @@ final class SingItBackStaffNode: SKNode {
 
     func setPhrase(_ p: SingItBackPhrase) {
         phrase = p
+        glideTip = nil
         bubbleLayer.removeAllChildren()
         connectors.removeAllChildren()
         markLayer.removeAllChildren()
@@ -82,7 +84,7 @@ final class SingItBackStaffNode: SKNode {
         clearLine()
         let n = p.notes.count
         guard n > 0 else { return }
-        bubbleHeight = max(24, min(34, inner.height * 0.2))
+        bubbleHeight = max(24, min(36, inner.height * 0.21))
         let words = p.words
         // Word widths at a font that lets the minimum widths fit.
         var font = min(17, bubbleHeight * 0.52)
@@ -117,10 +119,10 @@ final class SingItBackStaffNode: SKNode {
         }
         knots.append((Double(p.onsetMs(n - 1) + p.lengthMs(n - 1)), x))
 
-        // Pitch -> y (at most 1.5 pt per tenth = 15 pt per semitone; the range fills the card).
+        // Pitch -> y (at most 1.5 pt per tenth = 15 pt per semitone; the range, glide included, fills the card).
         let pitches = (0..<n).map { p.pitchTenths($0) }
-        lowTenths = pitches.min() ?? 600
-        highTenths = pitches.max() ?? 600
+        lowTenths = p.lowestTenths
+        highTenths = p.highestTenths
         let span = CGFloat(max(1, highTenths - lowTenths))
         perTenth = min(1.5, (inner.height - bubbleHeight - 6) / span)
         midY = inner.midY
@@ -138,7 +140,8 @@ final class SingItBackStaffNode: SKNode {
         for i in 0..<n {
             let note = p.notes[i]
             let slot = max(minW[i] + 3, k * CGFloat(gaps[i]))
-            let w = min(slot - 3, max(minW[i], k * CGFloat(p.lengthMs(i))))
+            // A glide's bubble is just its word: the swoosh is the rest of the note.
+            let w = note.isGlide ? minW[i] : min(slot - 3, max(minW[i], k * CGFloat(p.lengthMs(i))))
             let size = CGSize(width: w.rounded(), height: bubbleHeight.rounded())
             let b = SKSpriteNode(texture: SingItBackArt.bubbleTexture(word: words[i], size: size, vowel: note.vowel,
                                                                       fontSize: font.rounded(), layer: .fill))
@@ -167,6 +170,87 @@ final class SingItBackStaffNode: SKNode {
                 s.lineCap = .round
                 connectors.addChild(s)
             }
+            if note.isGlide { addSwoosh(p, i, from: home.x + w / 2 - 6) }
+        }
+    }
+
+    /// Where the glide's arrow tip sits (for its result pill).
+    private var glideTip: CGPoint?
+
+    /// The glide: a thick ribbon along its path from the bubble, an arrow where it arrives, a wobble on the held end,
+    /// "squeak!" / "growl!" at the extremes.
+    private func addSwoosh(_ p: SingItBackPhrase, _ i: Int, from startX: CGFloat) {
+        let note = p.notes[i]
+        let on = Double(p.onsetMs(i)), len = Double(p.lengthMs(i))
+        let color = SingItBackArt.vowelColor(note.vowel)
+        let p0 = Double(p.pitchTenths(i))
+        func point(_ u: Double) -> CGPoint {
+            CGPoint(x: x(ms: on + u * len), y: y(tenths: p0 + 10 * SingItBackPhrases.glideSemis(note.legs, at: u)))
+        }
+        let arriveU = 0.85
+        let ribbon = CGMutablePath()
+        var started = false
+        var last = CGPoint.zero, before = CGPoint.zero
+        for k in 0...60 {
+            let u = arriveU * Double(k) / 60
+            var pt = point(u)
+            guard pt.x >= startX else { continue }
+            if !started { pt.x = startX; ribbon.move(to: pt); started = true } else { ribbon.addLine(to: pt) }
+            before = last
+            last = pt
+        }
+        guard started else { return }
+        let w = max(7, bubbleHeight * 0.36)
+        let band = SKShapeNode(path: ribbon)
+        band.strokeColor = color.withAlphaComponent(0.5)
+        band.lineWidth = w
+        band.lineCap = .round
+        band.lineJoin = .round
+        band.isAntialiased = true
+        connectors.addChild(band)
+        // The arrow head, along the last stretch of the ribbon.
+        let angle = atan2(last.y - before.y, last.x - before.x)
+        let head = CGMutablePath()
+        let size = w * 1.5
+        head.move(to: CGPoint(x: size * 0.9, y: 0))
+        head.addLine(to: CGPoint(x: -size * 0.5, y: size * 0.75))
+        head.addLine(to: CGPoint(x: -size * 0.5, y: -size * 0.75))
+        head.closeSubpath()
+        let arrow = SKShapeNode(path: head)
+        arrow.fillColor = color.withAlphaComponent(0.9)
+        arrow.strokeColor = .clear
+        arrow.position = last
+        arrow.zRotation = angle
+        connectors.addChild(arrow)
+        glideTip = last
+        // The wobble: a squiggle on the held end.
+        let squiggle = CGMutablePath()
+        let a = point(arriveU), b = point(1)
+        let cycles = 3.0, amp = min(6, bubbleHeight * 0.18)
+        squiggle.move(to: CGPoint(x: a.x + size * 0.9, y: a.y))
+        for k in 1...36 {
+            let f = Double(k) / 36
+            let xx = a.x + size * 0.9 + (b.x - a.x - size * 0.9) * CGFloat(f)
+            squiggle.addLine(to: CGPoint(x: xx, y: a.y + amp * CGFloat(f) * CGFloat(sin(2 * .pi * cycles * f))))
+        }
+        if b.x - a.x > size * 1.6 {
+            let wob = SKShapeNode(path: squiggle)
+            wob.strokeColor = color.withAlphaComponent(0.75)
+            wob.lineWidth = 3
+            wob.lineCap = .round
+            wob.lineJoin = .round
+            connectors.addChild(wob)
+        }
+        // "squeak!" at the top of a rising leg, "growl!" at the bottom of a falling one.
+        let path = SingItBackPhrases.glidePath(note.legs)
+        for (k, leg) in note.legs.enumerated() where 2 + 2 * k < path.count {
+            let u = Double(path[2 + 2 * k].at) / 1000
+            let tip = point(u)
+            let up = leg > 0
+            let l = SingItBackArt.label(SingItBackArt.text(up ? "squeak!" : "growl!", 11, .heavy, color, rounded: true))
+            l.position = CGPoint(x: min(inner.maxX - 24, max(inner.minX + 24, tip.x)),
+                                 y: max(inner.minY + 7, min(inner.maxY - 7, tip.y + (up ? 1 : -1) * (w * 0.5 + 9))))
+            connectors.addChild(l)
         }
     }
 
@@ -190,12 +274,14 @@ final class SingItBackStaffNode: SKNode {
         return max(inner.minY + 3, min(inner.maxY - 3, v))
     }
 
-    /// Target pitch (tenths) of the note sounding at `ms` (the nearest note outside them).
+    /// Target pitch (tenths) of the note sounding at `ms` (the nearest note outside them; along a glide's path).
     func targetTenths(at ms: Double) -> Double? {
         guard let p = phrase, !p.notes.isEmpty else { return nil }
         var best = 0
         for i in p.notes.indices where Double(p.onsetMs(i)) <= ms { best = i }
-        return Double(p.pitchTenths(best))
+        guard p.notes[best].isGlide else { return Double(p.pitchTenths(best)) }
+        let u = (ms - Double(p.onsetMs(best))) / Double(max(1, p.lengthMs(best)))
+        return Double(p.pitchTenths(best)) + 10 * SingItBackPhrases.glideSemis(p.notes[best].legs, at: u)
     }
 
     /// Index of the note sounding at `ms`, nil in rests / outside the phrase.
@@ -275,10 +361,31 @@ final class SingItBackStaffNode: SKNode {
     }
 
     /// After scoring: a small dot under each bubble (mint = nailed, gold = close, rose = missed); missed bubbles dim.
-    func showResults(_ notes: [SingItBackScore.NoteResult], animated: Bool) {
+    func showResults(_ notes: [SingItBackScore.NoteResult], animated: Bool, glide: Int = -1) {
         markLayer.removeAllChildren()
+        if glide >= 0, let tip = glideTip {
+            // The glide's own result, at its arrow.
+            let c = glide >= 75 ? SingItBackArt.good : (glide >= 40 ? Theme.P.gold : SingItBackArt.bad)
+            let l = SingItBackArt.label(SingItBackArt.text("GLIDE \(glide)", 10, .heavy, Theme.pick(UIColor(hex: 0x0E0D1F), .white), kern: 0.8))
+            let wv = l.frame.width + 14
+            let pill = SKSpriteNode(texture: SingItBackArt.dot(20))
+            pill.color = c
+            pill.colorBlendFactor = 1
+            pill.centerRect = CGRect(x: 0.45, y: 0.45, width: 0.1, height: 0.1)
+            pill.size = CGSize(width: wv, height: 18)
+            pill.position = CGPoint(x: min(inner.maxX - wv / 2, max(inner.minX + wv / 2, tip.x)),
+                                    y: max(inner.minY + 10, min(inner.maxY - 10, tip.y + (tip.y > inner.midY ? -20 : 20))))
+            pill.zPosition = 1
+            l.zPosition = 1
+            pill.addChild(l)
+            markLayer.addChild(pill)
+            if animated {
+                pill.setScale(0)
+                pill.run(.sequence([.wait(forDuration: 0.06 * Double(notes.count)), Motion.springScale(to: 1, duration: 0.4, damping: 0.55)]))
+            }
+        }
         for (i, r) in notes.enumerated() where bubbles.indices.contains(i) {
-            let pts = (2 * r.pitch + r.rhythm + r.words) / 4
+            let pts = (55 * r.pitch + 30 * r.rhythm + 15 * r.words) / 100
             let color = r.sung < 0 ? SingItBackArt.bad : (pts >= 750 ? SingItBackArt.good : (pts >= 400 ? Theme.P.gold : SingItBackArt.bad))
             let d = SKSpriteNode(texture: SingItBackArt.dot(10))
             d.size = CGSize(width: 7, height: 7)

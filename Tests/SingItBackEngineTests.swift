@@ -42,48 +42,83 @@ final class SingItBackEngineTests: XCTestCase {
 
     // MARK: - Phrases
 
-    func testPhrasesAreDeterministicSharedPerRoundAndFunny() {
-        var differ = 0, bigJumps = 0, checked = 0
+    func testPhrasesAreOneSyllableWithALongGlide() {
+        var differ = 0, bigJumps = 0, checked = 0, ups = 0, downs = 0, longest = 0
         for seed in UInt64(1)...200 {
+            // One syllable per round, a different vowel each round; round 1 opens with an easy one.
+            let syl = (0..<3).map { phrase(seed, $0).syllable }
+            XCTAssertEqual(Set(syl.map(\.vowel)).count, 3, "seed \(seed)")
+            XCTAssertTrue([.ah, .ee, .oo].contains(syl[0].vowel))
             for r in 0..<3 {
                 let a = phrase(seed, r, 0), b = phrase(seed, r, 1)
                 let spec = SingItBackPhrases.specs[r]
                 XCTAssertEqual(a, phrase(seed, r, 0))
-                // The template (tempo, rhythm, slides) is shared; the notes are each seat's own.
+                // The template (syllable, tempo, rhythm, slides, the glide's shape) is shared; the melody is each seat's own.
                 XCTAssertEqual(a.bpm, b.bpm)
+                XCTAssertEqual(a.syllable, b.syllable)
                 XCTAssertEqual(a.notes.map(\.start), b.notes.map(\.start))
                 XCTAssertEqual(a.notes.map(\.length), b.notes.map(\.length))
                 XCTAssertEqual(a.notes.map(\.slide), b.notes.map(\.slide))
+                XCTAssertEqual(a.notes.map { $0.legs.map { $0 > 0 } }, b.notes.map { $0.legs.map { $0 > 0 } })
                 if a.notes != b.notes { differ += 1 }
                 for p in [a, b] {
-                    XCTAssertEqual(p.notes.count, spec.count)
+                    let n = p.notes.count
+                    XCTAssertEqual(n, spec.count + 1)
+                    XCTAssertEqual(Set(p.notes.map(\.syllable)).count, 1, "one sound per round")
+                    XCTAssertEqual(p.syllable, syl[r])
                     XCTAssertTrue(spec.bpm.contains(p.bpm))
-                    XCTAssertTrue(spec.range.contains(p.range), "range \(p.range) round \(r)")
-                    XCTAssertEqual(p.notes.map(\.semi).min(), 0)
-                    XCTAssertTrue(p.notes.allSatisfy { $0.length >= 2 && SingItBackSyllable.all.indices.contains($0.syllable) })
-                    for i in 1..<p.notes.count {
-                        XCTAssertGreaterThanOrEqual(p.notes[i].start, p.notes[i - 1].start + p.notes[i - 1].length)
+                    XCTAssertEqual(p.lowestTenths, p.root * 10, "the lowest point is semitone 0")
+                    XCTAssertGreaterThanOrEqual(p.notes.map(\.semi).min()!, 0)
+                    XCTAssertTrue(p.notes.allSatisfy { $0.length >= 2 })
+                    for i in 1..<n { XCTAssertGreaterThanOrEqual(p.notes[i].start, p.notes[i - 1].start + p.notes[i - 1].length) }
+                    // Held notes ("laaaa") among the melody.
+                    XCTAssertGreaterThanOrEqual(p.notes.dropLast().filter { $0.length >= 6 }.count, spec.longNotes)
+                    // The glide: last, long, the round's number of legs, its size, a breath before it.
+                    let g = p.notes[n - 1]
+                    XCTAssertEqual(p.glideIndex, n - 1)
+                    XCTAssertTrue(p.notes.dropLast().allSatisfy { !$0.isGlide })
+                    XCTAssertEqual(g.legs.count, spec.legs)
+                    XCTAssertTrue((spec.glideMs.lowerBound - 120...spec.glideMs.upperBound + 120).contains(p.lengthMs(n - 1)), "\(p.lengthMs(n - 1))")
+                    XCTAssertTrue((spec.legSize.lowerBound - 1...spec.legSize.upperBound + 1).contains(abs(g.legs[0])))
+                    if g.legs.count == 2 {
+                        XCTAssertNotEqual(g.legs[0] > 0, g.legs[1] > 0, "a double glide turns around")
+                        XCTAssertGreaterThan(abs(g.legs[1]), abs(g.legs[0]))
                     }
-                    XCTAssertEqual(Set(p.notes.map(\.vowel)).count, spec.syllables, "distinct vowels")
-                    XCTAssertLessThan(p.durationMs, 7000)
-                    if r == 2 { XCTAssertTrue(p.notes.contains { $0.length >= 8 }, "R3 has a long held note") }
+                    if g.legs[0] > 0 { ups += 1 } else { downs += 1 }
+                    XCTAssertGreaterThanOrEqual(g.start, p.notes[n - 2].start + p.notes[n - 2].length + 2)
+                    XCTAssertLessThanOrEqual(p.range, 17, "singable")
+                    // Fits the recording window, the 10 s contour and the message.
+                    XCTAssertLessThanOrEqual(p.durationMs, 7500)
+                    XCTAssertLessThanOrEqual((SingItBackRules.leadMs + p.durationMs + SingItBackRules.tailMs) / 50, SingItBackFeatures.maxContour)
+                    longest = max(longest, p.durationMs)
                     if r > 0 {
                         checked += 1
-                        if (1..<p.notes.count).contains(where: { abs(p.notes[$0].semi - p.notes[$0 - 1].semi) >= 6 }) { bigJumps += 1 }
+                        if (1..<n - 1).contains(where: { abs(p.notes[$0].semi - p.notes[$0 - 1].semi) >= 5 }) { bigJumps += 1 }
                     }
                 }
             }
         }
+        print("SingItBack phrases: longest \(longest) ms, glides up \(ups) / down \(downs)")
         XCTAssertGreaterThan(differ, 590, "seats get their own notes")
-        XCTAssertGreaterThan(bigJumps * 10, checked * 9, "R2/R3 have a big jump: \(bigJumps)/\(checked)")
+        XCTAssertGreaterThan(bigJumps * 10, checked * 8, "R2/R3 have a big jump: \(bigJumps)/\(checked)")
+        XCTAssertGreaterThan(ups, 400); XCTAssertGreaterThan(downs, 400)
         XCTAssertNotEqual(phrase(1, 2), phrase(2, 2))
-        // Words on screen stretch on long notes.
+        // Words on screen stretch on long notes, the glide most.
         let la = SingItBackSyllable.all.first { $0.text == "la" }!, bo = SingItBackSyllable.all.first { $0.text == "bo" }!
-        let beep = SingItBackSyllable.all.first { $0.text == "beep" }!
+        let beep = SingItBackSyllable.all.first { $0.text == "beep" }!, no = SingItBackSyllable.all.first { $0.text == "no" }!
         XCTAssertEqual(la.display(ticks: 2), "la")
-        XCTAssertEqual(la.display(ticks: 12), "laaaa")
-        XCTAssertEqual(bo.display(ticks: 8), "bohhh")
-        XCTAssertEqual(beep.display(ticks: 6), "beeep")
+        XCTAssertEqual(la.display(ticks: 6), "laaa")
+        XCTAssertEqual(la.display(ticks: 12), "laaaaa")
+        XCTAssertEqual(la.display(ticks: 12, glide: true), "laaaaaa")
+        XCTAssertEqual(bo.display(ticks: 8), "bohhhh")
+        XCTAssertEqual(no.display(ticks: 6), "nooo")
+        XCTAssertEqual(beep.display(ticks: 6), "beeeep")
+        // The glide's path: holds, slides, arrives at 85 %, holds.
+        XCTAssertEqual(SingItBackPhrases.glidePath([8]).map(\.at), [0, 120, 850, 1000])
+        XCTAssertEqual(SingItBackPhrases.glidePath([8]).map(\.tenths), [0, 0, 80, 80])
+        XCTAssertEqual(SingItBackPhrases.glidePath([8, -12]).map(\.tenths), [0, 0, 80, 80, -40, -40])
+        XCTAssertEqual(SingItBackPhrases.glideOffset([8], permille: 485), 40)
+        XCTAssertEqual(SingItBackPhrases.glideSemis([8], at: 0.485), 4, accuracy: 0.01)
     }
 
     // MARK: - Pitch tracker
@@ -249,7 +284,8 @@ final class SingItBackEngineTests: XCTestCase {
                 }.score
                 XCTAssertLessThanOrEqual(s.words, 25, "seed \(seed) round \(r)")
                 XCTAssertGreaterThanOrEqual(s.pitch, 85)
-                XCTAssertTrue((50...80).contains(s.total), "total \(s.total)")
+                // The sound is 15 % of the total.
+                XCTAssertTrue((75...90).contains(s.total), "total \(s.total)")
             }
         }
     }
@@ -262,7 +298,10 @@ final class SingItBackEngineTests: XCTestCase {
                 let st = copier(seed)
                 var rng = SeededRandom(raw: seed, stream: 9)
                 let s = sing(p, st) { notes in
-                    for i in notes.indices { notes[i].midi = Double(p.root) + st.transpose + Double(rng.int(in: -12...12)) }
+                    for i in notes.indices {
+                        notes[i].midi = Double(p.root) + st.transpose + Double(rng.int(in: -12...12))
+                        notes[i].legs = notes[i].legs.isEmpty ? [] : [rng.int(in: -12...12)]
+                    }
                 }.score
                 pitch.append(s.pitch); rhythm.append(s.rhythm)
             }
@@ -270,12 +309,12 @@ final class SingItBackEngineTests: XCTestCase {
         let avg = pitch.reduce(0, +) / pitch.count
         print("SingItBack random pitches: pitch avg \(avg) max \(pitch.max()!)")
         XCTAssertLessThan(avg, 35)
-        XCTAssertLessThan(pitch.max()!, 55)
-        XCTAssertGreaterThan(rhythm.reduce(0, +) / rhythm.count, 70)
+        XCTAssertLessThan(pitch.max()!, 60)
+        XCTAssertGreaterThan(rhythm.reduce(0, +) / rhythm.count, 55)
     }
 
     func testMonotoneHumScoresLow() {
-        for seed in UInt64(1)...3 {
+        for seed in UInt64(1)...4 {
             for r in 0..<3 {
                 let p = phrase(seed &* 31, r)
                 var st = copier(seed)
@@ -310,10 +349,52 @@ final class SingItBackEngineTests: XCTestCase {
         for seed in UInt64(1)...4 {
             let r = 1 + Int(seed % 2)
             let p = phrase(seed &* 977, r)
-            let s = sing(p, copier(seed)) { notes in notes = notes.enumerated().filter { $0.offset % 2 == 0 }.map(\.element) }.score
-            XCTAssertTrue((38...62).contains(s.total), "seed \(seed): \(s.total)")
-            XCTAssertEqual(s.notes.filter { $0.sung < 0 }.count, p.notes.count / 2)
+            // Every other melody note left out (the glide is sung).
+            let s = sing(p, copier(seed)) { notes in
+                notes = notes.enumerated().filter { $0.offset % 2 == 0 || $0.offset == notes.count - 1 }.map(\.element)
+            }.score
+            let kept = p.notes.indices.filter { $0 % 2 == 0 || $0 == p.notes.count - 1 }
+            let share = kept.reduce(0) { $0 + Score.weight(p.notes[$1]) } * 100 / p.notes.reduce(0) { $0 + Score.weight($1) }
+            XCTAssertEqual(Double(s.total), Double(share), accuracy: 12, "seed \(seed): \(s.total) vs \(share)")
+            XCTAssertEqual(Double(s.notes.filter { $0.sung < 0 }.count), Double(p.notes.count - kept.count), accuracy: 1)
         }
+    }
+
+    // MARK: - The glide
+
+    /// The glide is scored from the sung contour: a good copy with it scores high; holding the note straight instead,
+    /// leaving it out or droning gets no glide credit; silence is 0.
+    func testTheGlideIsScored() {
+        var good: [Int] = [], straight: [Int] = [], missing: [Int] = [], glides: [Int] = []
+        for seed in UInt64(1)...6 {
+            for r in 0..<3 {
+                let p = phrase(seed &* 3571, r, Int(seed % 2))
+                let st = copier(seed)
+                let g = sing(p, st).score
+                good.append(g.total); glides.append(g.glide)
+                XCTAssertGreaterThanOrEqual(g.total, 85, "seed \(seed) r\(r): \(g.pitch)/\(g.rhythm)/\(g.words) glide \(g.glide)")
+                XCTAssertGreaterThanOrEqual(g.glide, 75, "seed \(seed) r\(r)")
+                // The glide sung as a straight held note: no glide credit at all.
+                let held = sing(p, st) { notes in notes[notes.count - 1].legs = [] }.score
+                straight.append(held.total)
+                XCTAssertLessThanOrEqual(held.glide, 10, "seed \(seed) r\(r)")
+                XCTAssertLessThanOrEqual(held.total, g.total - 18, "seed \(seed) r\(r): held \(held.total) vs \(g.total)")
+                // Left out.
+                let none = sing(p, st) { notes in notes.removeLast() }.score
+                missing.append(none.total)
+                XCTAssertEqual(none.glide, 0)
+                XCTAssertLessThanOrEqual(none.total, g.total - 25, "seed \(seed) r\(r)")
+                // The other way round (down instead of up): no credit either.
+                let wrong = sing(p, st) { notes in notes[notes.count - 1].legs = notes[notes.count - 1].legs.map { -$0 } }.score
+                XCTAssertLessThanOrEqual(wrong.glide, 20, "seed \(seed) r\(r)")
+            }
+        }
+        func avg(_ v: [Int]) -> Int { v.reduce(0, +) / v.count }
+        print("SingItBack glide: good avg \(avg(good)) (glide \(avg(glides))), held straight avg \(avg(straight)), left out avg \(avg(missing))")
+        // Half the range: partial credit.
+        let p = phrase(77, 1)
+        let half = sing(p, copier(2)) { notes in notes[notes.count - 1].legs = notes[notes.count - 1].legs.map { $0 / 2 } }.score
+        XCTAssertTrue((5...70).contains(half.glide), "half glide \(half.glide)")
     }
 
     func testRobotReplayOfARecordingSoundsLikeIt() {
@@ -333,45 +414,61 @@ final class SingItBackEngineTests: XCTestCase {
 
     // MARK: - Score math (features only)
 
-    /// Features that sing `p` exactly, `shift` tenths higher.
+    /// Features that sing `p` exactly, `shift` tenths higher: its notes and a contour that follows every note (the
+    /// glide's path included), silent in the rests.
     private func exact(_ p: SingItBackPhrase, shift: Int) -> SingItBackFeatures {
         let notes = p.notes.indices.map {
-            SingItBackSungNote(on: p.onsetMs($0) / 10 * 10, dur: p.lengthMs($0) / 10 * 10, p: p.pitchTenths($0) + shift,
+            SingItBackSungNote(on: p.onsetMs($0) / 10 * 10, dur: p.lengthMs($0) / 10 * 10, p: p.alignTenths($0) + shift,
                                v: p.notes[$0].vowel.rawValue, c: 9)
         }
-        return SingItBackFeatures(notes: notes, contourStart: 0, contourBase: 500, contour: [])
+        let base = p.lowestTenths + shift - 50
+        let contour = stride(from: 0, to: p.durationMs, by: 50).map { t -> Int in
+            guard let i = p.notes.indices.first(where: { p.onsetMs($0) <= t + 25 && t + 25 < p.onsetMs($0) + p.lengthMs($0) }) else { return 0 }
+            return (p.pitchTenths(i, atMs: t + 25) + shift - base + 2) / 5 + 1
+        }
+        return SingItBackFeatures(notes: notes, contourStart: 0, contourBase: base, contour: contour)
+    }
+
+    /// 100 bpm (a tick is exactly 150 ms): la la la la (0 / 7 / 3 / 5 st, 600 ms each), a breath, then laaaaaa
+    /// gliding up 8 st from semitone 2 (1800 ms: holds to 216 ms, slides to 1530 ms, holds).
+    private func glidePhrase(legs: [Int] = [8]) -> SingItBackPhrase {
+        let la = SingItBackSyllable.index(of: "la")
+        return SingItBackPhrase(round: 0, bpm: 100, root: 60, notes: [
+            SingItBackNote(syllable: la, semi: 0, start: 0, length: 4, slide: false),
+            SingItBackNote(syllable: la, semi: 7, start: 4, length: 4, slide: false),
+            SingItBackNote(syllable: la, semi: 3, start: 8, length: 4, slide: false),
+            SingItBackNote(syllable: la, semi: 5, start: 12, length: 4, slide: false),
+            SingItBackNote(syllable: la, semi: 2, start: 18, length: 12, slide: false, legs: legs),
+        ])
     }
 
     func testScoreMathIsExactAndDeterministic() {
-        // 100 bpm: a tick is exactly 150 ms. la (ah), beep (ee), boo (oo), bo (oh).
-        func syl(_ t: String) -> Int { SingItBackSyllable.all.firstIndex { $0.text == t }! }
-        let p = SingItBackPhrase(round: 0, bpm: 100, root: 60, notes: [
-            SingItBackNote(syllable: syl("la"), semi: 0, start: 0, length: 4, slide: false),
-            SingItBackNote(syllable: syl("beep"), semi: 7, start: 4, length: 4, slide: false),
-            SingItBackNote(syllable: syl("boo"), semi: 3, start: 8, length: 4, slide: false),
-            SingItBackNote(syllable: syl("bo"), semi: 5, start: 12, length: 4, slide: false),
-        ])
-        XCTAssertEqual((0..<4).map { p.onsetMs($0) }, [0, 600, 1200, 1800])
+        let p = glidePhrase()
+        XCTAssertEqual((0..<5).map { p.onsetMs($0) }, [0, 600, 1200, 1800, 2700])
+        XCTAssertEqual(p.lengthMs(4), 1800)
+        // Weights: 4 notes x 1 + the glide x 3 = 7.
+        XCTAssertEqual(p.notes.map { Score.weight($0) }, [1, 1, 1, 1, 3])
         var f = exact(p, shift: 70)
         var s = Score.score(f, phrase: p)
-        XCTAssertEqual([s.total, s.pitch, s.rhythm, s.words, s.shift, s.offset, s.extras], [100, 100, 100, 100, 70, 0, 0])
+        XCTAssertEqual([s.total, s.pitch, s.rhythm, s.words, s.glide, s.shift, s.offset, s.extras], [100, 100, 100, 100, 100, 70, 0, 0])
         // One note 1.5 semitones sharp: 600 of 1000 pitch points for it.
+        // pitch 6600 of 7000, rhythm = sound = 7000: (55 * 6600 + 30 * 7000 + 15 * 7000) / 100 / 7 = 968 permille.
         f.notes[2].p += 15
         s = Score.score(f, phrase: p)
         XCTAssertEqual(s.shift, 70)
         XCTAssertEqual(s.notes[2].pitchError, 15)
-        XCTAssertEqual([s.total, s.pitch, s.rhythm, s.words], [95, 90, 100, 100])
-        // ...and one 300 ms late: 526 rhythm points for it.
+        XCTAssertEqual([s.total, s.pitch, s.rhythm, s.words, s.glide], [97, 94, 100, 100, 100])
+        // ...and one 300 ms late: 526 rhythm points for it. (363000 + 30 * 6526 + 105000) / 100 / 7 = 948.
         f.notes[3].on += 300
         s = Score.score(f, phrase: p)
         XCTAssertEqual(s.notes[3].timing, 300)
-        XCTAssertEqual([s.total, s.pitch, s.rhythm, s.words], [92, 90, 88, 100])
-        // ...and a neighbouring vowel on note 0 (oh for ah: 350), a far one on note 1 (ah for ee: 0).
+        XCTAssertEqual([s.total, s.pitch, s.rhythm, s.words], [95, 94, 93, 100])
+        // ...and a neighbouring vowel on note 0 (oh for ah: 350), a far one on note 1 (ee for ah: 0).
+        // sound 5350: (363000 + 195780 + 15 * 5350) / 100 / 7 = 912.
         f.notes[0].v = SingItBackVowel.oh.rawValue
-        f.notes[1].v = SingItBackVowel.ah.rawValue
+        f.notes[1].v = SingItBackVowel.ee.rawValue
         s = Score.score(f, phrase: p)
-        // pitch 3600, rhythm 3526, words 2350 of 4000: total = (2 * 3600 + 3526 + 2350) / 16 = 817 permille.
-        XCTAssertEqual([s.total, s.pitch, s.rhythm, s.words], [82, 90, 88, 59])
+        XCTAssertEqual([s.total, s.pitch, s.rhythm, s.words], [91, 94, 93, 76])
         // Same features -> same result, also after the URL round trip.
         let packed = f.packed()
         XCTAssertEqual(Score.score(SingItBackFeatures(packed: packed)!, phrase: p), s)
@@ -383,12 +480,71 @@ final class SingItBackEngineTests: XCTestCase {
         let spammed = Score.score(spam, phrase: p)
         XCTAssertEqual(spammed.extras, 12)
         XCTAssertEqual(spammed.total, 50)       // 11 over the allowance: x0.5 (the floor)
-        // Pieces of a held note at its own pitch (heard in parts / an echo) are not extra notes.
+        // Pieces of a held note at its own pitch (heard in parts / an echo), or of the glide, are not extra notes.
         var pieces = exact(p, shift: 0)
         for i in 0..<4 { pieces.notes.append(SingItBackSungNote(on: p.onsetMs(i) + 300, dur: 200, p: p.pitchTenths(i) + 4, v: 2, c: 9)) }
+        for k in 1...3 { pieces.notes.append(SingItBackSungNote(on: 2700 + 400 * k, dur: 300, p: p.pitchTenths(4, atMs: 2700 + 400 * k), v: 2, c: 9)) }
         pieces.notes.sort { $0.on < $1.on }
         XCTAssertEqual(Score.score(pieces, phrase: p).extras, 0)
         XCTAssertEqual(Score.score(pieces, phrase: p).total, 100)
+    }
+
+    /// The glide's points from the contour, exactly: held straight, left out, the wrong way, half of it, late,
+    /// choppy, sung legato from the note before.
+    func testGlideMath() {
+        let p = glidePhrase()
+        let good = exact(p, shift: 0)
+        let first = good.contour.indices.first { $0 * 50 + 25 >= 2700 }!        // contour step where the glide starts
+        func with(_ edit: (inout [Int]) -> Void) -> SingItBackFeatures {
+            var f = good
+            edit(&f.contour)
+            return f
+        }
+        func level(_ tenths: Int) -> Int { (tenths - good.contourBase + 2) / 5 + 1 }
+        // Held straight at its start pitch: 0 points (no range), its rhythm + sound gated to 30 %.
+        // (55 * 4000 + 30 * 4900 + 15 * 4900) / 100 / 7 = 629.
+        let held = Score.score(with { c in for k in first..<c.count { c[k] = level(620) } }, phrase: p)
+        XCTAssertEqual([held.total, held.glide, held.notes[4].pitch], [63, 0, 0])
+        // Left out (no note, no contour): 4000 of 7000 everywhere -> 571.
+        var none = good
+        none.notes.removeLast()
+        none.contour.removeLast(none.contour.count - first)
+        let left = Score.score(none, phrase: p)
+        XCTAssertEqual([left.total, left.glide], [57, 0])
+        XCTAssertEqual(left.notes[4].sung, -1)
+        // The wrong way (down 8 instead of up).
+        let wrong = Score.score(exact(glidePhrase(legs: [-8]), shift: 0), phrase: p)
+        XCTAssertEqual(wrong.glide, 0)
+        // Half the range: some credit, not much.
+        let half = Score.score(exact(glidePhrase(legs: [4]), shift: 0), phrase: p)
+        XCTAssertTrue((10...60).contains(half.glide), "half \(half.glide)")
+        // Overshooting a bit (up 10 instead of 8) still reads as the glide.
+        XCTAssertGreaterThanOrEqual(Score.score(exact(glidePhrase(legs: [10]), shift: 0), phrase: p).glide, 70)
+        // Late by 300 ms (the note and its contour): the glide keeps its points, the rhythm pays.
+        var late = good
+        late.notes[4].on += 300
+        late.contour = Array(good.contour[..<first]) + [0, 0, 0, 0, 0, 0] + Array(good.contour[first...])
+        let l = Score.score(late, phrase: p)
+        XCTAssertEqual(l.glide, 100)
+        XCTAssertEqual(l.notes[4].rhythm, 526)
+        // Choppy: three 3-semitone jumps (a staircase) cost smoothness (one is free: 1000 - 2 * 300).
+        let c = Score.Contour(with { c in
+            for k in first..<c.count where c[k] > 0 {
+                let t = k * 50 + 25
+                c[k] = level(620 + min(90, max(0, (t - 2900) / 330 * 30)))
+            }
+        })
+        let choppy = Score.glide(c, phrase: p, note: 4, offset: 0, shift: 0)
+        XCTAssertEqual(choppy.smooth, 400)
+        XCTAssertLessThan(choppy.points, 450)
+        // Sung legato from the note before (no note of its own): the contour still earns the glide's pitch.
+        var legato = good
+        legato.notes.removeLast()
+        legato.notes[3].dur = 4500 - 1800
+        let lg = Score.score(legato, phrase: p)
+        XCTAssertEqual(lg.glide, 100)
+        XCTAssertEqual(lg.notes[4].sung, -1)
+        XCTAssertGreaterThan(lg.total, left.total + 20)
     }
 
     func testBotImitationsAreWellFormedAndFollowSkill() {

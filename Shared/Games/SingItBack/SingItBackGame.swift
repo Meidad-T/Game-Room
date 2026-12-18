@@ -8,8 +8,8 @@ final class SingItBackGame: NSObject, GamePlugin {
 
     static let descriptor = GameDescriptor(
         id: "sing-it-back", name: "Sing It Back",
-        tagline: "The robot choir sings a silly tune. Sing it back: pitch, rhythm and words.",
-        category: .music, rulesVersion: 1, accent: 0xFF6FB1, sortKey: 20, revealsScoresInBubble: true)
+        tagline: "A silly voice sings la la laaa and a looong glide. Sing it back!",
+        category: .music, rulesVersion: 2, accent: 0xFF6FB1, sortKey: 20, revealsScoresInBubble: true)
 
     static func makeStage() -> GameStage<SingItBackRules> { SingItBackStage() }
 

@@ -57,6 +57,14 @@ enum SingItBackSinger {
         var reverb = 0.0             // wet level
         var doubles = 0              // extra voices (0...2), slightly detuned and late
         var nucleusSpeed = 0.4       // how fast the stretched vowel moves through its nucleus (1 = real time)
+        // The GLIDE (the long slide that ends every phrase): eased legs, the formants following the pitch harder
+        // (squeakier at the top, a growl at the bottom), a big comic wobble ("wah-wah-wah") on the held end.
+        var glideEase = 0.5          // 0 = linear legs, 1 = smoothstep
+        var glideFormant = 1.8       // x formantPerSemi inside a glide
+        var glideOvershoot = 0.0     // semitones past the end (then back) as the slide arrives
+        var wobbleDepth = 1.0        // semitones (peak) on the glide's held end
+        var wobbleRate = 6.5         // Hz
+        var wobbleLevel = 0.3        // loudness tremolo with the wobble (0...1)
         var gain = 0.7               // output peak
         var tail = 0.5               // s after the last note
     }
@@ -68,14 +76,17 @@ enum SingItBackSinger {
             s.transpose = 8; s.maxMidi = 79; s.formant = 1.15; s.formantPerSemi = 0.06
             s.vibratoDepth = 0.28; s.vibratoRate = 7.2; s.vibratoDelay = 0.1
             s.scoop = 0; s.slideTime = 0.1; s.fall = -2; s.doubles = 1; s.reverb = 0.05
+            s.glideEase = 0.35; s.glideOvershoot = 1.2; s.wobbleDepth = 0.8; s.wobbleRate = 9; s.wobbleLevel = 0.35
         case .opera:
             s.transpose = 0; s.formant = 1.0; s.formantPerSemi = 0.08
             s.vibratoDepth = 0.6; s.vibratoRate = 5.3; s.vibratoDelay = 0.09; s.vibratoMinNote = 0.25
             s.slideTime = 0.24; s.slideAll = 5; s.fall = 0; s.reverb = 0.22
+            s.glideEase = 0.7; s.glideOvershoot = 0.6; s.wobbleDepth = 1.5; s.wobbleRate = 5.2; s.wobbleLevel = 0.2
         case .bear:
             s.transpose = -10; s.formant = 0.84; s.formantPerSemi = 0.12
             s.vibratoDepth = 0.35; s.vibratoRate = 4.4; s.vibratoDelay = 0.2
             s.scoop = 3.5; s.scoopTime = 0.14; s.slideTime = 0.2; s.fall = 3; s.reverb = 0.06
+            s.glideEase = 0.5; s.glideFormant = 2.4; s.wobbleDepth = 1.2; s.wobbleRate = 4.2; s.wobbleLevel = 0.4
         case .robot:
             break
         }
@@ -102,6 +113,8 @@ enum SingItBackSinger {
         var slide = false
         /// Optional pitch curve (MIDI every `curveStep` s from the onset): a re-sung take's contour.
         var curve: [Double] = []
+        /// A glide's legs (semitones, `SingItBackPhrases.glidePath`): the voice slides them, then wobbles.
+        var legs: [Int] = []
     }
 
     static let curveStep = 0.05
@@ -109,11 +122,10 @@ enum SingItBackSinger {
     /// The phrase as the demo sings it (vowel onsets `leadIn` + the phrase's times; key = root + the voice's transpose).
     static func notes(of phrase: SingItBackPhrase, style: Style) -> [Note] {
         let tick = 15.0 / Double(max(1, phrase.bpm))
-        let t = transpose(style, low: Double(phrase.root + (phrase.notes.map(\.semi).min() ?? 0)),
-                          high: Double(phrase.root + (phrase.notes.map(\.semi).max() ?? 0)))
+        let t = transpose(style, low: Double(phrase.lowestTenths) / 10, high: Double(phrase.highestTenths) / 10 + style.glideOvershoot)
         return phrase.notes.map { n in
             Note(onset: leadIn + Double(n.start) * tick, duration: Double(n.length) * tick,
-                 midi: Double(phrase.root + n.semi) + t, syllable: n.syllable, slide: n.slide)
+                 midi: Double(phrase.root + n.semi) + t, syllable: n.syllable, slide: n.slide, legs: n.legs)
         }
     }
 
@@ -144,12 +156,14 @@ enum SingItBackSinger {
             let syl = syllable(vowel: heard ?? phraseSyl.map { SingItBackSyllable.at($0).vowel } ?? .ah, like: phraseSyl)
             var curve: [Double] = []
             var ms = n.on
+            var prev: Double?
             while ms < n.on + n.dur {
                 let k = (ms + SingItBackFeatures.contourStepMs / 2 - features.contourStart) / SingItBackFeatures.contourStepMs
                 let level = k >= 0 && k < features.contour.count ? features.contour[k] : 0
-                var m = features.contourPitch(level).map { Double($0) / 10 } ?? base
-                while m - base > 6 { m -= 12 }
-                while base - m > 6 { m += 12 }
+                // Octave slips folded by continuity (a glide sung back comes through whole).
+                let m = SingItBackVoice.foldedContour(features.contourPitch(level).map { Double($0) / 10 } ?? prev ?? base,
+                                                      prev: prev, base: base)
+                prev = m
                 curve.append(m + t)
                 ms += SingItBackFeatures.contourStepMs
             }
@@ -469,9 +483,27 @@ enum SingItBackSinger {
         }
         let onsetQ = pre   // output index of the vowel onset
         let dur = n.duration
+        let glide = !n.legs.isEmpty
+        let wobbleFrom = 0.8 * dur
+        /// The glide's wobble at t (s from the vowel onset): 0...1 ramp and the sine.
+        func wobble(_ t: Double) -> (ramp: Double, wave: Double) {
+            guard glide, t > wobbleFrom else { return (0, 0) }
+            return (min(1, (t - wobbleFrom) / (0.1 * dur + 0.05)), sin(2 * .pi * style.wobbleRate * (t - wobbleFrom)))
+        }
         func midi(_ q: Int) -> Double {
             let t = Double(q - onsetQ) / rate   // s from the vowel onset
             var m = n.midi
+            if glide {
+                // Slide the legs (eased), overshoot a little as it arrives, then the big comic wobble.
+                let u = max(0, t) / max(0.05, dur)
+                m += SingItBackPhrases.glideSemis(n.legs, at: u, ease: style.glideEase)
+                let lastLeg = Double(n.legs.last ?? 0)
+                if style.glideOvershoot > 0, u > 0.75, u < 0.95, lastLeg != 0 {
+                    m += (lastLeg > 0 ? 1 : -1) * style.glideOvershoot * sin(.pi * (u - 0.75) / 0.2)
+                }
+                let w = wobble(t)
+                m += style.wobbleDepth * w.ramp * w.wave
+            }
             if !n.curve.isEmpty {
                 let pos = max(0, t) / curveStep
                 let i = min(n.curve.count - 1, Int(pos))
@@ -487,11 +519,11 @@ enum SingItBackSinger {
                 let len = min(style.scoopTime, Double(pre) / rate + dur * 0.35)
                 if tq < len { m -= style.scoop * (1 - smooth(tq / len)) }
             }
-            if last, style.fall != 0, dur >= 0.4 {
+            if last, !glide, style.fall != 0, dur >= 0.4 {
                 let fl = 0.11, from = dur - fl
                 if t > from { m -= style.fall * smooth(min(1, (t - from) / fl)) }
             }
-            if dur >= style.vibratoMinNote, t > style.vibratoDelay {
+            if !glide, dur >= style.vibratoMinNote, t > style.vibratoDelay {
                 let ramp = min(1, (t - style.vibratoDelay) / 0.22)
                 m += style.vibratoDepth * ramp * sin(2 * .pi * style.vibratoRate * (t - style.vibratoDelay))
             }
@@ -500,20 +532,30 @@ enum SingItBackSinger {
 
         var local = [Float](repeating: 0, count: total + 64)
         // Formants: the voice's scale, following the pitch a little (low = deeper, high = squeakier).
-        let alpha = max(style.formantMin, min(style.formantMax,
-                        style.formant * formantScale * pow(2, style.formantPerSemi * (n.midi - 62) / 12)))
+        // In a glide they follow the moving pitch, harder (the squeak / growl).
+        let perSemi = style.formantPerSemi * (glide ? style.glideFormant : 1)
+        func alphaAt(_ m: Double) -> Double {
+            max(style.formantMin, min(style.formantMax, style.formant * formantScale * pow(2, perSemi * (m - 62) / 12)))
+        }
+        let alpha0 = alphaAt(n.midi)
         // Voiced: one grain per output period.
         var t = 0.0
         while t < Double(total) {
             let q = Int(t)
             let src = tau(q)
-            let hzOut = 440 * pow(2, (midi(q) - 69) / 12)
+            let mq = midi(q)
+            let hzOut = 440 * pow(2, (mq - 69) / 12)
             let period = rate / hzOut
+            let alpha = glide ? alphaAt(mq) : alpha0
             if let mk = nearestMark(u, src), voiced(u, src) > 0 {
                 let T = u.periods[mk]
                 let h = T / alpha                       // grain half-length in the output
                 var g = Float((alpha * period / T).squareRoot())
                 if q >= u1 && q < u2 { g *= max(0.5, min(2, u.level / u.markLevel[mk])) }
+                if glide {
+                    let w = wobble(Double(q - onsetQ) / rate)
+                    g *= Float(1 - style.wobbleLevel * w.ramp * (0.5 - 0.5 * w.wave))
+                }
                 let c = Double(u.marks[mk])
                 let lo = max(0, Int((t - h).rounded(.up))), hi = min(local.count - 1, Int((t + h).rounded(.down)))
                 if lo <= hi {
