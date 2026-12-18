@@ -40,7 +40,7 @@ final class GameSoundMixer {
     }
 
     /// Overall music level under the effects (the music is a bed, the effects are the feedback).
-    var musicMaster: Float = 0.62
+    var musicMaster: Float = 0.55
 
     private let lock: os_unfair_lock_t
     private var inbox: [Command] = []
@@ -83,11 +83,10 @@ final class GameSoundMixer {
     /// Queue a command for the next render (any thread).
     func send(_ c: Command) {
         os_unfair_lock_lock(lock)
-        if case .play = c, inbox.count >= 256 {
-            // Nobody is rendering (engine stopped): don't pile up effects that would all fire later.
-        } else {
-            inbox.append(c)
-        }
+        // Nobody rendering (engine stopped / a test): don't pile up effects that would all fire later, nor anything else.
+        let isPlay: Bool
+        if case .play = c { isPlay = true } else { isPlay = false }
+        if inbox.count < (isPlay ? 256 : 1024) { inbox.append(c) }
         os_unfair_lock_unlock(lock)
     }
 

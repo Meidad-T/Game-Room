@@ -140,6 +140,8 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private enum Screen { case blank, gallery, chosen, submitting, timeUp, analysis, reveal, sealed, waiting, final }
 
     override var hidesHUD: Bool { true }
+    /// The sound / haptics quick settings open from my own header avatar (no extra host button).
+    override var quickSettingsButton: QuickSettingsButtonPlacement { .hidden }
     /// Our header plays the score bar's part: a swipe that starts on it may resize / collapse the card, like the HUD
     /// in other games. The sheet's buttons keep their touches during a turn (default policy).
     override func allowsMessagesResize(at point: CGPoint) -> Bool {
@@ -714,6 +716,14 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         return (node, pts, glow, circle)
     }
 
+    /// My header column (circle + points + name, scene coordinates) when the touch ended on my circle.
+    private func myAvatarRect(_ touches: Set<UITouch>) -> CGRect? {
+        guard viewer >= 0, viewer < headerAvatars.count, headerAvatars[viewer].parent != nil, let t = touches.first else { return nil }
+        let c = avatarCenter(viewer), p = t.location(in: self)
+        guard hypot(p.x - c.x, p.y - c.y) < 34 else { return nil }
+        return CGRect(x: c.x - 38, y: c.y - 72, width: 76, height: 100)
+    }
+
     /// Header circle center of a seat, in scene coordinates (confetti target).
     private func avatarCenter(_ seat: Seat) -> CGPoint {
         guard seat >= 0, seat < headerAvatars.count, let parent = headerAvatars[seat].parent else {
@@ -1258,6 +1268,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         pressed?.run(.scale(to: 1, duration: 0.12))
         defer { pressed = nil }
+        if pressed == nil, let r = myAvatarRect(touches) { showQuickSettings(below: r); return }
         if isInputEnabled, chooser != nil, let t = touches.first {
             let p = t.location(in: content)
             if let hit = chooserHits.first(where: { $0.rect.contains(p) }) { chooseRounds(hit.rounds); return }

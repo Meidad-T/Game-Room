@@ -152,8 +152,8 @@ enum MusicSpecs {
         return MusicSpec(tempo: 132, thresholds: [0, 0.12, 0.25, 0, 0.5, 0.32, 0.72, 0.85],
                          sections: [a, b, c], order: [0, 0, 1, 0, 2, 1], kit: .punchy, bassStyle: .pluck,
                          padStyle: .warmPad, stabStyle: .brightStab, arpStyle: .marimba, leadStyle: .pluck,
-                         bassLow: 33, chordLow: 55, arpLow: 69, bassGain: 0.85, padGain: 0.55, stabGain: 0.55,
-                         arpGain: 0.62, leadGain: 0.6)
+                         bassLow: 38, chordLow: 55, arpLow: 69, bassGain: 0.75, padGain: 0.75, stabGain: 0.75,
+                         arpGain: 0.85, leadGain: 0.85)
     }()
 
     // ARCADE — chip-flavored and bouncy, softened (filtered squares, gentle noise drums).
@@ -189,7 +189,7 @@ enum MusicSpecs {
         return MusicSpec(tempo: 140, thresholds: [0.2, 0, 0.2, 0, 0.42, 0.3, 0.66, 0.82],
                          sections: [a, b], order: [0, 1, 0, 1], kit: .chip, bassStyle: .chip,
                          padStyle: .chipChord, stabStyle: nil, arpStyle: .chipArp, leadStyle: .chipLead,
-                         bassLow: 36, chordLow: 57, arpLow: 72, bassGain: 0.75, padGain: 0.45, arpGain: 0.42, leadGain: 0.5)
+                         bassLow: 40, chordLow: 57, arpLow: 72, bassGain: 0.7, padGain: 0.6, arpGain: 0.6, leadGain: 0.7)
     }()
 
     // LOUNGE — smooth and swung: electric piano comping, round walking bass, brushes, a vibraphone line.
@@ -224,7 +224,7 @@ enum MusicSpecs {
         return MusicSpec(tempo: 96, swing: 0.16, thresholds: [0, 0, 0.3, 0.1, 0.38, 0.55, 0.72, 0.85],
                          sections: [a, b], order: [0, 0, 1, 0], kit: .brush, bassStyle: .round,
                          padStyle: .ep, stabStyle: nil, arpStyle: .vibes, leadStyle: .vibes,
-                         bassLow: 33, chordLow: 55, arpLow: 67, bassGain: 0.9, padGain: 0.7, arpGain: 0.4, leadGain: 0.55,
+                         bassLow: 36, chordLow: 55, arpLow: 67, bassGain: 0.8, padGain: 0.9, arpGain: 0.6, leadGain: 0.8,
                          crash: false, riser: false)
     }()
 
@@ -255,16 +255,16 @@ enum MusicSpecs {
         return MusicSpec(tempo: 84, swing: 0.2, thresholds: [0, 0.1, 0.2, 0.15, 0.3, 0.55, 0.72, 0.8],
                          sections: [a, b], order: [0, 1], kit: .dusty, bassStyle: .sub,
                          padStyle: .lofiEP, stabStyle: nil, arpStyle: .musicBox, leadStyle: .musicBox,
-                         bassLow: 29, chordLow: 53, arpLow: 72, bassGain: 0.9, padGain: 0.7, arpGain: 0.4, leadGain: 0.5,
+                         bassLow: 36, chordLow: 53, arpLow: 72, bassGain: 0.8, padGain: 0.95, arpGain: 0.6, leadGain: 0.75,
                          crash: false, riser: false, crackle: true)
     }()
 
     // PARTY — upbeat house: four-on-the-floor, offbeat octave bass, piano stabs, a pluck hook.
     static let party: MusicSpec = {
         let groove: [DrumLine] = [
-            d(.kick, L.kick, 1, "x...x...x...x..."),
-            d(.clap, L.backbeat, 0.75, "....x.......x..."),
-            d(.openHat, L.perc, 0.45, "..x...x...x...x.", pan: 0.2),
+            d(.kick, L.kick, 0.85, "x...x...x...x..."),
+            d(.clap, L.backbeat, 0.8, "....x.......x..."),
+            d(.openHat, L.perc, 0.5, "..x...x...x...x.", pan: 0.2),
             d(.hat, L.extra, 0.4, "gog.gog.gog.gogx", pan: -0.25),
         ]
         let fill: [DrumLine] = [
@@ -289,7 +289,7 @@ enum MusicSpecs {
         return MusicSpec(tempo: 124, thresholds: [0, 0.1, 0.15, 0.05, 0.35, 0.3, 0.65, 0.8],
                          sections: [a, b], order: [0, 0, 1, 0, 1, 1], kit: .house, bassStyle: .house,
                          padStyle: .warmPad, stabStyle: .housePiano, arpStyle: nil, leadStyle: .pluck,
-                         bassLow: 31, chordLow: 55, arpLow: 67, bassGain: 0.85, padGain: 0.45, stabGain: 0.6, leadGain: 0.6,
+                         bassLow: 38, chordLow: 55, arpLow: 67, bassGain: 0.75, padGain: 0.6, stabGain: 0.85, leadGain: 0.85,
                          stabLayer: MusicLayer.arp)
     }()
 }

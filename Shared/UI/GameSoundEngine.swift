@@ -136,7 +136,7 @@ final class GameSoundEngine {
         guard let r = request, owns(r, owner) else { return }
         request = nil
         if playingTrack != nil {
-            mixer.send(.stopMusic(fade: max(0.02, fade)))
+            mixer.send(.stopMusic(fade: fade.isFinite ? max(0.02, min(10, fade)) : 0.5))
             playingTrack = nil
         }
     }

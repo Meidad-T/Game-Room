@@ -66,8 +66,8 @@ final class GameMusicBank {
             if let s = leads[m] { return s }
             let s = keep(GameMusicInstruments.lead(m, style: style)); leads[m] = s; return s
         }
-        let padLength = bar * 1.35 + 0.3
-        func chord(_ name: String, next: String, usesPad: Bool, usesStab: Bool, usesArp: Bool) -> Chord {
+        let padLength = min(3, bar * 1.35 + 0.3)
+        func chord(_ name: String, next: String, usesPad: Bool, usesStab: Bool, roles: Set<Int>, arpSteps: Set<Int>) -> Chord {
             let c = MusicTheory.chord(name), n = MusicTheory.chord(next)
             var pad: GameSoundSample?, stab: GameSoundSample?
             let voicing = MusicTheory.voicing(c, low: spec.chordLow)
@@ -84,10 +84,16 @@ final class GameMusicBank {
             let seventh = c.intervals.first { $0 == 10 || $0 == 11 } ?? 10
             var approach = MusicTheory.fold(n.bass, low: spec.bassLow) - 1
             if approach < spec.bassLow { approach += 12 }
-            let bass = [root, root + 12, root + 7, root + third, root + seventh, approach].map(bassNote)
+            // Only the notes the patterns can reach are rendered (unused slots reuse the root / first note).
+            let notes = [root, root + 12, root + 7, root + third, root + seventh, approach]
+            let rootSample = bassNote(root)
+            let bass = notes.enumerated().map { i, m in roles.contains(i) ? bassNote(m) : rootSample }
             var arp: [GameSoundSample] = []
-            if usesArp, let style = spec.arpStyle {
-                arp = MusicTheory.ladder(c, low: spec.arpLow).map { arpNote($0, style) }
+            if !arpSteps.isEmpty, let style = spec.arpStyle {
+                let ladder = MusicTheory.ladder(c, low: spec.arpLow)
+                let used = Set(arpSteps.map { $0 % ladder.count })
+                let first = arpNote(ladder[used.min() ?? 0], style)
+                arp = ladder.enumerated().map { i, m in used.contains(i) ? arpNote(m, style) : first }
             }
             return Chord(pad: pad, stab: stab, bass: bass, arp: arp)
         }
@@ -99,10 +105,14 @@ final class GameMusicBank {
         for (si, sec) in spec.sections.enumerated() {
             let nextSection = spec.sections[(si + 1) % spec.sections.count]
             var chords: [Chord] = []
+            let roles = Set(sec.bass.compactMap { ch -> Int? in
+                ch == "n" ? 5 : Self.bassRoles.firstIndex(of: Character(ch.uppercased()))
+            })
+            let arpSteps = Set((sec.arp ?? "").compactMap(\.wholeNumberValue))
             for b in 0..<sec.bars {
                 let name = sec.chords[b % sec.chords.count]
                 let next = b + 1 < sec.bars ? sec.chords[(b + 1) % sec.chords.count] : nextSection.chords[0]
-                chords.append(chord(name, next: next, usesPad: sec.pad != nil, usesStab: sec.stab != nil, usesArp: sec.arp != nil))
+                chords.append(chord(name, next: next, usesPad: sec.pad != nil, usesStab: sec.stab != nil, roles: roles, arpSteps: arpSteps))
             }
             let bassChars = Array(sec.bass)
             var bass: [[Int8]] = [], bassVel: [[Float]] = []

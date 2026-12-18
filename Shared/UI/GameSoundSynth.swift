@@ -123,6 +123,10 @@ enum Synth {
     /// Scale so the peak is `peak`, and fade the last few ms to zero (no clicks at the end of a one-shot).
     static func finish(_ x: inout [Float], rate: Double, peak: Float, fadeIn: Double = 0.0007, fadeOut: Double = 0.006) {
         guard !x.isEmpty else { return }
+        // DC blocker (~10 Hz): pulse waves and asymmetric envelopes would otherwise push the mix off center.
+        let k = Float(exp(-Synth.twoPi * 10 / rate))
+        var px: Float = 0, py: Float = 0
+        for i in x.indices { let y = x[i] - px + k * py; px = x[i]; py = y; x[i] = y }
         var m: Float = 0
         for v in x { m = max(m, abs(v)) }
         let g = m > 0 ? peak / m : 0

@@ -16,11 +16,11 @@ enum GameMusicInstruments {
         case .kick:
             let (f0, f1, pd, ad, click): (Double, Double, Double, Double, Double)
             switch kit {
-            case .punchy: (f0, f1, pd, ad, click) = (165, 50, 0.032, 0.26, 0.5)
-            case .house: (f0, f1, pd, ad, click) = (140, 47, 0.04, 0.33, 0.35)
+            case .punchy: (f0, f1, pd, ad, click) = (170, 56, 0.03, 0.19, 0.55)
+            case .house: (f0, f1, pd, ad, click) = (150, 52, 0.036, 0.24, 0.4)
             case .chip: (f0, f1, pd, ad, click) = (190, 56, 0.02, 0.14, 0.2)
             case .brush: (f0, f1, pd, ad, click) = (105, 52, 0.03, 0.2, 0)
-            case .dusty: (f0, f1, pd, ad, click) = (120, 47, 0.035, 0.3, 0.15)
+            case .dusty: (f0, f1, pd, ad, click) = (125, 52, 0.034, 0.22, 0.2)
             }
             var o = Synth.Osc(f0, rate: r), n = Synth.Noise(seed: 101), lp = Synth.OnePole()
             x = Synth.render(ad * 2.2, rate: r) { t in
@@ -32,7 +32,7 @@ enum GameMusicInstruments {
                 if kit == .chip { v = (v * 24).rounded() / 24 }
                 return v
             }
-            peak = kit == .brush ? 0.75 : 0.92
+            peak = kit == .brush ? 0.62 : 0.78
         case .snare:
             var tone = Synth.Osc(kit == .chip ? 230 : 190, rate: r), n = Synth.Noise(seed: 102)
             var hp = Synth.OnePole(), lp = Synth.OnePole(), held = 0.0
@@ -117,9 +117,9 @@ enum GameMusicInstruments {
             }
             peak = 0.6
         case .crackle:
-            // A bar of quiet hiss + sparse dust clicks at fixed positions.
+            // A bar of quiet hiss + sparse dust clicks at fixed positions (22 kHz: it's only texture).
             var n = Synth.Noise(seed: 110), lp = Synth.OnePole(), hp = Synth.OnePole()
-            let len = barSeconds
+            let len = barSeconds, r = toneRate
             var clicks = Synth.Noise(seed: 111)
             x = Synth.render(len, rate: r) { t in
                 let hiss = lp.lowpass(hp.highpass(n.next(), cutoff: 900, rate: r), cutoff: 5000, rate: r) * 0.09
@@ -128,6 +128,8 @@ enum GameMusicInstruments {
                 return hiss + pop
             }
             peak = 0.1
+            Synth.finish(&x, rate: r, peak: peak)
+            return GameSoundSample(x, rate: r)
         }
         Synth.finish(&x, rate: r, peak: peak)
         return GameSoundSample(x, rate: r)
@@ -143,32 +145,32 @@ enum GameMusicInstruments {
         switch style {
         case .pluck:
             x = Synth.render(0.9, rate: r) { t in
-                let cut = 260 + 2100 * exp(-t / 0.08)
-                let v = a.saw() * 0.55 + sub.sine() * 0.7
+                let cut = 420 + 2600 * exp(-t / 0.09)
+                let v = a.saw() * 0.75 + sub.sine() * 0.3
                 let s = lp2.lowpass(lp.lowpass(v, cutoff: cut, rate: r), cutoff: cut * 1.4, rate: r)
                 return Synth.soft(s * 1.4) * Synth.adsr(t, attack: 0.003, decay: 0.22, sustain: 0.6, releaseAt: 0.75, release: 0.05)
             }
         case .chip:
             x = Synth.render(0.7, rate: r) { t in
-                let v = a.square(0.25) * 0.6 + sub.triangle() * 0.5
+                let v = a.square(0.25) * 0.7 + sub.triangle() * 0.3
                 return lp.lowpass(v, cutoff: 2200, rate: r) * Synth.adsr(t, attack: 0.002, decay: 0.12, sustain: 0.65, releaseAt: 0.55, release: 0.05)
             }
         case .round:
             var h2 = Synth.Osc(f * 2, rate: r), h3 = Synth.Osc(f * 3, rate: r)
             x = Synth.render(1.1, rate: r) { t in
-                let v = sub.sine() + h2.sine() * 0.28 * exp(-t / 0.25) + h3.sine() * 0.1 * exp(-t / 0.08)
+                let v = sub.sine() + h2.sine() * 0.5 * exp(-t / 0.6) + h3.sine() * 0.22 * exp(-t / 0.2)
                 let thump = lp.lowpass(n.next(), cutoff: 320, rate: r) * exp(-t / 0.012) * 1.5
                 return Synth.soft((v + thump) * 1.1) * Synth.adsr(t, attack: 0.006, decay: 0.45, sustain: 0.35, releaseAt: 0.95, release: 0.06)
             }
         case .sub:
             x = Synth.render(1.2, rate: r) { t in
-                let v = sub.sine() + a.triangle() * 0.3
-                return lp.lowpass(v, cutoff: 650, rate: r) * Synth.adsr(t, attack: 0.014, decay: 0.55, sustain: 0.5, releaseAt: 1.05, release: 0.06)
+                let v = Synth.soft((sub.sine() + a.triangle() * 0.4) * 1.8)        // warm harmonics a phone can play
+                return lp.lowpass(v, cutoff: 950, rate: r) * Synth.adsr(t, attack: 0.014, decay: 0.55, sustain: 0.5, releaseAt: 1.05, release: 0.06)
             }
         case .house:
             x = Synth.render(0.5, rate: r) { t in
-                let cut = 240 + 1700 * exp(-t / 0.06)
-                let v = (a.saw() + b.saw()) * 0.4 + sub.sine() * 0.6
+                let cut = 380 + 2200 * exp(-t / 0.07)
+                let v = (a.saw() + b.saw()) * 0.5 + sub.sine() * 0.3
                 let s = lp2.lowpass(lp.lowpass(v, cutoff: cut, rate: r), cutoff: cut * 1.3, rate: r)
                 return Synth.soft(s * 1.5) * Synth.adsr(t, attack: 0.002, decay: 0.14, sustain: 0.4, releaseAt: 0.38, release: 0.04)
             }
@@ -295,7 +297,7 @@ enum GameMusicInstruments {
             }
         case .vibes:
             var p4 = Synth.Osc(f * 4, rate: r)
-            x = Synth.render(1.4, rate: r) { t in
+            x = Synth.render(1.0, rate: r) { t in
                 var v = a.sine()
                 if f * 4 < nyq { v += p4.sine() * 0.16 * exp(-t / 0.15) }
                 let trem = 1 - 0.22 * (0.5 + 0.5 * sin(Synth.twoPi * 5.2 * t))
@@ -303,7 +305,7 @@ enum GameMusicInstruments {
             }
         case .musicBox:
             var p2 = Synth.Osc(f * 2, rate: r), p5 = Synth.Osc(f * 5.4, rate: r)
-            x = Synth.render(1.2, rate: r) { t in
+            x = Synth.render(0.9, rate: r) { t in
                 let wow = 1 + 0.002 * sin(Synth.twoPi * 0.6 * t)
                 a.set(f * wow, rate: r)
                 var v = a.sine() + p2.sine() * 0.22 * exp(-t / 0.3)
