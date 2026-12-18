@@ -187,10 +187,23 @@ final class SingItBackAudio: NSObject, AVAudioPlayerDelegate {
             x = stride(from: 0, to: input.count - 1, by: 2).map { (input[$0] + input[$0 + 1]) / 2 }
             sampleRate /= 2
         }
-        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: sampleRate,
-                                       AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 48_000,
+        // 48 kbps from 16 kHz up; the AAC encoder refuses that under 16 kHz (8 kHz Bluetooth / headset mics): 24 kbps
+        // there, and if a rate still refuses a fixed bit rate, the encoder's own choice.
+        var settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: sampleRate,
+                                       AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: sampleRate < 16_000 ? 24_000 : 48_000,
                                        AVEncoderBitRateStrategyKey: AVAudioBitRateStrategy_Constant,
                                        AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue]
+        do {
+            try write(x, settings: settings, to: url)
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            settings[AVEncoderBitRateKey] = nil
+            settings[AVEncoderBitRateStrategyKey] = nil
+            try write(x, settings: settings, to: url)
+        }
+    }
+
+    private static func write(_ x: [Float], settings: [String: Any], to url: URL) throws {
         let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         guard let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(max(1, x.count))),
               let ch = buf.floatChannelData else { throw NSError(domain: "SingItBack", code: 1) }

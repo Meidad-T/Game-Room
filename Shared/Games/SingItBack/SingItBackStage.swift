@@ -703,8 +703,11 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         let due = base + Double(4 - countShown)   // "2" at +1 s, "1" at +2 s, GO at +3 s
         guard now >= due else { return }
         if now - due > 0.25 {
-            // Stalled (paused scene): keep the number up one more full second instead of jumping into a late GO.
+            // Stalled (paused scene: Control Center, a notification...): keep the number up one more full second
+            // instead of jumping into a late GO, and start the mic afresh (its buffer keeps ~14 s from its start: a
+            // long pause would leave no room for the take).
             countBase = now - Double(3 - countShown)
+            if recorder != nil { restartRecorder() }
             return
         }
         if countShown <= 1 { countBase = nil; go(at: due); return }

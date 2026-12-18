@@ -196,7 +196,14 @@ final class SingItBackRulesTests: XCTestCase {
     /// The biggest take a real recording can produce in every round (24 notes, a contour over the whole window,
     /// random content) for all 6 turns, with long ids and profiles: the message stays < 5000 chars.
     func testWorstCaseURLFits() throws {
-        var s = newState(51)
+        // The match with the LONGEST phrases among many seeds (the longest windows allow the longest contours).
+        let seed = (UInt64(1)...400).max { a, b in
+            func length(_ x: UInt64) -> Int {
+                (0..<R.steps).reduce(0) { $0 + R.phrase(newState(x), step: $1).durationMs }
+            }
+            return length(a) < length(b)
+        }!
+        var s = newState(seed)
         var rng = SeededRandom(raw: 77)
         let profile = PlayerProfile(avatar: AvatarParts(background: 9, body: 3), name: "Alexandria-Rose").wire
         var record = MatchRecord<R>(gameID: "sing-it-back", rulesVersion: SingItBackGame.descriptor.rulesVersion,
@@ -224,7 +231,7 @@ final class SingItBackRulesTests: XCTestCase {
             let url = try MatchCodec.encode(record, finalState: s, senderID: record.players[seat])
             longest = max(longest, url.absoluteString.count)
         }
-        print("SING-IT-BACK worst-case URL:", longest)
+        print("SING-IT-BACK worst-case URL (seed \(seed)):", longest)
         XCTAssertLessThan(longest, 5000)
     }
 
@@ -286,6 +293,17 @@ final class SingItBackRulesTests: XCTestCase {
         XCTAssertTrue(try AVAudioPlayer(contentsOf: url).duration > 1.9)
         // The in-memory WAV of the synth plays too.
         XCTAssertTrue(try AVAudioPlayer(data: SingItBackAudio.wav(x, sampleRate: rate)).duration > 1.9)
+    }
+
+    /// Every input rate a microphone may run at (8 kHz Bluetooth / headset ... 96 kHz) gives a playable take.
+    func testRecordingWritesAtEveryMicRate() throws {
+        for rate in [8000.0, 11025, 16000, 24000, 44100, 48000] {
+            let x = (0..<Int(rate)).map { Float(0.3 * sin(2 * Double.pi * 220 * Double($0) / rate)) }
+            let url = SingItBackAudio.folder.appendingPathComponent("test-rate-\(Int(rate)).m4a")
+            defer { try? FileManager.default.removeItem(at: url) }
+            XCTAssertNoThrow(try SingItBackAudio.writeM4A(x, sampleRate: rate, to: url), "\(rate) Hz")
+            XCTAssertEqual(try AVAudioPlayer(contentsOf: url).duration, 1, accuracy: 0.15, "\(rate) Hz")
+        }
     }
 
     func testRoundStoreKeepsTheTakeAndClears() {

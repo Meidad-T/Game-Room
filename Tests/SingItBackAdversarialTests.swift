@@ -53,7 +53,40 @@ final class SingItBackAdversarialTests: XCTestCase {
         return x
     }
 
-    // MARK: -
+    // MARK: - Score math of the guards (features only, exact)
+
+    func testPitchGateAndMelodyFactorMath() {
+        func syl(_ t: String) -> Int { SingItBackSyllable.all.firstIndex { $0.text == t }! }
+        // 100 bpm (a tick = 150 ms): 600 / 670 / 630 / 650 tenths.
+        let p = SingItBackPhrase(round: 0, bpm: 100, root: 60, notes: [
+            SingItBackNote(syllable: syl("la"), semi: 0, start: 0, length: 4, slide: false),
+            SingItBackNote(syllable: syl("beep"), semi: 7, start: 4, length: 4, slide: false),
+            SingItBackNote(syllable: syl("boo"), semi: 3, start: 8, length: 4, slide: false),
+            SingItBackNote(syllable: syl("bo"), semi: 5, start: 12, length: 4, slide: false),
+        ])
+        func take(_ pitches: [Int]) -> SingItBackFeatures {
+            SingItBackFeatures(notes: p.notes.indices.map {
+                SingItBackSungNote(on: p.onsetMs($0), dur: 500, p: pitches[$0], v: p.notes[$0].vowel.rawValue, c: 9)
+            }, contourStart: 0, contourBase: 500, contour: [])
+        }
+        XCTAssertEqual(Score.pitchGate(1000), 1000)
+        XCTAssertEqual(Score.pitchGate(500), 1000)
+        XCTAssertEqual(Score.pitchGate(200), 580)
+        XCTAssertEqual(Score.pitchGate(0), 300)
+        // One note 2.5 st off (200 pitch points): its rhythm + words count 58 % in the total.
+        // pitch 3200, gated rhythm = gated words = 3580: (6400 + 7160) / 16 = 847 permille.
+        let off = Score.score(take([670, 765, 700, 720]), phrase: p)
+        XCTAssertEqual([off.total, off.pitch, off.rhythm, off.words, off.shift], [85, 80, 100, 100, 70])
+        // A drone on one pitch, right words, right rhythm. Shift -20 (lower median); errors 5 / -2 / 2 / 0 st ->
+        // 0 / 400 / 400 / 1000 points, x0.4 (flat line) = 0 / 160 / 160 / 400 -> pitch 18; gates 300 / 524 / 524 / 860
+        // -> gated rhythm = gated words = 2208: (1440 + 4416) / 16 = 366 permille.
+        let drone = Score.score(take([630, 630, 630, 630]), phrase: p)
+        XCTAssertEqual([drone.total, drone.pitch, drone.rhythm, drone.words, drone.shift], [37, 18, 100, 100, -20])
+        // The same tune sung right scores 100 (no guard kicks in).
+        XCTAssertEqual(Score.score(take([600, 670, 630, 650]), phrase: p).total, 100)
+    }
+
+    // MARK: - Synthetic singers
 
     /// Reading the words out loud in rhythm, on one speaking pitch (no melody): the words and rhythm are right, the
     /// tune isn't. That's not singing it back: well under a real copy, and far from the top verdicts.
