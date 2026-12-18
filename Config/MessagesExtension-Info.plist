@@ -9,5 +9,7 @@
 		<key>NSExtensionPrincipalClass</key>
 		<string>$(PRODUCT_MODULE_NAME).MessagesViewController</string>
 	</dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Sing It Back listens while you sing, to score how close you were. Your recording is only sent to the chat.</string>
 </dict>
 </plist>

@@ -7,5 +7,7 @@
 		<key>UIColorName</key>
 		<string>LaunchBackground</string>
 	</dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Sing It Back listens while you sing, to score how close you were. Your recording is only sent to the chat.</string>
 </dict>
 </plist>

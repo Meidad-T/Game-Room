@@ -63,6 +63,20 @@ Adding game #500 touches only `Shared/Games/Game500/`. Core changes are needed o
    `MatchEngine.replay` re-runs **every** move from the seed with the friend's own rules →
    fingerprint compared with the sender's → stage replays the unseen moves → their turn.
 
+## Turn attachments (media sent with a turn)
+
+A stage may send a media file to the chat together with the turn being played (Sing It Back: the player's real
+voice recording, so the friend can hear it and laugh): `GameStage.attachToTurn(fileURL, filename:)` ->
+`GameSession.attach` (kept per turn, replaced by filename, dropped once delivered; files that no longer exist are
+skipped) -> `OutgoingTurn.attachments: [TurnAttachment]` -> the container. `MessagesViewController.deliver` sends each
+one first with `MSConversation.sendAttachment(_:withAlternateFilename:)` (falls back to `insertAttachment` in the
+compose field if Messages refuses), then inserts the game message exactly as before; live `deliverNow` sends them
+alongside. The Lab transport only logs them (`GAMEROOM-ATTACH:`). Attachments are display-only: never in the packet,
+replay, fingerprint or anti-cheat (the receiving game only reads the signed moves). Files live in the extension's tmp
+directory and are cleaned up by the game that made them. They are kept with the unsent turn (`MatchStore.Pending.
+attachments`, path + filename): a turn restored unsent (Messages closed before Send) goes out with them. Tests:
+`Tests/SingItBackRulesTests.swift` (`testTurnAttachmentReachesTheTransport`, `testUnsentTurnKeepsItsAttachment`).
+
 ## Turn flow + message bubbles (live, spoiler-free)
 
 - **Two counters per match** in `MatchStore`: `known` (newest move count this phone has verified or sent — the

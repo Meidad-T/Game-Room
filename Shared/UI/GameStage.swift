@@ -61,6 +61,7 @@ open class GameStage<R: GameRules>: SKScene {
     var avatarProvider: ((Seat, CGFloat) -> UIImage?)?
 
     var submitHandler: ((R.Move) -> Void)?
+    var attachHandler: ((TurnAttachment) -> Void)?
     var insets: UIEdgeInsets = .zero { didSet { if insets != oldValue { relayout() } } }
     private var didSetUp = false
 
@@ -134,6 +135,13 @@ open class GameStage<R: GameRules>: SKScene {
     public final func submit(_ move: R.Move) {
         guard isInputEnabled else { return }
         submitHandler?(move)
+    }
+
+    /// Sends a media file (e.g. the voice recording of this turn) to the chat together with the turn being played:
+    /// Messages posts it as its own message before the game message (the Lab just logs it). Display-only — the
+    /// receiver's game never reads it. The file must stay until the turn is sent (e.g. in the tmp directory).
+    public final func attachToTurn(_ fileURL: URL, filename: String) {
+        attachHandler?(TurnAttachment(fileURL: fileURL, filename: filename))
     }
 
     /// Color of a seat (consistent with the HUD).

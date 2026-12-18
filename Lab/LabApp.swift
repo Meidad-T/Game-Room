@@ -283,6 +283,10 @@ final class LabRootViewController: UIViewController, MatchTransport {
         handedOver += 1
         store.confirmSent(turn.url)
         print("GAMEROOM-TURN: game=\(turn.gameID) moves=\(turn.moveCount) finished=\(turn.isFinished) urlLength=\(turn.url.absoluteString.count)")
+        for a in turn.attachments {   // the Lab has no chat: attachments are only logged
+            let bytes = (try? FileManager.default.attributesOfItem(atPath: a.fileURL.path)[.size] as? Int) ?? -1
+            print("GAMEROOM-ATTACH: game=\(turn.gameID) file=\(a.filename) bytes=\(bytes)")
+        }
         current = 1 - current
         let next = PassScreen(text: "Pass to Player \(current + 1)", image: turn.bubble.image) { [weak self] in
             guard let self, let game = GameCatalog.game(id: turn.gameID) else { return }

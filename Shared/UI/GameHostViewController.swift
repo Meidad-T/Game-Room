@@ -123,6 +123,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceivi
         stage.hostViewController = self
         stage.avatarProvider = { [weak self] seat, diameter in self?.avatarImage(seat: seat, diameter: diameter) }
         stage.submitHandler = { [weak self] move in self?.localMove(move) }
+        stage.attachHandler = { [weak self] a in self?.session.attach(a) }
         if isLive { setUpLiveChrome() }
     }
 
