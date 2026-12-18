@@ -12,30 +12,38 @@ final class SingItBackAudio: NSObject, AVAudioPlayerDelegate {
 
     private(set) static var session: Session?
 
+    /// Sets the category for `mode` (only when it changes) and ALWAYS (re)activates the session: an interruption (a
+    /// call, Siri, another app) or `relax()` leaves it inactive with the same category, and a recorder started on an
+    /// inactive session gets no input.
     static func setSession(_ mode: Session) {
-        guard session != mode else { return }
-        session = mode
         let s = AVAudioSession.sharedInstance()
         do {
-            switch mode {
-            case .ambient:
-                try s.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
-            case .playback:
-                try s.setCategory(.playback, mode: .default, options: [.duckOthers])
-            case .round:
-                try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
+            if session != mode {
+                switch mode {
+                case .ambient:
+                    try s.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+                case .playback:
+                    try s.setCategory(.playback, mode: .default, options: [.duckOthers])
+                case .round:
+                    try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
+                }
+                session = mode
             }
             try s.setActive(true)
         } catch {
+            session = nil   // try the category again next time
             NSLog("SingItBack audio session (\(mode)) failed: \(error)")
         }
     }
 
     /// Back to `.ambient` and let other apps' audio resume (call when nothing plays or records).
     static func relax() {
-        guard session != .ambient else { return }
-        setSession(.ambient)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        let s = AVAudioSession.sharedInstance()
+        if session != .ambient {
+            try? s.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+            session = .ambient
+        }
+        try? s.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     // MARK: Microphone permission

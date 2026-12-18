@@ -140,8 +140,15 @@ final class SingItBackStaffNode: SKNode {
             let slot = max(minW[i] + 3, k * CGFloat(gaps[i]))
             let w = min(slot - 3, max(minW[i], k * CGFloat(p.lengthMs(i))))
             let size = CGSize(width: w.rounded(), height: bubbleHeight.rounded())
-            let b = SKSpriteNode(texture: SingItBackArt.bubbleTexture(word: words[i], size: size, vowel: note.vowel, fontSize: font.rounded()))
+            let b = SKSpriteNode(texture: SingItBackArt.bubbleTexture(word: words[i], size: size, vowel: note.vowel,
+                                                                      fontSize: font.rounded(), layer: .fill))
             b.size = size
+            // The word floats above the sung line (z 6): bubble layer 3 + 3.5.
+            let word = SKSpriteNode(texture: SingItBackArt.bubbleTexture(word: words[i], size: size, vowel: note.vowel,
+                                                                         fontSize: font.rounded(), layer: .word))
+            word.size = size
+            word.zPosition = 3.5
+            b.addChild(word)
             let home = CGPoint(x: slotX[i] + w / 2, y: y(tenths: Double(pitches[i])))
             b.position = home
             bubbleLayer.addChild(b)

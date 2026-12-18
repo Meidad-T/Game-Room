@@ -148,8 +148,14 @@ final class SingItBackStage: GameStage<SingItBackRules> {
                   AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
             MainActor.assumeIsolated { self?.audioInterrupted() }
         })
+        // The engine stops itself on a hardware change (headphones in/out, a Bluetooth route, the session settling
+        // right after the switch to play-and-record): during the count-in the mic is simply restarted (nothing is
+        // committed yet), while recording the take ends there and what was sung is scored.
         observers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { if self?.mode == .recording { self?.audioInterrupted() } }
+            MainActor.assumeIsolated {
+                guard let self, self.recorder != nil else { return }
+                if self.mode == .countIn { self.restartRecorder() } else if self.mode == .recording { self.audioInterrupted() }
+            }
         })
     }
 
@@ -264,6 +270,11 @@ final class SingItBackStage: GameStage<SingItBackRules> {
     // MARK: State
 
     override func show(_ state: R.State) {
+        // My latest take (a turn restored unsent goes out with its recording; only unsent turns carry attachments).
+        if state.step > 0, let me = localSeat, R.seatFor(step: state.step - 1) == me,
+           R.take(state, seat: me, round: R.roundFor(step: state.step - 1)) == .sung {
+            reattachTake(state, step: state.step - 1)
+        }
         if state.result != nil { showFinal(state, animated: false); return }
         if let live = liveStep, live == state.step,
            [.intro, .demo, .ready, .asking, .noMic, .countIn, .recording, .analyzing, .interrupted].contains(mode) { return }
@@ -822,28 +833,48 @@ final class SingItBackStage: GameStage<SingItBackRules> {
             submitTake(R.move(step: step, features: .empty), file: nil)
             return
         }
-        let round = R.roundFor(step: step)
-        let fileURL = SingItBackAudio.folder.appendingPathComponent("take-\(s.seed)-\(step).m4a")
+        let fileURL = Self.takeURL(s, step: step)
+        let storeKey = SingItBackRoundStore.key(s, step)
         #if DEBUG
-        let writeFile = !demoMode
+        let real = !demoMode
         #else
-        let writeFile = true
+        let real = true
         #endif
         Self.renderQueue.async { [weak self] in
             let f = SingItBackAnalyzer.analyze(samples: w.samples, sampleRate: w.rate, phraseStartMs: R.leadMs)
+            let move = R.move(step: step, features: f)
             var file: URL?
-            if writeFile {
+            if real {
                 do { try SingItBackAudio.writeM4A(w.samples, sampleRate: w.rate, to: fileURL); file = fileURL }
                 catch { NSLog("SingItBack: writing the take failed: \(error)") }
+                // Saved right away, not on the main thread: if Messages collapses / closes during "Listening back..."
+                // (this stage may be gone by then), reopening sends this take instead of a 0.
+                SingItBackRoundStore.save(storeKey, move: move)
             }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.mode == .analyzing, self.liveStep == step else { return }
-                    if let file { self.attachToTurn(file, filename: "Sing It Back - Round \(round + 1).m4a") }
-                    self.submitTake(R.move(step: step, features: f), file: file)
+                    if let file { self.attachToTurn(file, filename: Self.takeFilename(step: step)) }
+                    self.submitTake(move, file: file)
                 }
             }
         }
+    }
+
+    /// The recording of my take for `step` (tmp; removed after 24 h).
+    private static func takeURL(_ s: R.State, step: Int) -> URL {
+        SingItBackAudio.folder.appendingPathComponent("take-\(s.seed)-\(step).m4a")
+    }
+
+    private static func takeFilename(step: Int) -> String { "Sing It Back - Round \(R.roundFor(step: step) + 1).m4a" }
+
+    /// Attaches my recording of `step` to the turn being played again, if it still exists: a take re-sent after the
+    /// stage was closed ("YOUR TAKE WAS SAVED"), or a turn Messages restored unsent (closed before Send).
+    private func reattachTake(_ s: R.State, step: Int) {
+        let url = Self.takeURL(s, step: step)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        attachToTurn(url, filename: Self.takeFilename(step: step))
+        if lastFile?.step != step { lastFile = (step, url) }
     }
 
     private func submitTake(_ move: R.Move, file: URL?) {
@@ -862,6 +893,19 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         #endif
         SingItBackRoundStore.save(SingItBackRoundStore.key(s, move.r), move: move)
         if isInputEnabled { submit(move) } else { pendingMove = move }
+    }
+
+    /// The count-in's recorder stopped (hardware change): start a fresh one, the count goes on.
+    private func restartRecorder() {
+        guard mode == .countIn else { return }
+        recorder?.stop()
+        let r = SingItBackRecorder()
+        do { try r.start(); recorder = r } catch {
+            NSLog("SingItBack: microphone restart failed: \(error)")
+            recorder = nil
+            countBase = nil
+            showNoMic(found: false)
+        }
     }
 
     private func audioInterrupted() {
@@ -906,6 +950,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         let move = saved ?? R.move(step: s.step, features: .empty, take: .interrupted)
         run(.wait(forDuration: 2.2)) { [weak self] in
             guard let self, self.mode == .interrupted, self.shownState?.step == s.step else { return }
+            if let saved, saved.x == R.Take.sung.rawValue { self.reattachTake(s, step: s.step) }
             self.mode = .analyzing
             if self.isInputEnabled { self.submit(move) } else { self.pendingMove = move }
         }
@@ -1001,6 +1046,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
             guard let self, self.mode == .reveal else { return }
             if sung, self.speed <= 1 { self.playHum(t, ambient: true) }
             self.revealStart = CACurrentMediaTime()
+            self.lastBounced = -1
             self.revealDrawing = sung
             self.run(.wait(forDuration: sung ? duration : 0.2)) { [weak self] in
                 guard let self, self.mode == .reveal else { return }
@@ -1239,6 +1285,12 @@ final class SingItBackStage: GameStage<SingItBackRules> {
             if case .hum(let h)? = playing, let at = audio.time, let m = humMs(h, at: at) { ms = m }
             staff.setLine(linePoints(t, upTo: ms))
             staff.setPlayhead(ms: ms)
+            // Karaoke for their phrase too: the bubble being sung hops, its word pops up big.
+            if let i = staff.noteIndex(at: ms), i != lastBounced {
+                lastBounced = i
+                staff.bounce(i)
+                showNowWord(i)
+            }
         }
         guard let playing, let at = audio.time, let staff else { return }
         switch playing {

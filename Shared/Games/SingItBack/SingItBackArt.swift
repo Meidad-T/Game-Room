@@ -64,26 +64,32 @@ enum SingItBackArt {
         ctx.restoreGState()
     }
 
-    static func bubbleTexture(word: String, size: CGSize, vowel: SingItBackVowel, fontSize: CGFloat) -> SKTexture {
-        let key = "sib-bubble-\(word)-\(vowel.rawValue)-\(Int(fontSize))"
+    /// `layer`: `.both` = the bubble with its word; `.fill` / `.word` = only one of them (the staff draws the word on
+    /// its own sprite ABOVE the sung line, so a line through a bubble never hides the word).
+    enum BubbleLayer: String { case both, fill, word }
+
+    static func bubbleTexture(word: String, size: CGSize, vowel: SingItBackVowel, fontSize: CGFloat,
+                              layer: BubbleLayer = .both) -> SKTexture {
+        let key = "sib-bubble-\(layer.rawValue)-\(layer == .fill ? "" : word)-\(vowel.rawValue)-\(Int(fontSize))"
         return GameArt.texture(key, size: size) { ctx, rect in
-            drawBubble(ctx, rect.insetBy(dx: 1, dy: 1), color: vowelColor(vowel))
+            if layer != .word { drawBubble(ctx, rect.insetBy(dx: 1, dy: 1), color: vowelColor(vowel)) }
+            guard layer != .fill else { return }
             let f = rounded(fontSize, .heavy)
             let s = NSAttributedString(string: word, attributes: [.font: f, .foregroundColor: UIColor.white])
-            var ts = s.size()
+            // On its own layer the word gets a halo in the bubble color, so a sung line passing behind it stops
+            // short of the letters instead of striking through them.
+            let halo = layer == .word ? NSAttributedString(string: word, attributes: [
+                .font: f, .strokeColor: vowelColor(vowel), .strokeWidth: 34]) : nil
+            let ts = s.size()
             UIGraphicsPushContext(ctx)
-            if ts.width > rect.width - 8 {
-                // Long words in short bubbles: squeeze the text horizontally a little.
-                let k = (rect.width - 8) / ts.width
-                ctx.saveGState()
-                ctx.translateBy(x: rect.midX, y: 0)
-                ctx.scaleBy(x: k, y: 1)
-                s.draw(at: CGPoint(x: -ts.width / 2, y: rect.midY - ts.height / 2 - 1))
-                ctx.restoreGState()
-                ts.width *= k
-            } else {
-                s.draw(at: CGPoint(x: rect.midX - ts.width / 2, y: rect.midY - ts.height / 2 - 1))
-            }
+            let k = ts.width > rect.width - 8 ? (rect.width - 8) / ts.width : 1   // long words: squeeze a little
+            ctx.saveGState()
+            ctx.translateBy(x: rect.midX, y: 0)
+            ctx.scaleBy(x: k, y: 1)
+            let at = CGPoint(x: -ts.width / 2, y: rect.midY - ts.height / 2 - 1)
+            halo?.draw(at: at)
+            s.draw(at: at)
+            ctx.restoreGState()
             UIGraphicsPopContext()
         }
     }
