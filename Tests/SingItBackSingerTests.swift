@@ -44,6 +44,17 @@ final class SingItBackSingerTests: XCTestCase {
         }
     }
 
+    /// The glide's pitch along its slides (20-72 % of the note, before the overshoot / wobble) minus the eased path.
+    private func glideErrors(_ x: [Float], _ n: S.Note, style: S.Style) -> [Double] {
+        let frames = A.track(A.prepare(x, sampleRate: S.rate))
+        return stride(from: 0.2, through: 0.72, by: 0.04).compactMap { u in
+            let t = (n.onset + u * n.duration) * 1000
+            let v = frames.indices.filter { abs(Double(A.frameMs($0)) - t) <= 15 && frames[$0].midi > 0 }.map { frames[$0].midi }.sorted()
+            guard !v.isEmpty else { return 99 }
+            return v[v.count / 2] - (n.midi + SingItBackPhrases.glideSemis(n.legs, at: u, ease: style.glideEase))
+        }
+    }
+
     /// Vowel the analyzer heard on each note (the detected note overlapping it most).
     private func vowels(_ x: [Float], _ notes: [S.Note]) -> [SingItBackVowel?] {
         let f = A.analyze(samples: x, sampleRate: S.rate, phraseStartMs: 0)
@@ -77,24 +88,48 @@ final class SingItBackSingerTests: XCTestCase {
         var report: [String] = []
         for preset in [S.Preset.opera, .chipmunk, .bear] {
             let st = S.style(preset)
-            var errs: [Double] = [], ok = 0, total = 0
+            var errs: [Double] = [], ok = 0, total = 0, glides: [Int] = [], glideOK = 0, glideTotal = 0
+            var bySyllable: [String: [Int]] = [:]
             for seed: UInt64 in [1, 2, 3, 7, 11, 400] {
                 for round in 0..<3 {
                     let p = phrase(seed, round)
                     let notes = S.notes(of: p, style: st)
                     guard let x = S.render(notes, units: u, style: st) else { XCTFail("no render"); continue }
-                    for (i, e) in pitchErrors(x, notes).enumerated() {
+                    for (i, e) in pitchErrors(x, notes).enumerated() where notes[i].legs.isEmpty {
                         XCTAssertLessThanOrEqual(abs(e), 0.4, "\(preset.title) seed \(seed) R\(round + 1) note \(i): \(e) st")
                         errs.append(abs(e))
                     }
-                    let heard = vowels(x, notes)
-                    for (n, v) in zip(notes, heard) { total += 1; if v == SingItBackSyllable.at(n.syllable).vowel { ok += 1 } }
+                    // The glide slides its path (eased), then wobbles: the game's own score of the demo's glide.
+                    let g = notes.count - 1
+                    for e in glideErrors(x, notes[g], style: st) {
+                        XCTAssertLessThanOrEqual(abs(e), 0.6, "\(preset.title) seed \(seed) R\(round + 1) glide: \(e) st")
+                    }
+                    let f = A.analyze(samples: x, sampleRate: S.rate, phraseStartMs: Int(S.leadIn * 1000))
+                    let sc = SingItBackScore.score(f, phrase: p)
+                    glides.append(sc.glide)
+                    XCTAssertGreaterThanOrEqual(sc.glide, 70, "\(preset.title) seed \(seed) R\(round + 1) demo glide")
+                    // Vowels: on a MIXED version of the phrase (every syllable in turn). A phrase is one syllable now, and
+                    // the analyzer fits one formant scale per recording: with a single vowel a cartoon voice's scale
+                    // (Big Bear x0.84) and the vowel can trade places, which says nothing about the vowel being clear.
+                    var mixed = p
+                    for i in mixed.notes.indices { mixed.notes[i].syllable = (i * 7 + Int(seed) + round) % SingItBackSyllable.all.count }
+                    let mixedNotes = S.notes(of: mixed, style: st)
+                    guard let mx = S.render(mixedNotes, units: u, style: st) else { XCTFail("no render"); continue }
+                    let heard = vowels(mx, mixedNotes)
+                    for (n, v) in zip(mixedNotes, heard) {
+                        let right = v == SingItBackSyllable.at(n.syllable).vowel
+                        if n.legs.isEmpty { total += 1; if right { ok += 1 } } else { glideTotal += 1; if right { glideOK += 1 } }
+                        bySyllable[SingItBackSyllable.at(n.syllable).text, default: [0, 0]][0] += right ? 1 : 0
+                        bySyllable[SingItBackSyllable.at(n.syllable).text, default: [0, 0]][1] += 1
+                    }
                 }
             }
             errs.sort()
             let rate = Double(ok) / Double(max(1, total))
-            report.append(String(format: "%@: pitch median %.3f max %.3f st, vowels %d/%d (%.0f%%)", preset.title,
-                                 errs[errs.count / 2], errs.last ?? 0, ok, total, rate * 100))
+            report.append(String(format: "%@: pitch median %.3f max %.3f st, vowels %d/%d (%.0f%%), on the glides %d/%d, glide score min %d avg %d · %@",
+                                 preset.title, errs[errs.count / 2], errs.last ?? 0, ok, total, rate * 100, glideOK, glideTotal,
+                                 glides.min() ?? 0, glides.reduce(0, +) / max(1, glides.count),
+                                 bySyllable.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value[0])/\($0.value[1])" }.joined(separator: ", ")))
             XCTAssertGreaterThanOrEqual(rate, 0.8, "\(preset.title) vowels \(ok)/\(total)")
         }
         print("SingItBackSinger demo:\n  " + report.joined(separator: "\n  "))
@@ -173,7 +208,7 @@ final class SingItBackSingerTests: XCTestCase {
             let vs = S.style(preset)
             let notes = S.notes(of: f, phrase: p, score: score, style: vs)
             let pitched = f.notes.filter { $0.p > 0 }
-            XCTAssertEqual(notes.count, pitched.count)
+            XCTAssertLessThanOrEqual(notes.count, pitched.count)      // a glide heard in pieces is re-sung as one note
             XCTAssertGreaterThanOrEqual(notes.count, p.notes.count - 1)
             // Their syllables carry the vowel that was heard (the phrase's own syllable when it was right).
             for (n, sung) in zip(notes, pitched) where sung.v >= 0 {
@@ -181,7 +216,7 @@ final class SingItBackSingerTests: XCTestCase {
             }
             guard let x = S.render(notes, units: u, style: vs) else { XCTFail("no hum"); continue }
             let t = S.transpose(vs, low: Double(pitched.map(\.p).min() ?? 600) / 10, high: Double(pitched.map(\.p).max() ?? 600) / 10)
-            for (i, e) in pitchErrors(x, notes).enumerated() {
+            for (i, e) in pitchErrors(x, notes).enumerated() where abs(notes[i].duration - Double(pitched[i].dur) / 1000) < 0.001 {
                 XCTAssertLessThanOrEqual(abs(e), 0.6, "\(preset.title) hum note \(i) \(e)")
                 XCTAssertEqual(notes[i].midi, Double(pitched[i].p) / 10 + t, accuracy: 0.001)
             }
@@ -231,19 +266,22 @@ final class SingItBackSingerTests: XCTestCase {
         }
     }
 
-    /// Writes one demo phrase per voice as WAV for listening (only when `SIB_WAV_DIR` is set, e.g. via
-    /// `TEST_RUNNER_SIB_WAV_DIR=/some/dir xcodebuild test ...`).
+    /// Writes the demo phrases (every voice, every round type) as WAV for listening (only when `SIB_WAV_DIR` is set,
+    /// e.g. via `TEST_RUNNER_SIB_WAV_DIR=/some/dir xcodebuild test ...`): sib2_demo_<voice>_r<n>.wav.
     func testWriteDemoWAVsForListening() throws {
         guard let dir = ProcessInfo.processInfo.environment["SIB_WAV_DIR"] else { throw XCTSkip("SIB_WAV_DIR not set") }
         let u = try units()
-        let p = phrase(1, 2)
-        for preset in S.Preset.allCases {
-            let st = S.style(preset)
-            let x = preset.usesSpeech ? S.render(S.notes(of: p, style: st), units: u, style: st) : SingItBackVoice.render(phrase: p, style: .robot, sampleRate: S.rate)
-            guard let x else { XCTFail(preset.title); continue }
-            let url = URL(fileURLWithPath: dir).appendingPathComponent("sib_demo_voice_\(preset.id).wav")
-            try SingItBackAudio.wav(x, sampleRate: S.rate).write(to: url)
-            print("SingItBackSinger wav:", url.path)
+        for round in 0..<3 {
+            let p = phrase(1, round)
+            for preset in S.Preset.allCases {
+                let st = S.style(preset)
+                let x = preset.usesSpeech ? S.render(S.notes(of: p, style: st), units: u, style: st)
+                                          : SingItBackVoice.render(phrase: p, style: .robot, sampleRate: S.rate)
+                guard let x else { XCTFail(preset.title); continue }
+                let url = URL(fileURLWithPath: dir).appendingPathComponent("sib2_demo_\(preset.id)_r\(round + 1).wav")
+                try SingItBackAudio.wav(x, sampleRate: S.rate).write(to: url)
+                print("SingItBackSinger wav:", url.path, p.words.joined(separator: " "))
+            }
         }
     }
 }

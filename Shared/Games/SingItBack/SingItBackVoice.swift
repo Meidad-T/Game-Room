@@ -76,8 +76,10 @@ enum SingItBackVoice {
         var vowelTable: [SingItBackFormants.Set4]? = nil   // own formant table (ee, eh, ah, oh, oo), e.g. measured data
         var gain = 0.5               // output peak
         var seed: UInt64 = 1
+        var wobbleDepth = 0.0        // semitones (peak) of a comic wobble on a glide's held end (the Robot Choir demo)
+        var wobbleRate = 7.0         // Hz
 
-        static let robot = Style(formantScale: 1.1, vibratoDepth: 0.18, choir: 3)
+        static let robot = Style(formantScale: 1.1, vibratoDepth: 0.18, choir: 3, wobbleDepth: 0.9)
         static let man = Style(formantScale: 1.0, tilt: 1.1)
         static let woman = Style(formantScale: 1.17, tilt: 1.0)
         static let child = Style(formantScale: 1.3, tilt: 0.9)
@@ -91,6 +93,8 @@ enum SingItBackVoice {
         var vowel: SingItBackVowel
         var coda: SingItBackConsonant = .none
         var slide = false
+        /// A glide's legs (semitones, `SingItBackPhrases.glidePath`): the pitch travels them over the note. Empty = held.
+        var legs: [Int] = []
     }
 
     /// The notes of `phrase` as sung with `style` (key = phrase root + transpose; jitter from `style.seed`).
@@ -103,7 +107,7 @@ enum SingItBackVoice {
             var on = style.leadIn + Double(n.start) * tick + rng.jitter(style.jitterMs / 1000)
             if let p = out.last { on = max(on, p.onset + 0.12) }
             out.append(SungNote(onset: on, duration: Double(n.length) * tick, midi: Double(phrase.root + n.semi) + style.transpose,
-                                consonant: syl.onset, vowel: syl.vowel, coda: syl.coda, slide: n.slide))
+                                consonant: syl.onset, vowel: syl.vowel, coda: syl.coda, slide: n.slide, legs: n.legs))
         }
         return out
     }
@@ -119,20 +123,34 @@ enum SingItBackVoice {
             let vowel = SingItBackVowel(rawValue: n.v) ?? .ah
             let base = Double(n.p > 0 ? n.p : (features.contourBase + 150)) / 10
             var t = n.on
-            var firstPiece = true
+            var prev: Double?
             while t < n.on + n.dur {
                 let len = min(step, n.on + n.dur - t)
                 let k = (t + len / 2 - features.contourStart) / step
                 let level = k >= 0 && k < features.contour.count ? features.contour[k] : 0
-                let midi = features.contourPitch(level).map { Double($0) / 10 } ?? base
-                out.append(SungNote(onset: leadIn + Double(t - first.on) / 1000, duration: Double(len) / 1000,
-                                    midi: abs(midi - base) > 7 ? base : midi,
-                                    consonant: firstPiece ? .l : .none, vowel: vowel))
-                firstPiece = false
+                let midi = foldedContour(features.contourPitch(level).map { Double($0) / 10 } ?? prev ?? base, prev: prev, base: base)
+                out.append(SungNote(onset: leadIn + Double(t - first.on) / 1000, duration: Double(len) / 1000, midi: midi,
+                                    consonant: prev == nil ? .l : .none, vowel: vowel))
+                prev = midi
                 t += len
             }
         }
         return out
+    }
+
+    /// A contour pitch inside a sung note, octave slips folded: against the step before (a jump of > 9 st in 50 ms
+    /// is a slip, a glide moves less), or for the first step against the note's own pitch (> 14 st away). Glides
+    /// (up to ~12 st away from the note's median pitch) come through.
+    static func foldedContour(_ m: Double, prev: Double?, base: Double) -> Double {
+        var m = m
+        if let prev {
+            while m - prev > 9 { m -= 12 }
+            while prev - m > 9 { m += 12 }
+        } else {
+            while m - base > 14 { m -= 12 }
+            while base - m > 14 { m += 12 }
+        }
+        return m
     }
 
     static func render(phrase: SingItBackPhrase, style: Style = .robot, sampleRate: Double = 24000) -> [Float] {
@@ -237,6 +255,13 @@ enum SingItBackVoice {
         } else {
             let g = style.glideMs / 1000
             midi = prevMidi + (n.midi - prevMidi) * smooth((t - (n.onset - 0.6 * g)) / g)
+        }
+        if !n.legs.isEmpty {
+            let u = (t - n.onset) / max(0.05, n.duration)
+            midi += SingItBackPhrases.glideSemis(n.legs, at: u, ease: 0.3)
+            if style.wobbleDepth > 0, u > 0.8 {
+                midi += style.wobbleDepth * min(1, (u - 0.8) / 0.12) * sin(2 * .pi * style.wobbleRate * (t - n.onset - 0.8 * n.duration))
+            }
         }
         let vib = style.vibratoDepth * smooth((t - n.onset - 0.15) / 0.3) * sin(2 * .pi * style.vibratoRate * t + Double(style.seed % 7))
         let wander = style.drift * (0.6 * sin(2 * .pi * 0.7 * t + Double(style.seed % 5)) + 0.4 * sin(2 * .pi * 1.9 * t + 1.3))

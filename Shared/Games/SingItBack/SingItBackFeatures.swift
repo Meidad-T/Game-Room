@@ -123,40 +123,58 @@ struct SingItBackFeatures: Codable, Equatable {
 }
 
 extension SingItBackFeatures {
-    /// A bot's take on `phrase` as features (no audio): `skill` 0...1 sets pitch / timing spread, vowel slips and
-    /// missed notes. Key and start offset are random (the score ignores both). Deterministic from `rng`.
+    /// A bot's take on `phrase` as features (no audio): `skill` 0...1 sets pitch / timing spread, vowel slips,
+    /// missed notes and how much of the glide it manages. Key and start offset are random (the score ignores both).
+    /// Deterministic from `rng`.
     static func imitation(of phrase: SingItBackPhrase, skill: Double, rng: inout SeededRandom) -> SingItBackFeatures {
         let s = skill < 0 ? 0 : (skill > 1 ? 1 : skill)
         let key = rng.int(in: -70...70)
         let start = rng.int(in: 0...25) * 10 - 50
-        var notes: [SingItBackSungNote] = []
+        // (note, phrase index, glide scale permille)
+        var sung: [(note: SingItBackSungNote, i: Int, scale: Int)] = []
         for i in phrase.notes.indices {
-            if rng.chance(0.25 * (1 - s)) { continue }                                   // missed
+            let glide = phrase.notes[i].isGlide
+            if !glide, rng.chance(0.25 * (1 - s)) { continue }                           // missed
             let pitchSpread = 2 + Int(40 * (1 - s))                                        // tenths
             let timeSpread = 2 + Int(30 * (1 - s))                                         // x10 ms
             let on = (phrase.onsetMs(i) + start) / 10 * 10 + 10 * rng.int(in: -timeSpread...timeSpread)
             let dur = max(100, phrase.lengthMs(i) / 10 * 10 - 60)
             var v = phrase.notes[i].vowel.rawValue
             if rng.chance(0.4 * (1 - s)) { v = rng.int(5) }
-            let p = phrase.pitchTenths(i) + key + rng.int(in: -pitchSpread...pitchSpread)
-            notes.append(SingItBackSungNote(on: max(onRange.lowerBound, min(onRange.upperBound, on)), dur: dur,
-                                            p: max(pitchRange.lowerBound, min(pitchRange.upperBound, p)), v: v, c: 5 + rng.int(5)))
+            let p = phrase.alignTenths(i) + key + rng.int(in: -pitchSpread...pitchSpread)
+            // A shaky glider covers less of the slide (and sometimes just holds the note).
+            let scale = glide ? (rng.chance(0.3 * (1 - s)) ? 0 : 1000 - rng.int(in: 0...Int(700 * (1 - s)))) : 1000
+            sung.append((SingItBackSungNote(on: max(onRange.lowerBound, min(onRange.upperBound, on)), dur: dur,
+                                            p: max(pitchRange.lowerBound, min(pitchRange.upperBound, p)), v: v, c: 5 + rng.int(5)), i, scale))
         }
-        notes.sort { $0.on < $1.on }
-        // Contour: the notes' pitches at 50 ms steps.
+        sung.sort { $0.note.on < $1.note.on }
+        let notes = sung.map(\.note)
+        // Contour: the notes' pitches at 50 ms steps (a glide follows its path from where it starts).
         let first = notes.first?.on ?? 0
         let cs = (first - 250) / 10 * 10
-        let lowest = notes.map(\.p).min() ?? 600
-        let base = max(0, lowest - 50)
-        var contour: [Int] = []
+        var raw: [Int?] = []
         if let last = notes.last {
             var t = cs
-            while t < last.on + last.dur && contour.count < maxContour {
-                let n = notes.last { $0.on <= t && t < $0.on + $0.dur }
-                contour.append(n.map { max(1, min(contourLevels, ($0.p - base) / 5 + 1)) } ?? 0)
+            while t < last.on + last.dur && raw.count < maxContour {
+                if let k = sung.lastIndex(where: { $0.note.on <= t && t < $0.note.on + $0.note.dur }) {
+                    let n = sung[k], i = n.i
+                    if phrase.notes[i].isGlide {
+                        let u = (t - n.note.on) * 1000 / max(1, n.note.dur)
+                        let start = n.note.p - (phrase.alignTenths(i) - phrase.pitchTenths(i)) * n.scale / 1000
+                        let wobble = rng.int(in: -Int(8 * (1 - s)) - 1...Int(8 * (1 - s)) + 1)
+                        raw.append(start + SingItBackPhrases.glideOffset(phrase.notes[i].legs, permille: u) * n.scale / 1000 + wobble)
+                    } else {
+                        raw.append(n.note.p)
+                    }
+                } else {
+                    raw.append(nil)
+                }
                 t += contourStepMs
             }
         }
+        let lowest = raw.compactMap { $0 }.min() ?? notes.map(\.p).min() ?? 600
+        let base = max(0, lowest - 50)
+        let contour = raw.map { p in p.map { max(1, min(contourLevels, ($0 - base) / 5 + 1)) } ?? 0 }
         return SingItBackFeatures(notes: notes, contourStart: max(onRange.lowerBound, cs), contourBase: base, contour: contour)
     }
 }
