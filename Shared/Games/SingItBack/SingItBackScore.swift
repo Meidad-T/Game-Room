@@ -18,7 +18,12 @@ import Foundation
 /// 3. Extra sung notes inside the phrase (spamming syllables to fish for matches) beyond a small allowance
 ///    (max(1, notes/4)) scale every sub-score down by 7% each (at most to 50%). A piece within 1.5 semitones of the
 ///    matched note before or after it is a fragment (a held note heard in parts, an echo), not an extra note.
-/// Sub-scores and total are 0...100; total = (2 * pitch + rhythm + words) / 4.
+/// 4. A flat line (a monotone: the words talked or droned on one pitch) keeps only part of its pitch points
+///    (`melodyFactor`: the sung spread vs the tune's spread, 40...100 %).
+/// 5. Words and rhythm only count fully on notes sung roughly in tune (`pitchGate`): a note more than 1.75 st off
+///    keeps a falling share of its rhythm + words points in the total (30 % at >= 3 st). The rhythm / words
+///    sub-scores shown are the plain ones.
+/// Sub-scores and total are 0...100; total = (2 * pitch + gated rhythm + gated words) / 4.
 enum SingItBackScore {
     struct NoteResult: Equatable {
         /// Index into the features' notes, -1 = missed.
@@ -63,6 +68,11 @@ enum SingItBackScore {
         if a >= 500 { return 0 }
         return (500 - a) * 1000 / 380
     }
+
+    /// How much of a note's rhythm and words points count in the TOTAL (permille), from its pitch points: full from
+    /// 500 pitch points (<= 1.75 st off), down to 30 % for a note nowhere near the tune. Reading the words out in
+    /// rhythm on one speaking pitch (or any other non-singing) is not singing it back.
+    static func pitchGate(_ pitchPoints: Int) -> Int { min(1000, 300 + pitchPoints * 7 / 5) }
 
     static func wordPoints(target: Int, sung: Int) -> Int {
         guard (0...4).contains(sung) else { return 0 }
@@ -132,20 +142,46 @@ enum SingItBackScore {
             return pairs.reversed()
         }
 
+        /// Permille kept of the pitch points when the sung line is much flatter than the tune (a monotone: talking the
+        /// words, droning one note). Compares the spread (highest - lowest) of the matched sung notes with the targets'
+        /// spread; a sung note 9+ st off its target is octave-folded first (an octave slip doesn't make a drone a
+        /// tune). Spread >= half the tune's -> 1000; <= 15 % -> 400; linear between. Only for >= 3 pitched matches
+        /// spanning >= 3 st.
+        func melodyFactor(_ pairs: [(Int, Int)], shift: Int) -> Int {
+            var tLo = Int.max, tHi = Int.min, sLo = Int.max, sHi = Int.min, count = 0
+            for (i, j) in pairs where sung[j].p > 0 {
+                let tp = targets[i].p
+                var e = sung[j].p - shift - tp
+                while e > 90 { e -= 120 }
+                while e < -90 { e += 120 }
+                tLo = min(tLo, tp); tHi = max(tHi, tp); sLo = min(sLo, tp + e); sHi = max(sHi, tp + e)
+                count += 1
+            }
+            guard count >= 3, tHi - tLo >= 30 else { return 1000 }
+            let ratio = (sHi - sLo) * 1000 / (tHi - tLo)           // permille of the tune's spread
+            if ratio >= 500 { return 1000 }
+            if ratio <= 150 { return 400 }
+            return 400 + (ratio - 150) * 600 / 350
+        }
+
         func evaluate(_ pairs: [(Int, Int)], offset: Int, shift: Int) -> Result {
             var notes = Array(repeating: NoteResult.missed, count: n)
             var used = [Bool](repeating: false, count: m)
             var sp = 0, sr = 0, sw = 0
+            var gr = 0, gw = 0      // rhythm / words points gated by the note's pitch (see `pitchGate`)
+            let melody = melodyFactor(pairs, shift: shift)
             for (i, j) in pairs {
                 let t = targets[i], s = sung[j]
                 used[j] = true
                 let pe = s.p > 0 ? s.p - shift - t.p : 0
                 let dt = s.on - offset - t.on
                 let r = NoteResult(sung: j, pitchError: pe, timing: dt, vowel: s.v,
-                                   pitch: s.p > 0 ? pitchPoints(pe) : 0, rhythm: rhythmPoints(dt),
+                                   pitch: s.p > 0 ? pitchPoints(pe) * melody / 1000 : 0, rhythm: rhythmPoints(dt),
                                    words: wordPoints(target: t.v, sung: s.v))
                 notes[i] = r
                 sp += r.pitch; sr += r.rhythm; sw += r.words
+                let gate = pitchGate(r.pitch)
+                gr += r.rhythm * gate / 1000; gw += r.words * gate / 1000
             }
             // Extra notes sung inside the phrase (100 ms or longer). A piece at the pitch of the matched note just before
             // or after it (a held note heard in parts, its echo) is not an extra note.
@@ -163,7 +199,7 @@ enum SingItBackScore {
             let over = max(0, extras - max(1, n / 4))
             let factor = max(500, 1000 - 70 * over)
             func sub(_ s: Int) -> Int { (s * factor / 1000 / n + 5) / 10 }      // 0...100
-            let permille = (2 * sp + sr + sw) * factor / 1000 / (4 * n)
+            let permille = (2 * sp + gr + gw) * factor / 1000 / (4 * n)
             return Result(total: (permille + 5) / 10, pitch: sub(sp), rhythm: sub(sr), words: sub(sw), notes: notes,
                           shift: shift, offset: offset, extras: extras, permille: permille)
         }

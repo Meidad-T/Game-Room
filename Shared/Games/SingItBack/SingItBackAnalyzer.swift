@@ -344,6 +344,10 @@ enum SingItBackAnalyzer {
                 for c in stepCuts where !cuts.contains(where: { abs($0 - c) < 6 }) { cuts.append(c) }
                 cuts.sort()
             }
+            // Glided steps: two held pitches >= 1.5 st apart joined by a portamento (up to ~220 ms) and no level dip
+            // (liquids / nasals, or a clipped or compressed recording that flattens the dips).
+            for c in glideCuts(frames, f, g) where !cuts.contains(where: { abs($0 - c) < 6 }) { cuts.append(c) }
+            cuts.sort()
             // Pieces between cuts; a piece under 60 ms joins its left neighbour (or the next one at a run start).
             var pieces: [(a: Int, b: Int)] = []
             var a = f
@@ -373,6 +377,39 @@ enum SingItBackAnalyzer {
             notes[i].midi = median(pitches.isEmpty ? (n.a...n.b).map { frames[$0].midi } : pitches)
         }
         return notes
+    }
+
+    /// Cut points between steady stretches of a voiced run [f, g] whose pitches differ by >= 1.5 semitones and that
+    /// are joined by a glide of <= 22 frames. Steady = the 5-frame pitch span is under 0.8 st (vibrato and drift stay
+    /// one stretch: same-pitch stretches are never cut); a stretch counts from 3 steady frames (a ~70 ms plateau).
+    static func glideCuts(_ frames: [Frame], _ f: Int, _ g: Int) -> [Int] {
+        guard g - f >= 16 else { return [] }
+        var steady = [Bool](repeating: false, count: g - f + 1)
+        for k in (f + 2)...(g - 2) {
+            var lo = Double.infinity, hi = -Double.infinity
+            for j in (k - 2)...(k + 2) { lo = min(lo, frames[j].midi); hi = max(hi, frames[j].midi) }
+            steady[k - f] = hi - lo < 0.8
+        }
+        var stretches: [(a: Int, b: Int, m: Double)] = []
+        var k = f
+        while k <= g {
+            guard steady[k - f] else { k += 1; continue }
+            var e = k
+            let start = frames[k].midi
+            while e + 1 <= g, steady[e + 1 - f], abs(frames[e + 1].midi - start) < 0.8 { e += 1 }
+            if e - k + 1 >= 3 { stretches.append((k, e, median((k...e).map { frames[$0].midi }))) }
+            k = e + 1
+        }
+        var out: [Int] = []
+        for i in stretches.indices.dropFirst() {
+            let a = stretches[i - 1], b = stretches[i]
+            guard abs(b.m - a.m) >= 1.5, b.a - a.b <= 22 else { continue }
+            // Where the glide crosses the midpoint (the new note starts there).
+            var c = (a.b + b.a + 1) / 2
+            for j in (a.b + 1)...b.a where abs(frames[j].midi - b.m) < abs(frames[j].midi - a.m) { c = j; break }
+            out.append(c)
+        }
+        return out
     }
 
     // MARK: - Vowels
@@ -452,14 +489,17 @@ enum SingItBackAnalyzer {
         return e / sw
     }
 
-    /// Average harmonic envelope of a note's steady part.
-    static func observedEnvelope(_ n: Note, frames: [Frame], signal x: [Float], setup: FFTSetup) -> (env: [Double], f0: Double)? {
+    /// Average harmonic envelope of a note's steady part, and its purity: dB of all harmonics but the strongest
+    /// relative to the strongest one (a voice is rich, >= ~-20 dB even on a high "oo"; a whistle or a pure tone is
+    /// far under -30 dB).
+    static func observedEnvelope(_ n: Note, frames: [Frame], signal x: [Float], setup: FFTSetup) -> (env: [Double], f0: Double, purity: Double)? {
         let len = n.b - n.a + 1
         let lo = n.a + len * 3 / 10, hi = max(lo, n.a + len * 85 / 100 - 1)
         let step = max(1, (hi - lo + 1) / 10)
         var acc = [Double](repeating: 0, count: gridCount)
         var used = 0
         var f0s: [Double] = []
+        var purity = 0.0
         let half = fftSize / 2
         var window = [Float](repeating: 0, count: fftSize)
         vDSP_hann_window(&window, vDSP_Length(fftSize), Int32(vDSP_HANN_NORM))
@@ -490,21 +530,27 @@ enum SingItBackAnalyzer {
             let hc = harmonicCount(f0)
             var amps: [Double] = []
             amps.reserveCapacity(hc)
+            var sum = 0.0, strongest = 1e-12
             for h in 1...hc {
                 let center = Double(h) * f0 / binHz
                 let a = max(1, Int(center - 0.3 * f0 / binHz)), b = min(half - 1, Int(center + 0.3 * f0 / binHz) + 1)
                 var m: Float = 1e-12
                 if a <= b { for k in a...b { m = max(m, power[k]) } }
                 amps.append(10 * log10(Double(m)))
+                sum += Double(m); strongest = max(strongest, Double(m))
             }
+            purity += 10 * log10(max(1e-12, sum - strongest) / strongest)
             let env = envelope(harmonics: amps, f0: f0)
             for m in 0..<gridCount { acc[m] += env[m] }
             used += 1
             f0s.append(f0)
         }
         guard used > 0 else { return nil }
-        return (acc.map { $0 / Double(used) }, median(f0s))
+        return (acc.map { $0 / Double(used) }, median(f0s), purity / Double(used))
     }
+
+    /// Purity (see `observedEnvelope`) at or under which a note has no vowel.
+    static let pureToneDB = -30.0
 
     static func classifyVowels(_ notes: inout [Note], frames: [Frame], signal x: [Float]) {
         guard !notes.isEmpty, let setup = vDSP_create_fftsetup(10, FFTRadix(kFFTRadix2)) else { return }
@@ -513,7 +559,9 @@ enum SingItBackAnalyzer {
         var dist: [[[Double]]?] = []
         var weight: [Double] = []
         for n in notes {
-            guard let (env, f0) = observedEnvelope(n, frames: frames, signal: x, setup: setup) else { dist.append(nil); weight.append(0); continue }
+            // No vowel in a (nearly) pure tone: a whistle, a sine, a tuning app. Not a sung word.
+            guard let (env, f0, purity) = observedEnvelope(n, frames: frames, signal: x, setup: setup),
+                  purity > pureToneDB else { dist.append(nil); weight.append(0); continue }
             dist.append(warps.map { w in SingItBackVowel.allCases.map { v in
                 (0..<(useVariants ? 2 : 1)).map { distance(env, prototype(v, warp: w, f0: f0, variant: $0), f0: f0) }.min()!
             } })
