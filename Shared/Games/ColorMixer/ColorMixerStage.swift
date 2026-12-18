@@ -63,6 +63,8 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
     private var pourTouch: UITouch?
     private var pourTime: TimeInterval = 0
     private var pressMl: Double = 0
+    /// Pour time of the last splash sound (a pour sounds every ~0.3 s, louder as the flow ramps up).
+    private var lastPourSound: TimeInterval = 0
     private var lastTickMl: Double = 0
     private var lastTickTime: TimeInterval = 0
     private var lastUpdate: TimeInterval = 0
@@ -547,6 +549,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
 
     private func startRound(_ s: R.State) {
         liveStep = s.step
+        startMusic(.studio, intensity: 0.4)
         ml = Self.storedPour(Self.key(s.seed, s.step)) ?? [Double](repeating: 0, count: ColorMixerPaint.count)
         mode = .intro
         let go: () -> Void = { [weak self] in
@@ -614,6 +617,8 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         halos[i].removeAllActions()
         halos[i].run(.fadeAlpha(to: Theme.isDay ? 0.5 : 0.6, duration: 0.12))
         haptic(.light)
+        lastPourSound = 0
+        playSound(.splash, at: pot.position, volume: 0.4, pitch: 1.25)
         setHint(nil)
     }
 
@@ -645,6 +650,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         updateControls()
         savePour()
         haptic(.medium)
+        playSound(.whoosh, volume: 0.6, pitch: 0.85)
         press(resetButton)
         setHint("Hold a paint to pour · tap for a drop")
         invitePots()
@@ -661,6 +667,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         guard R.validate(move, by: R.seatFor(step: step), in: s) == .ok else { hapticNotify(.warning); return }
         mode = .mixing
         haptic(.medium)
+        playSound(.tap)
         press(mixButton)
         submit(move)
     }
@@ -680,6 +687,10 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
                 pressMl += add
                 bucket.pour(ml: add, flow: CGFloat(rate / 20))
                 updateLabel(i)
+                if pourTime - lastPourSound >= 0.3 {
+                    lastPourSound = pourTime
+                    playSound(.splash, volume: 0.22 + 0.5 * Float(k), pitch: 1.15 - 0.2 * Float(k))
+                }
             }
             let step = rate > 6 ? 1.0 : 0.25
             if (ml[i] / step).rounded(.down) != (lastTickMl / step).rounded(.down), currentTime - lastTickTime > 0.07 {
@@ -714,7 +725,11 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         if let i = potIndex(at: p) { beginPour(i, touch: t); return }
         if resetButton.frame.insetBy(dx: -6, dy: -6).contains(p) { resetBucket(); return }
         if mixButton.frame.insetBy(dx: -6, dy: -6).contains(p) {
-            if amountsTenths.reduce(0, +) > 0 { mixNow() } else { setHint("Pour some paint first"); hapticNotify(.warning) }
+            if amountsTenths.reduce(0, +) > 0 { mixNow() } else {
+                setHint("Pour some paint first")
+                hapticNotify(.warning)
+                playSound(.wrong, volume: 0.45)
+            }
         }
     }
 
@@ -813,6 +828,9 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         hideRoundSummary()
         ring.alpha = 0
         bucket.alpha = 1
+        setMusicIntensity(0.6)
+        playSound(.stir, volume: 0.9)
+        after(0.6) { [weak self] in self?.playSound(.stir, volume: 0.7, pitch: 0.94) }
         bucket.stir(to: ColorMixerArt.ui(mix), duration: 1.25) { [weak self] in
             guard let self else { return }
             self.brushSample(mix, card: card, dip: true) { [weak self] in
@@ -828,6 +846,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
     private func runReveal(target: ColorMixerColor, mix: ColorMixerColor, score: Int, round: Int, seat: Seat,
                            completion: @escaping () -> Void) {
         guard let bucket, let card, let ring else { completion(); return }
+        startMusic(.studio, intensity: 0.45)
         table.removeAllChildren()
         setControls(visible: false, animated: controls.alpha > 0)
         setHint(nil)
@@ -882,6 +901,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
                          bucket?.dipRipple(at: bucket?.dipPoint ?? .zero)
                          self?.brushTip.run(.fadeIn(withDuration: 0.08))
                          self?.haptic(.light)
+                         self?.playSound(.splash, volume: 0.35, pitch: 1.5)
                      },
                      .wait(forDuration: 0.06), up,
                      .group([fly, .rotate(toAngle: -0.75, duration: 0.42)])]
@@ -905,7 +925,10 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         }
         let lift = SKAction.group([.moveBy(x: 46, y: 40, duration: 0.3), .fadeOut(withDuration: 0.3)])
         lift.timingMode = .easeOut
-        steps += [.run { card.beginStroke(mix) },
+        steps += [.run { [weak self] in
+                      card.beginStroke(mix)
+                      self?.playSound(.whoosh, volume: 0.5, pitch: dip ? 1.35 : 1.5)   // the brush swish
+                  },
                   .scale(to: 0.96, duration: 0.05), sweep,
                   .run { [weak self] in card.finishStroke(mix); self?.haptic(.light); completion() },
                   .scale(to: 1, duration: 0.05), lift]
@@ -922,6 +945,7 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         ring.alpha = 0
         ring.setScale(0.88)
         ring.run(.group([.fadeIn(withDuration: 0.2), Motion.springScale(to: 1, duration: 0.45, damping: 0.7)]))
+        playCountTicks(score, duration: duration)
         ring.count(to: score, caption: caption, duration: duration) { [weak self] in
             guard let self else { return }
             self.celebrate(score, full: full)
@@ -929,8 +953,31 @@ final class ColorMixerStage: GameStage<ColorMixerRules> {
         }
     }
 
+    /// Soft ticks while the score ring counts up (every 5 points, same ease-out as the ring, rising in pitch).
+    private func playCountTicks(_ score: Int, duration: TimeInterval) {
+        guard let ring, score > 0, duration > 0 else { return }
+        var last = 0
+        var lastAt: CGFloat = -1
+        ring.run(.customAction(withDuration: duration) { [weak self] _, el in
+            let t = Double(min(1, el / CGFloat(duration)))
+            let v = Int((Double(score) * (1 - pow(1 - t, 3.4))).rounded(.down))
+            guard v / 5 > last, el - lastAt >= 0.05 else { return }
+            last = v / 5
+            lastAt = el
+            self?.playSound(.tick, volume: 0.38, pitch: 0.85 + 0.5 * Float(v) / 100)
+        }, withKey: "countTicks")
+    }
+
+    /// 100 = fanfare + glitter, 90-99 = glitter, 70-89 = a soft chime, < 70 = calm (no sound).
     private func celebrate(_ score: Int, full: Bool) {
         guard let ring else { return }
+        switch score {
+        case 100: playSound(.win); playSound(.sparkle)
+        case 90...99: playSound(.sparkle)
+        case 70...89: playSound(.correct, volume: 0.6)
+        default: break
+        }
+        setMusicIntensity(0.35)
         switch score {
         case 100:
             ring.popNumber()

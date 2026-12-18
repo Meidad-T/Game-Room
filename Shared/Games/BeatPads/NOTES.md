@@ -169,3 +169,9 @@ mid-LISTEN: the stored round is submitted, 5 misses).
 - "Watch their round": replay the friend's taps with sound (would show the shared rhythm before you listen; the recap
   card deliberately spaces dots evenly instead).
 - The miss thud is rendered but unused (wrong taps play their pad's note, which keeps the music intact).
+
+## Sound (feature/sound)
+- No background music (players must hear the pattern). Its own synth follows the Sound effects switch live
+  (`BeatPadsAudio.muted` = main mixer at 0, everything still scheduled on time: playable silently, the pads light up);
+  off = the hint "Sounds are off — tap your avatar to turn them on" during intro / listen / count-in. Session through the
+  shared `GameAudioSession.use(.ambient)`.

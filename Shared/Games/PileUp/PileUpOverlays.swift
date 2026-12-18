@@ -165,6 +165,7 @@ extension PileUpStage {
         let names = nodes(at: p).compactMap(\.name)
         if let n = names.first(where: { $0.hasPrefix("pick") && $0.count == 5 }), let c = Int(n.dropFirst(4)) {
             hapticSelection()
+            playSound(.select, pitch: 1.1)
             let card = pickerCard
             closePicker()
             guard demo == nil else { return }

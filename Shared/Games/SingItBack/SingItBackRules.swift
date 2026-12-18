@@ -1,11 +1,12 @@
 import Foundation
 
-/// Sing It Back — hear the robot choir sing a silly phrase ("boop beep laaa"), sing it back. Three rounds, highest
-/// total wins.
+/// Sing It Back — hear a silly voice sing ONE syllable over and over ("la la laaaa la") ending in a very long glide,
+/// sing it back. Three rounds (a new syllable each), highest total wins.
 ///
 /// Turn order (one Move per turn, strict alternation): R1 seat 0, R1 seat 1, R2 seat 0, R2 seat 1, R3 seat 0, R3 seat 1.
-/// Both seats sing the same rhythm / contour shape per round, each with their own syllables and exact intervals
-/// (`SingItBackPhrases`). A round scores 0...100 (`SingItBackScore`: pitch 50 %, rhythm 25 %, words 25 %).
+/// Both seats sing the same syllable, rhythm, contour shape and glide shape per round, each with their own exact
+/// melody (`SingItBackPhrases`). A round scores 0...100 (`SingItBackScore`: pitch 55 % (the glide counts as 3 notes),
+/// rhythm 30 %, sound 15 %).
 ///
 /// The Move is the raw input: what the sender's analyzer HEARD in the recording (`SingItBackFeatures`, quantized
 /// Ints: sung notes + a 50 ms pitch contour), never the score. `apply` recomputes the score with the engine's
@@ -152,8 +153,8 @@ enum SingItBackRules: GameRules {
             status = "Game over"
         } else {
             let round = roundFor(step: state.step)
-            let notes = SingItBackPhrases.specs[round].count
-            status = "Round \(round + 1) of \(rounds) · \(notes) notes"
+            let p = phrase(state, step: state.step)
+            status = "Round \(round + 1) of \(rounds) · \(p.syllable.text) ×\(p.melodyCount) + glide"
         }
         return Scoreboard(lines: lines, status: status)
     }
@@ -222,12 +223,17 @@ enum SingItBackRules: GameRules {
         (0..<rounds).reduce(0) { $0 + (points(state, seat: seat, round: $1) ?? 0) }
     }
 
-    /// A funny one-liner for a round score.
-    static func verdict(_ score: Int, take: Take = .sung) -> String {
+    /// A funny one-liner for a round score (`glide` = the glide's points 0...100, -1 = unknown / none).
+    static func verdict(_ score: Int, take: Take = .sung, glide: Int = -1) -> String {
         switch take {
         case .noMic: return "Skipped · no mic"
         case .interrupted: return "Round interrupted"
         case .sung: break
+        }
+        // The glide is the punchline: a great one or a missing one gets its own line in the middle scores.
+        if glide >= 0, (45..<90).contains(score) {
+            if glide < 25 { return "Where did the swoosh go?" }
+            if glide >= 90 { return "Swoosh champion!" }
         }
         switch score {
         case 95...: return "Pop star!"

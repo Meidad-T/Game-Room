@@ -274,6 +274,43 @@ final class SingItBackRulesTests: XCTestCase {
         s2.attach(TurnAttachment(fileURL: file.appendingPathExtension("gone"), filename: "x.m4a"))
         XCTAssertTrue(try XCTUnwrap(s2.outgoingTurn(names: [], iconDrawer: { _, _ in })).attachments.isEmpty)
     }
+    /// A whole match between two phones: EVERY round's turn (all 6, the last one included) carries that round's
+    /// recording, attached the way the stage does it (before submitting), and only that one.
+    @MainActor func testEveryRoundsTurnCarriesItsRecording() throws {
+        let stores = [MatchStore(defaults: UserDefaults(suiteName: "gr-tests-sib")!, prefix: "sib5."),
+                      MatchStore(defaults: UserDefaults(suiteName: "gr-tests-sib")!, prefix: "sib6.")]
+        stores.forEach { $0.reset() }
+        let phones = [SingItBackFakeTransport(id: "me"), SingItBackFakeTransport(id: "friend")]
+        var rng = SeededRandom(raw: 12)
+        var files: [URL] = []
+        defer { files.forEach { try? FileManager.default.removeItem(at: $0) } }
+        var url: URL?
+        for step in 0..<R.steps {
+            let seat = R.seatFor(step: step)
+            let session = GameSession<R>.make(url.map { .open($0) } ?? .new(seed: MatchSeed(63)), descriptor: SingItBackGame.descriptor,
+                                              transport: phones[seat], store: stores[seat])
+            XCTAssertNil(session.problem, "step \(step)")
+            let stage = SingItBackGame.makeStage()
+            stage.attachHandler = { session.attach($0) }
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("sib-test-take-\(step).m4a")
+            try Data([UInt8(step)]).write(to: file)
+            files.append(file)
+            let name = "Sing It Back - Round \(R.roundFor(step: step) + 1).m4a"
+            stage.attachToTurn(file, filename: name)
+            XCTAssertNotNil(session.submit(R.botMove(for: seat, in: session.current, rng: &rng)), "step \(step)")
+            let turn = try XCTUnwrap(session.outgoingTurn(names: [], iconDrawer: { _, _ in }))
+            XCTAssertEqual(turn.attachments, [TurnAttachment(fileURL: file, filename: name)], "step \(step)")
+            phones[seat].deliver(turn)
+            session.markDelivered()
+            url = turn.url
+        }
+        XCTAssertEqual(phones[0].delivered.map { $0.attachments.map(\.filename) },
+                       (1...3).map { ["Sing It Back - Round \($0).m4a"] })
+        XCTAssertEqual(phones[1].delivered.map { $0.attachments.map(\.filename) },
+                       (1...3).map { ["Sing It Back - Round \($0).m4a"] })
+        XCTAssertTrue(phones[1].delivered.last?.isFinished ?? false)
+    }
+
     /// Messages closed before Send: the turn is restored unsent on reopening, WITH its recording (kept with the
     /// pending turn); a vanished file is skipped.
     @MainActor func testUnsentTurnKeepsItsAttachment() throws {

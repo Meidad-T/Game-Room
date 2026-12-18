@@ -1,15 +1,34 @@
 # Sing It Back — working notes
 
-Status: part 1 (audio + scoring ENGINE), part 2 (the GAME: rules, plugin, stage, mic, turn attachment) and part 3 (the
-demo SINGER: real spoken syllables sung in tune in a silly voice) done.
-Hear a phrase ("boop beep laaa") sung by the round's voice (Chipmunk / Opera Diva / Big Bear / Robot Choir), sing it back; the score compares pitch, rhythm and words. `id`
-"sing-it-back", category `.music`, `revealsScoresInBubble: true`, `supportsDaylight`, accent pink 0xFF6FB1,
-rulesVersion 1, sortKey 20. All types `SingItBack*`.
+Status: part 1 (audio + scoring ENGINE), part 2 (the GAME: rules, plugin, stage, mic, turn attachment), part 3 (the
+demo SINGER: real spoken syllables sung in tune in a silly voice) and part 4 (FUNNIER: one syllable per round + a
+looong glide, the glide scored from the contour) done.
+Hear ONE silly syllable sung over and over with short and long notes ("la la laaaa la") ending in a very long GLIDE
+(up to a squeak / down to a growl; R3 both), sung by the round's voice (Chipmunk / Opera Diva / Big Bear / Robot
+Choir); sing it back; the score compares pitch (the glide included), rhythm and the sound. `id` "sing-it-back",
+category `.music`, `revealsScoresInBubble: true`, `supportsDaylight`, accent pink 0xFF6FB1, rulesVersion 2 (v2 =
+the one-syllable + glide phrases and the 55/30/15 score), sortKey 20. All types `SingItBack*`.
+
+## Funnier (v2, owner: "it's fun but I want it more funny")
+- Each round is ONE syllable (shared by both seats, a different vowel every round, R1 an easy ah / ee / oo one; pool
+  `SingItBackPhrases.pool`: mee dee beep · hey meh · la ma na · no · boo goo doo boop — "bo" was dropped: the demo
+  voices' "bo" classified as oh only 2-5/9), sung 5 / 6 / 8 times with eighths, quarters, dotted pairs (R2/R3) and
+  held notes ("laaaa": R1 one 6-tick note, R2 one 6-8, R3 an 8 + a 6), big jumps (the old contour shapes), a rest in
+  R2/R3, a breath (2 ticks), then the GLIDE: R1 one leg of 7-9 st over 1.5-1.8 s, R2 9-11 st over 1.8-2.2 s, R3 a
+  DOUBLE glide (6-9 st one way, then 3-5 st further the other way: up to a squeak and down to a growl or the reverse)
+  over 2.0-2.4 s. Each seat gets its own melody, glide start (+-1 st) and leg sizes (+-1 st). Longest phrase 7.1 s
+  (cap 7.5 s: the 10 s contour covers lead + phrase + tail).
+- The glide's path (`SingItBackPhrases.glidePath`, shared by score / synth / singer / staff): the start held to 12 %,
+  the legs slide (60 permille hold at a turn), the end arrives at 85 % and is held (the demo voices wobble there).
+- The real recording already goes to the chat with EVERY round's turn (turn attachment, `testEveryRoundsTurnCarries
+  ItsRecording` plays a whole 6-turn match between two phones); now the flow says so: under my take "Your recording
+  goes to the chat for <friend>", on their reveal "Their recording is in the chat — tap it to listen" (+ the round's
+  voice re-sings their take: "Play their hum").
 
 ## Files
 - `SingItBackPhrase.swift` — vowels (ee eh ah oh oo, a chain: neighbours = partial credit), consonants, the 17
-  syllables (`SingItBackSyllable.all`, append-only), `SingItBackNote` / `SingItBackPhrase` (ticks = sixteenths),
-  `SingItBackPhrases.phrase(seed:round:seat:)`.
+  syllables (`SingItBackSyllable.all`, append-only), `SingItBackNote` (`legs` = the glide) / `SingItBackPhrase`
+  (ticks = sixteenths), `SingItBackPhrases.phrase(seed:round:seat:)`, the glide path.
 - `SingItBackVoice.swift` — `SingItBackFormants` (model table + measured Hillenbrand men/women/children) and the formant
   synth (the synthetic TEST singer, the "Robot Choir" voice and the fallback when speech gives no audio).
 - `SingItBackSpeech.swift` — spoken syllables from Apple's built-in voice (`AVSpeechSynthesizer.write`), cached.
@@ -26,14 +45,16 @@ rulesVersion 1, sortKey 20. All types `SingItBack*`.
   `Tests/SingItBackRulesTests.swift`, `Tests/SingItBackSingerTests.swift` (~20 s; skips if the system has no voice).
 
 ## Phrases (deterministic from the seed)
-- Per round a TEMPLATE shared by both seats (`SeededRandom(stream: 0x514700 + round)`): bpm, note starts/lengths,
-  rest, slides, contour shape (zigzag / rocket / dive / arch / yodel / valley, levels 0...1000), repeats.
-  Per seat (`stream: 0x514800 + round * 2 + seat`): range, exact semitones (shape +-2), root (demo key around C4),
-  syllables (k distinct vowels in a shuffled pattern).
-- R1: 4 notes, 92-104 bpm, range 5-7, 2 syllables, ~1.6-2.3 s. R2: 6 notes, 100-112 bpm, range 10-12, 3 syllables,
-  dotted values + a rest + 1 slide, ~3-4 s. R3: 8 notes, 108-120 bpm, range 14-18, 4 syllables, 2 slides + a long
-  held note (8-12 ticks), ~4-5.5 s.
-- Words on screen: `phrase.words` (long notes stretch: "laaaa", "beeeep", "heyyy", "mehhh", "bohhh").
+- Per round a TEMPLATE shared by both seats (`SeededRandom(stream: 0x514700 + round)`): bpm, the syllable
+  (`syllables(seed:)`, stream 0x514A00), note starts/lengths, rest, slides, contour shape (zigzag / rocket / dive /
+  arch / yodel / valley, levels 0...1000), repeats, the glide's direction(s), size and start level. Per seat
+  (`stream: 0x514800 + round * 2 + seat`): melody range, exact semitones (shape +-2), the glide's start (+-1) and legs
+  (+-1), root (demo key around C4). The lowest point of the whole phrase (the glide included) is semitone 0.
+- R1: 5 notes + glide, 96-108 bpm, melody range 5-7. R2: 6 + glide, 100-112 bpm, 7-9, a rest + 1 slide. R3: 8 +
+  double glide, 112-120 bpm, 8-10, a rest + 2 slides. Whole range (glide included) <= 17 st. At most 22 / 28 / 34
+  ticks before the glide.
+- Words on screen: `phrase.words` (long notes stretch: "laaa" 6 ticks, "laaaa" 8, "laaaaa" 12, the glide "laaaaa";
+  "beeeep", "heyyy", "mehhh", "nooo"). The staff stretches less when the lane is tight (an 8-note R3 on an SE).
 
 ## Demo singer (SingItBackSpeech + SingItBackSinger; rendering only, OS math allowed)
 Owner ask: the demo must be ACTUAL vocals with distinct ee / oo / ah / oh and the consonants, in a ridiculous voice.
@@ -74,12 +95,23 @@ Owner ask: the demo must be ACTUAL vocals with distinct ee / oo / ah / oh and th
   0.22), Big Bear (-10 st down to MIDI 45, formants x0.84, scoops, wobbly 4.4 Hz vibrato, falls off the last note),
   Robot Choir (the old formant choir). `preset(seed:round:)`: three different voices per match (shuffled), the robot
   replaces round 3's 30 % of the time, never first; the same on both phones.
+- THE GLIDE (`Note.legs`): the legs eased (`glideEase` Chipmunk 0.35 / Opera 0.7 / Bear 0.5), an overshoot as it
+  arrives (Chipmunk 1.2 st, Opera 0.6), then a big comic WOBBLE on the held end ("wah-wah-wah": Chipmunk 0.8 st at
+  9 Hz, Opera 1.5 st at 5.2 Hz, Bear 1.2 st at 4.2 Hz, with a 20-40 % loudness tremolo); no vibrato / fall on a glide;
+  the formants follow the MOVING pitch per grain, harder (x1.8, Bear x2.4: a squeak at the top, a growl at the
+  bottom). The Robot Choir (formant synth) wobbles 0.9 st at 7 Hz. The game scores the demos' own glides 100
+  (`testDemoSingsEveryNoteInTuneWithTheRightVowels`: path error <= 0.6 st along the slides). Listen:
+  re/shots/sib2_demo_<voice>_r<n>.wav (seed 1: R1 goo, R2 no, R3 la; `TEST_RUNNER_SIB_WAV_DIR=<dir>` +
+  `testWriteDemoWAVsForListening`).
 - The friend's hum (`notes(of: features, phrase:, score:, style:)`): each sung note follows its 50 ms contour (octave
-  slips folded), re-sung with a syllable that has the vowel that was HEARD (the phrase note's own syllable when right,
-  else the same consonant: "beep" sung "oh" -> "bo"), in the round's voice; robot when speech fails.
-- Measured (simulator, 6 seeds x 3 rounds per voice; analyzer median pitch over 40-90 % of each note): Opera median
-  0.06 / max 0.22 st, vowels 94 %; Chipmunk 0.03 / 0.18 st, 89 %; Big Bear 0.02 / 0.17 st, 92 % (thresholds
-  0.4 st / 80 %). Chipmunk is the hardest to classify (sparse harmonics up high; at +12 st / formants x1.3 it was
+  slips folded by continuity, so a glide comes through whole), re-sung with a syllable that has the vowel that was
+  HEARD (the phrase note's own syllable when right, else the same consonant: "beep" sung "oh" -> "bo"), in the round's
+  voice; robot when speech fails. A glide the analyzer heard in pieces is re-sung as ONE note (no "la" per piece).
+- Measured (simulator, 6 seeds x 3 rounds per voice; analyzer median pitch over 40-90 % of each plain note): Opera
+  median 0.06 / max 0.23 st; Chipmunk 0.02 / 0.12 st; Big Bear 0.02 / 0.10 st (threshold 0.4 st); vowels 89-90 %
+  (threshold 80 %), measured on a MIXED copy of each phrase: with one vowel per recording the analyzer's per-recording
+  formant scale and the vowel can trade places for a cartoon voice (Big Bear x0.84 "la" heard as "oh"), which says
+  nothing about the vowel being clear. Glide score of the demos: 100. Chipmunk is the hardest to classify (sparse harmonics up high; at +12 st / formants x1.3 it was
   69 %, so +8 / x1.15). No clicks (2nd-difference spike scan). Listen: re/shots/sib_demo_voice_<id>.wav
   (`TEST_RUNNER_SIB_WAV_DIR=<dir>` + `testWriteDemoWAVsForListening`).
 - Fallbacks: no voice / no audio / a syllable missing -> the Robot Choir sings (shown as such); speech slower than 4 s
@@ -105,7 +137,9 @@ Mono Float PCM, any rate 16-48 kHz (resampled to 16 kHz), `phraseStartMs` = when
 - Notes: voiced runs, cut at level dips >= 4.5 dB (broadband or pre-emphasised) between two steady different
   pitches, or >= 6 dB otherwise (vibrato / room wobble / slides don't split a note), at sharp pitch steps
   (>= 1 st, both sides steady, change >= 2.5x the wobble, concentrated in 30 ms), and at glided steps (`glideCuts`:
-  two held stretches >= 1.5 st apart joined by <= 220 ms of portamento; clipping / compression flattens the dips).
+  two held stretches >= 1.5 st apart joined by <= 220 ms of portamento; clipping / compression flattens the dips) —
+  but not inside one long glide (a slow slide looks "steady" for a few frames: two short stretches with the pitch
+  moving the same way before, between and after them are not two notes; it chopped glides into ~180 ms pieces).
   Onset = vowel reaches peak - 6 dB.
   Pitch = median over 40-90 % of the note.
 - Vowels: harmonic amplitudes (1024 FFT at the tracked f0) -> envelope on a 22-point log grid (200-4500 Hz), floor at
@@ -123,29 +157,47 @@ Mono Float PCM, any rate 16-48 kHz (resampled to 16 kHz), `phraseStartMs` = when
 - `imitation(of:skill:rng:)` — bot take as features (deterministic from the rng): skill 1 -> >= 90, 0.1 -> ~40-60.
 
 ## Score (`SingItBackScore.score(features, phrase:)`, integers only)
-Best global time offset (-600...+1500 ms) x median key shift; order-preserving DP alignment (<= 700 ms per note);
-per note PITCH (50 %: <= 0.5 st full, >= 3 st zero, linear), RHYTHM (25 %: <= 120 ms full, >= 500 ms zero), WORDS
-(25 %: vowel class; neighbour 35 %; consonants not judged). Extra notes beyond max(1, n/4) (not same-pitch fragments)
-cost 7 % each (floor 50 %). Guards against not-singing: `melodyFactor` (the matched sung notes' spread vs the tune's
-spread, octave slips folded: >= 50 % -> full pitch points, <= 15 % -> 40 %; a drone / talking on one pitch) and
-`pitchGate` (a note's rhythm + words count fully in the TOTAL only from 500 pitch points = <= 1.75 st off, down to 30 %
-at >= 3 st; the rhythm / words bars stay the plain ones). Result: total / pitch / rhythm / words 0-100 + per-note
-detail (`pitchError` signed tenths, `timing` signed ms, sung vowel), `shift`, `offset`, `extras`.
+Best global time offset (-600...+1500 ms) x median key shift (plain notes); order-preserving DP alignment (<= 700 ms
+per note; the glide is matched to the note that STARTS it, by timing); per note PITCH (55 %: <= 0.5 st full, >= 3 st
+zero, linear), RHYTHM (30 %: <= 120 ms full, >= 500 ms zero), SOUND (15 %, "words" in the code: vowel class; neighbour
+35 %; consonants not judged). One syllable per round, so the sound weighs less than the old words (25 %).
+THE GLIDE counts as 3 notes (a double glide 4; `weight`) and its pitch points come from the 50 ms CONTOUR
+(`SingItBackScore.glide`), from where it was actually started or in the phrase's timing, whichever fits better:
+- octave slips folded first (a sample > 4 st off the path that jumped > 9 st from the one before — the first one:
+  from the glide's pitch span, so a note held at the END pitch is never folded down an octave into a fake rise —
+  moves by octaves);
+- FOLLOW: every 50 ms of the path vs the closest sung pitch within +-150 ms, after the glide's own key (median error,
+  +-2 st): <= 1 st full, >= 4 st zero;
+- RANGE per leg: the sung rise / fall from around its start to around its end vs the leg, AND the net gradual travel
+  along the leg (small steps the right way minus back, jumps left out), the smaller one (<= 30 % -> 0, >= 70 % ->
+  full): a straight held note gets NOTHING — at the start, the middle, the end, with vibrato, with a scoop or a jump
+  into it from the note before (`testAStraightNoteGetsNoGlideCredit`: worst 0; before this a note held at the end
+  pitch earned 33-41 glide points: the octave fold + the scoop);
+- SMOOTH: jumps > 2.5 st in 50 ms or voice breaks inside it (one free, -30 % each further), times DIRECTION: moving back
+  against the leg by more than a quarter of the way forward costs (as much back as forward = 0; jumps don't count
+  here): a staircase of held notes or random music scores ~0, vibrato doesn't matter.
+- glide points = follow x range x smooth; unmatched (sung legato from the note before) still earns its pitch points.
+Extra notes beyond max(1, n/4) (not same-pitch fragments, not pieces inside the glide) cost 7 % each (floor 50 %).
+Guards against not-singing: `melodyFactor` (plain notes: the matched sung notes' spread vs the tune's spread, octave
+slips folded: >= 50 % -> full pitch points, <= 15 % -> 40 %) and `pitchGate` (a note's rhythm + sound count fully in
+the TOTAL only from 500 pitch points, down to 30 %; the glide's gate is its glide points). Result: total / pitch /
+rhythm / words (sound) 0-100, `glide` 0-100 (-1 = no glide) + per-note detail, `shift`, `offset`, `extras`.
 
 ## Measured (synthetic singer, tests + harness)
 - Pitch: pure tones 80-1000 Hz at 16/44.1/48 kHz worst error 0.004 st; synth voices 82-990 Hz: 0 octave errors,
   worst 0.06 st.
 - Vowels (5 notes x 3 voice types x 3 keys): model voices 97-100 %, with formant jitter 8 % + tilt +-0.4 + wide
   bandwidths + noise 93-99 %; voices from MEASURED formants 99 %, deviant 87-96 %.
-- Good copies (other voice, +5/-7/-12 key, vibrato 0.35, +-60 ms, noise): min 90, avg 99; harder (8 % formant
-  jitter, tilt, 48/44.1 kHz): min 88; in a room (RT60 0.3-0.8 s): avg 93-97, min 73-80.
-- Right pitch + wrong vowels: words 0-17, total 72-78. Random pitches: pitch avg ~27-32. One hummed note: 9-25.
-  Half the notes: ~50. Silence / white noise: 0.
-- Adversarial (`Tests/SingItBackAdversarialTests.swift`): monotone talker reading the words in rhythm (man / woman /
-  child speaking pitch) avg 40, max 59 (was avg 69, max 78 before the guards); whistle (pure tone, 1.5-2 octaves up)
-  words 0, total <= 75; closed-mouth hum words ~40 (nasal "mmm" sounds like oo); an octave up / down 94-100; clipped
-  x3 88-100, x6 71-100 (heavy distortion costs vowels); quiet (peak -34 / -44 dBFS over a -62 dBFS floor) 88-100;
-  a good take over -10 dB background music 86-93; the music alone 33-40.
+- v2 phrases (one syllable + glide): good copies (other voice, +5/-7/-12 key, vibrato 0.35, +-60 ms, noise) min 100,
+  avg 100, glide 100; in a room (RT60 0.4 s) min 86 avg 98 (was 73-80 on v1). The glide sung as a STRAIGHT held
+  note: glide <= 10, total avg 70 (>= 18 under the good copy); the glide left out: avg 65 (>= 25 under); the wrong way
+  round: glide <= 20; half the range: partial; an overshoot (10 st for 8): >= 70.
+- Wrong vowels: sound 0-25, total 75-90 (the sound is 15 %). Random pitches: pitch avg ~31. Half the melody notes:
+  ~ the kept weight. Silence / white noise: 0.
+- Adversarial (`Tests/SingItBackAdversarialTests.swift`): monotone talker reading the syllables in rhythm avg 27,
+  max 32; whistle (pure tone, 1.5-2 octaves up) sound 0, total <= 60; closed-mouth hum (rounds whose vowel isn't oo /
+  oh) sound low, tune right; an octave up / down 94-100; clipped x3 87-100, x6 74-100; quiet (peak -34 / -44 dBFS)
+  100; a good take over -10 dB background music 79-100; the music alone 36-44 (was 50 before the direction check).
 
 ## Rules (SingItBackRules)
 - 2 seats, 3 rounds, strict alternation, ONE Move per turn: R1 s0, R1 s1, R2 s0, R2 s1, R3 s0, R3 s1 (`step` 0...5;
@@ -159,12 +211,16 @@ detail (`pitchError` signed tenths, `timing` signed ms, sung vowel), `shift`, `o
   every note and the contour lie inside this phrase's recording window [-leadMs (800), duration + tailMs (1000)]
   (+60 ms slack). Comparisons only (contract fuzz + own Int.min/Int.max tests).
 - State: per [seat][round] `score` (-1 = not played), `parts` [pitch, rhythm, words], `take`. Fingerprint overridden.
-- Scoreboard: total "194", detail "R2 87", status "Round 2 of 3 · 6 notes" / "Game over".
-- Bot: `SingItBackFeatures.imitation(skill: 0.35...0.75)` clipped to the window: mean ~76, ~88 % of takes in 55-95.
-- Message size: contract bot matches ~870 URL chars; worst case (24 notes + a full-window random contour in all
-  6 turns, the longest-phrase seed of 400, UUID ids, named profiles) 2902 chars (< 5000, `testWorstCaseURLFits`).
-- Verdicts (`R.verdict`): 95+ "Pop star!", 90 "Robot approved", 80 "Shower legend", 70 "Karaoke hero", 60 "Close-ish!",
-  45 "Creative remix", 30 "Interpretive dance", 15 "Was that a goose?", 1 "The robots are confused", 0 "Crickets...".
+- Scoreboard: total "194", detail "R2 87", status "Round 2 of 3 · mee ×6 + glide" / "Game over".
+- Bot: `SingItBackFeatures.imitation(skill: 0.35...0.75)` clipped to the window (its contour follows the glide's
+  path, shrunk / sometimes held straight at low skill): mean ~78, ~83 % of takes in 55-95.
+- Message size: contract bot matches ~1220 URL chars; a typical sung match ~930; worst case (24 notes + a full-window
+  random contour in all 6 turns, the longest-phrase seed of 400, UUID ids, named profiles) 3283 chars (< 5000,
+  `testWorstCaseURLFits`).
+- Verdicts (`R.verdict(score, take:, glide:)`): 95+ "Pop star!", 90 "Robot approved", 80 "Shower legend", 70 "Karaoke
+  hero", 60 "Close-ish!", 45 "Creative remix", 30 "Interpretive dance", 15 "Was that a goose?", 1 "The robots are
+  confused", 0 "Crickets..."; the glide's twist between 45 and 90: glide < 25 "Where did the swoosh go?", >= 90
+  "Swoosh champion!".
 
 ## Microphone + audio (stage only)
 - `NSMicrophoneUsageDescription` in Config/MessagesExtension-Info.plist, Config/GameRoom-Info.plist and (generated
@@ -200,33 +256,39 @@ detail (`pitchError` signed tenths, `timing` signed ms, sung vowel), `shift`, `o
   flat floor band; Daylight = pastel pink studio, soft clouds, white cones, pink floor. The robot choir (3 flat bots:
   rounded head, dark visor with two light dots, antenna with a gold tip, grill body; an LED mouth that opens with the
   sound) stands on the floor and bobs slowly.
-- Staff (glass card): each note = a rounded bubble (SF Rounded heavy word, color by VOWEL: ee sky, eh mint, ah gold,
-  oh coral, oo violet; one soft bottom shade; the word is its own sprite ABOVE the sung line, with a halo in the
-  bubble color, so a line through a bubble never strikes the word out), y by pitch (<= 15 pt per semitone, faint grid every 2 st), x by time with
-  a piecewise mapping (every note gets the width its word needs, the rest proportional to time: long notes are long,
-  an 8-note R3 fits an SE). Slides = a soft ribbon into the note. Caption above: "6 NOTES · SING mee · na · boo".
-- Own round: automatic intro ~0.4 s after the round becomes playable: ROUND n (gold pop) + "6 notes · 3 words · Bigger
-  jumps + a slide" (+ "Friend scored 74 · beat it!") -> bubbles pop in (0.11 s stagger, light haptics) -> LISTEN: the
+- Staff (one glass lane): each note = a rounded bubble (SF Rounded heavy word, color by VOWEL — one syllable per round,
+  so one color: ee sky, eh mint, ah gold, oh coral, oo violet; one soft bottom shade; the word is its own sprite ABOVE
+  the sung line, with a halo in the bubble color, so a line through a bubble never strikes the word out), y by pitch
+  (<= 15 pt per semitone, glide included in the range, faint grid every 2 st), x by time with a piecewise mapping
+  (every note gets the width its word needs, the rest proportional to time: long notes are long, an 8-note R3 + its
+  double glide fits an SE: the long notes stretch less when tight). Slides = a soft ribbon into the note. THE GLIDE:
+  its bubble at the start, a thick ribbon (vowel color, 50 %) out from under it along the path, an arrow head where it
+  arrives (85 %), a squiggle on the held end (the wobble), "squeak!" / "growl!" at each leg's end; after scoring a
+  "GLIDE nn" pill at the arrow (mint >= 75 / gold >= 40 / rose). Caption above: "SING mee ×6 + A LOOONG GLIDE ↗".
+- Own round: automatic intro ~0.4 s after the round becomes playable: ROUND n (gold pop) + "mee ×6, then a looong
+  glide up to a squeak" (R3 "..., then up to a squeak, down to a growl") (+ "Friend scored 74 · beat it!") -> bubbles pop in (0.11 s stagger, light haptics) -> LISTEN: the
   round's voice sings (pre-rendered off the main thread; playhead from the player's time, bubbles hop, robots
   bob, mouths follow the envelope, the current word big below, "VOICE · CHIPMUNK" tag under the staff, hint "Chipmunk
   sings it first · tiny, squeaky, very excited"; "Warming up the choir…" while the syllables are first spoken; the demo
-  is prerendered as soon as my turn shows) -> "Hear it again" / "Sing it!" (+ "Sung by Opera Diva · same notes + words,
-  any key"). "Hear it again" only exists before the mic starts (never while recording). Taps before the demo run the
+  is prerendered as soon as my turn shows) -> "Hear it again" / "Sing it!" (+ "Sung by Opera Diva · same sound +
+  swoosh, any key"). "Hear it again" only exists before the mic starts (never while recording). Taps before the demo run the
   intro 3x faster.
 - Count-in: the mic starts, 3 · 2 · 1 one REAL second each (CACurrentMediaTime, stall-safe like TimeTap), GO = note 1
   due = the round is COMMITTED. Recording: playhead, the live pitch line (octave-folded to the phrase, minus the running
   median key shift, so any key overlays the bubbles), the current word big, mic glyph with a level ring, auto stop at
   the end + 1 s. Then "Listening back…" (three pulsing dots) during the analysis.
 - Take card (above `panelZone`): "YOUR TAKE" + "FRIEND 74 · TOTAL 194", the score counting up (gold >= 90), the verdict
-  pop, PITCH / RHYTHM / WORDS bars filling, "Play mine back" (plays the .m4a; the playhead follows) — or "Play it re-sung"
+  pop, PITCH / RHYTHM / SOUND bars filling, the hint "Your recording goes to the chat for <friend>" (when the .m4a was
+  attached; skips / bots / no file: none), "Play mine back" (plays the .m4a; the playhead follows) — or "Play it re-sung"
   (the round's voice) when there is no file (Lab bots). The staff shows the analysed line (score's shift + offset removed) with a
   dot per note (mint nailed / gold close / rose missed; missed bubbles dim). >= 90: confetti + success haptic.
 - Friend's round (`animate` of the other seat): "<NAME> · ROUND n", THEIR phrase bubbles pop in, their line draws in real
   time (the bubble being sung hops, its word pops up big) while the round's voice re-sings their contour with their
   syllables (`SingItBackSinger.notes(of: features…)`, `.ambient`; the drawing waits <= 2.5 s for it),
   then their take card with "Play their hum" (+ "Your turn" when it's my turn: my intro starts on that tap, so the
-  reveal can be enjoyed). Hint: "Their real voice is in the chat as an audio message". Skip (speed 8) mutes the hum.
-- Last move: the take card, then (2.4 s) the GAME OVER table: R1-R3 rows (notes count), per-player score + verdict
+  reveal can be enjoyed). Hint: "Their recording is in the chat — tap it to listen" (sung takes only). Skip (speed 8)
+  mutes the hum.
+- Last move: the take card, then (2.4 s) the GAME OVER table: R1-R3 rows ("la + ↗"), per-player score + verdict
   (better bold, >= 90 gold, skips "0"), TOTAL, the winner's lane in the seat color + burst, "HIGHEST TOTAL WINS",
   "DRAW · SAME TOTAL".
 - Anti-redo (`SingItBackRoundStore`, UserDefaults "singItBack.rounds" ["seed.step": {at, m}]): written at GO; the
@@ -236,13 +298,14 @@ detail (`pitchError` signed tenths, `timing` signed ms, sung vowel), `shift`, `o
   Messages is compact waits (`pendingMove`) and is submitted when input comes back.
 
 ## DEBUG flags (Lab; no microphone needed)
-- `-singItBackVoice chipmunk|opera|bear|robot` forces the voice (demo + hums).
+- `-singItBackVoice chipmunk|opera|bear|robot` forces the voice (demo + hums); `-singItBackRound 1|2|3` picks the
+  round of the `phrase` / `demo` screens.
 - `-singItBackDemo phrase|demo|countin|recording|analysis|verdict|reveal|final`, `-singItBackFreeze YES`:
   `phrase` (freeze: bubbles just popped in), `demo` (freeze: mid-song, at 55 % of the playback; the audio plays on but
   its end no longer moves the frozen screen to "ready"), `countin` (R2 count-in; freeze holds "2"),
   `recording` (a synthesized woman's take -5 st "arrives" in real time: live line + meter; freeze at 62 %),
-  `analysis` (that take analysed -> ~100 "Pop star!" + confetti), `verdict` (a goofy take: wrong notes / vowels ->
-  a low verdict), `reveal` (the friend's synthesized R2 take; freeze mid-drawing), `final` (bots finish -> table).
+  `analysis` (that take analysed -> ~100 "Pop star!" + confetti), `verdict` (a goofy take: wrong notes / vowels and no
+  glide -> a low verdict, GLIDE 0), `reveal` (the friend's synthesized R2 take; freeze mid-drawing), `final` (bots finish -> table).
   Demos never write the anti-redo store, never attach files; the Lab HUD still shows the real match.
 
 ## Honest limits
@@ -263,7 +326,8 @@ would hang "Listening back..."; the hint "Their real voice is in the chat" showe
 but delivered no sample scored a committed 0 (now: "No microphone found", the round isn't held against the singer).
 Not bugs: receiver score determinism (integers only, URL round trip tested); URL size
 (worst case on the longest-phrase seed 2902 chars < 5000); classic games (no attachments = the old insert path).
-rulesVersion stays 1 (the game has not shipped; the scoring change needs no replay compatibility).
+rulesVersion stays 1 (the game has not shipped; the scoring change needs no replay compatibility). v2 (funnier) bumped it
+to 2: the phrases and the score changed, v1 replays would re-score differently.
 
 ## Open
 - Real-device listening: the singer was tuned by analyzer + spectrogram (no ears in the loop); iPhones ship compact
@@ -271,3 +335,11 @@ rulesVersion stays 1 (the game has not shipped; the scoring change needs no repl
 - Real-device tuning: mic latency / AGC / speaker bleed on actual iPhones (the analyzer was proven with the synth singer
   + simulated rooms; the Mac mic in the simulator works). Headphones are best (no speaker bleed).
 - Known weak spot: a legato vowel change on a 1-semitone step in a reverberant room can merge two notes (one miss).
+
+## Sound (feature/sound)
+- No background music. Every playback (demo singer, hums, my take) follows the Sound effects switch live
+  (`AVAudioPlayer.volume` 0 / 1, same timing: the staff, playhead and mouths still move); off = the hint "Sounds are off
+  — tap your avatar to turn them on" while something would be heard. Session through the shared `GameAudioSession`
+  (`.record` for a round, `.playback`, `relax()` — which no longer deactivates the session under a running core engine).
+  The engine-configuration observer only reacts to the recorder's own engine (the core engine reconfiguring on the
+  switch to play-and-record no longer ends a take).

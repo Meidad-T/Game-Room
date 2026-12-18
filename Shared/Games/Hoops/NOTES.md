@@ -211,3 +211,8 @@ Before/after: `re/shots/hoops_dusk.jpg` (2 before, 4 after). Tests: 74 passed, h
 - Core issues found (not fixed, outside ownership): `FlatArt.trees` calls `ctx.fill(rect)` (clears the current
   path) before `fillPath()`, so only trunks render — Hoops uses its own `HoopsArt.trees`. `GameArt.icon` still adds
   a white top gloss to every icon (DESIGN.md says no gloss).
+
+## Sound (feature/sound)
+- No music (aiming). Throw whoosh, rim = ringing clank (bonk + low clink, by impact), backboard = hollow thud, floor =
+  soft bounce (strong bounces only), make = net swish + chime (a clean Swish rings higher), air ball = soft "buh",
+  3+ streak = glitter. Same sounds in the friend's replay (silent when skipped).

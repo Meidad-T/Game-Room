@@ -605,6 +605,7 @@ final class DartsStage: GameStage<DartsRules> {
         ghost.alpha = 0
         ghost.zPosition = 9
         dartLayer.addChild(ghost)
+        playSound(.whoosh, volume: 0.55, pitch: 1.3)   // the dart leaves the hand (live and replayed)
 
         let ppu = self.ppu
         let duration = Double(P.flightTicks) / P.tickRate
@@ -645,6 +646,23 @@ final class DartsStage: GameStage<DartsRules> {
         }]))
     }
 
+    /// The thunk of the dart in the board (a duller thud off the board), then a cue for the bed: bull / treble =
+    /// glitter, double = a bright blip, bust = the soft "buh-buh", checkout = a chime (the host plays the fanfare).
+    private func playLandingSound(hit: DartsHit, at p: CGPoint, bust: Bool, checkout: Bool, onBoard: Bool) {
+        playSound(.bonk, at: p, volume: onBoard ? 0.95 : 0.6, pitch: onBoard ? 1.55 : 0.75)
+        if !onBoard { return }
+        playSound(.tap, at: p, volume: 0.8, pitch: 0.7)
+        if checkout {
+            playSound(.correct)
+        } else if bust {
+            playSound(.wrong, volume: 0.8)
+        } else if hit.isBull || hit.m == 3 {
+            playSound(.sparkle, at: p, volume: 0.8)
+        } else if hit.m == 2 || hit.isOuterBull {
+            playSound(.select, at: p, volume: 0.7, pitch: 1.1)
+        }
+    }
+
     private func landed(_ t: DartsThrow, dart d: R.Dart, seat: Seat, before: R.State, after: R.State) {
         let p = scenePoint(t.landing)
         let pin = makePin(seat: seat, dart: d)
@@ -663,6 +681,8 @@ final class DartsStage: GameStage<DartsRules> {
         let checkout = after.result != nil && R.isCheckout(after)
         let hit = t.hit
         let big = hit.m >= 2 || bust || checkout
+        playLandingSound(hit: hit, at: p, bust: bust, checkout: checkout,
+                         onBoard: !hit.isMiss || t.landing.length <= Double(P.boardEdge))
         shake(big ? 2.2 : 1.2)
         dust(at: p, onBoard: !hit.isMiss || t.landing.length <= Double(P.boardEdge))
         highlightBed(hit, radius: t.landing.length, bust: bust)
@@ -677,13 +697,13 @@ final class DartsStage: GameStage<DartsRules> {
             flash(at: p, color: gold, scale: 2.6)
             sparks(at: p, colors: [gold, .white], count: 16, radius: 46)
             celebrate(delay: 0.2)
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            hapticNotify(.success)
         } else if bust {
             popup(DartsStage.text("Bust", Theme.pro(16, .bold), Theme.Dusk.rose), at: p, fontSize: 16,
                   edge: Theme.Dusk.rose.withAlphaComponent(0.4), hold: 0.9)
             flash(at: p, color: Theme.Dusk.rose, scale: 2)
             tintPins(Theme.Dusk.rose)
-            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            hapticNotify(.error)
         } else if hit.isBull {
             popup(label, at: p, fontSize: 16, edge: gold.withAlphaComponent(0.4), hold: 0.75)
             flash(at: p, color: gold, scale: 2.4)

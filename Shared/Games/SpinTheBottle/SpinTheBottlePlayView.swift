@@ -203,6 +203,7 @@ final class SpinTheBottlePlayView: UIView {
     private func pick(_ kind: SpinTheBottleKind, _ i: Int) {
         guard let p = player(i) else { return }
         Haptics.selection()
+        GameSound.play(.select)
         if game.model.needsOutOfCards(kind, for: p.id) {
             showOutOfCards(i, kind)
         } else {
@@ -230,6 +231,7 @@ final class SpinTheBottlePlayView: UIView {
                            actions: actions)
         }
         Haptics.notify(.success)
+        GameSound.play(.cardFlip)
     }
 
     func showOutOfCards(_ i: Int, _ kind: SpinTheBottleKind) {
@@ -249,6 +251,7 @@ final class SpinTheBottlePlayView: UIView {
 
     private func done() {
         Haptics.impact(.light)
+        GameSound.play(.tap)
         game.update { $0.pendingReveal = nil }
         dismissCard()
         phase = .idle

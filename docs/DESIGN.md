@@ -116,3 +116,11 @@ springy motion, SF Pro) — only the light changes:
   light oak, window light) with a cream/sage/terracotta board; 8 Ball = light room, fresh teal-green felt, light oak
   rails; Cup Pong = sunny backyard picnic table, pastel bunting instead of string lights; Four in a Row = sunny meadow;
   Color Contest = clean bright UI (white / very light gray) so the target color pops.
+
+## 9. Sound (Shared/UI/GameSound.swift — docs/ADDING_A_GAME.md "Sound")
+
+Same principles, for the ears: soft, short, rounded effects (mallets, bells, filtered noise — no harsh buzzers, no
+cartoon boings); a wrong answer is a gentle low "buh-buh", a loss is kind. Music is a bed under the effects
+(~6 dB lower), builds with the game's pressure (`setMusicIntensity`) and gets out of the way on big moments (big cues
+duck it). Everything original and synthesized in code. The player can switch Music / Sound effects / Haptics from
+their own avatar in any game; never assume sound is heard — every cue must also be visible.

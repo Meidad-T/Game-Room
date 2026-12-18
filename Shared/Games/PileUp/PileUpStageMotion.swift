@@ -69,6 +69,7 @@ extension PileUpStage {
             node.fly(to: target, rotation: pose.rot, scale: L.pileW / node.cardWidth, duration: dur)
             flyers.append(node)
             phaseA = max(phaseA, dur)
+            playSound(.cardSlide, at: node.position, volume: 0.85)
         }
 
         // 2. My hand: cards I drew fly in from the deck; a removed hand slides back under the deck.
@@ -90,6 +91,7 @@ extension PileUpStage {
                 phaseA = max(phaseA, dur + 0.03 * Double(min(i, 10)))
             }
             let stagger: TimeInterval = incoming.count > 6 ? 0.05 : 0.08
+            playDrawSounds(min(incoming.count, 4), stagger: stagger, at: L.deck)
             renderHand(after, animated: true, incomingFromDeck: incoming, stagger: stagger)
             if !incoming.isEmpty { phaseA = max(phaseA, stagger * Double(min(incoming.count - 1, 8)) + 0.54) }
         }
@@ -100,6 +102,7 @@ extension PileUpStage {
             let delta = after.hands[s].count - before.hands[s].count + played
             let fan = chip.fanPoint, rot = chip.fanRotation, small = L.fanW / L.pileW
             if delta > 0 {
+                playDrawSounds(min(delta, 3), stagger: 0.06, at: fan, volume: 0.45)
                 for i in 0..<min(delta, 6) {
                     let back = backFlyer(at: L.deck, width: L.pileW)
                     let delay = 0.06 * Double(i)
@@ -122,7 +125,10 @@ extension PileUpStage {
                 }
             }
         }
-        if after.log.contains(where: { $0.kind == .reshuffled }) { deckTop?.pulse(0.1) }
+        if after.log.contains(where: { $0.kind == .reshuffled }) {
+            deckTop?.pulse(0.1)
+            playShuffle()
+        }
         if phaseA == 0 { phaseA = 0.12 }
         run(.sequence([.wait(forDuration: phaseA + 0.02), .run { [weak self] in
             self?.land(move, by: seat, from: before, to: after, fillColor: fillColor, landed: landed != nil, completion: completion)
@@ -154,10 +160,14 @@ extension PileUpStage {
                 }
                 glowPulse(at: node.position, color: PileUpArt.color(c), delay: PileUpDumpFill.duration * 0.55)
                 extra = PileUpDumpFill.duration + 0.05
+                playSound(.splash, at: node.position, volume: 0.9, pitch: 0.9)   // the Dump pours its color in
+                run(.wait(forDuration: PileUpDumpFill.duration * 0.5)) { [weak self] in self?.playSound(.stir, volume: 0.5) }
             } else if landed {
                 node.pulse(0.05)
+                playSound(.cardFlip, at: node.position, volume: 0.7)
             }
         }
+        playEventSounds(after)
         for e in after.log {
             switch e.kind {
             case .skipped: chips[e.seat]?.popSkipped()
@@ -203,6 +213,47 @@ extension PileUpStage {
             out.append("Last card!")
         }
         return out
+    }
+
+    // MARK: Sound (the lounge track runs under the table, see PileUpStage.updateMusic)
+
+    /// One card swish per drawn card (a few at most), following the flights.
+    func playDrawSounds(_ n: Int, stagger: TimeInterval, at p: CGPoint, volume: Float = 0.6) {
+        guard n > 0 else { return }
+        for i in 0..<n {
+            run(.wait(forDuration: stagger * Double(i))) { [weak self] in self?.playSound(.cardSlide, at: p, volume: volume) }
+        }
+    }
+
+    /// The deck is reshuffled: a quick riffle of card snaps.
+    func playShuffle() {
+        for i in 0..<7 {
+            run(.wait(forDuration: 0.045 * Double(i))) { [weak self] in
+                self?.playSound(.cardFlip, volume: 0.42, pitch: 0.9 + 0.04 * Float(i % 4))
+            }
+        }
+    }
+
+    /// What the move did: chips clink as a stack grows (or is taken), a swish for a skip / reverse, the soft "buh" when
+    /// someone runs out of time, a little glitter for the winner (the host plays the win / lose fanfare on the result).
+    func playEventSounds(_ after: PileUpState) {
+        for e in after.log {
+            switch e.kind {
+            case .stackGrew:
+                playSound(.chipClink, at: CGPoint(x: size.width / 2, y: size.height / 2))
+            case .tookStack:
+                playSound(.chipClink, at: chipPoint(e.seat), volume: 0.8, pitch: 0.9)
+                run(.wait(forDuration: 0.09)) { [weak self] in self?.playSound(.chipClink, volume: 0.6, pitch: 0.82) }
+            case .skipped, .reversed:
+                playSound(.whoosh, at: chipPoint(e.seat), volume: 0.5)
+            case .timedOut:
+                playSound(.wrong, volume: 0.55)
+            case .won:
+                playSound(.sparkle)
+            default:
+                break
+            }
+        }
     }
 
     // MARK: Effects
@@ -272,6 +323,7 @@ extension PileUpStage {
             let (seat, r) = f
             acts.append(.sequence([.wait(forDuration: stagger * Double(i)), .run { [weak self] in
                 guard let self, self.dealing else { return }
+                if i % 2 == 0 { self.playSound(.cardSlide, volume: 0.35) }
                 if seat == me {
                     guard r < mine.count, let node = self.handNodes[mine[r]], let t = targets[mine[r]] else { return }
                     let face = node.face

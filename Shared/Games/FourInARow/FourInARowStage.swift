@@ -153,13 +153,20 @@ final class FourInARowStage: GameStage<FourInARowRules> {
             let u = t / 0.42
             node.position.y = target.y + bounce * exp(-5.5 * u) * abs(sin(u * .pi * 2.2))
         }
+        playSound(.whoosh, at: start, volume: 0.3, pitch: 1.4)   // the disc slips into the slot
         d.run(.sequence([.fadeIn(withDuration: 0.06), fall,
-                         .run { [weak self] in self?.haptic(.medium) },
+                         .run { [weak self] in
+                             self?.haptic(.medium)
+                             // The drop: a wooden clack, deeper the further it fell (low rows ring lower).
+                             self?.playSound(.bonk, at: target, volume: 0.85, pitch: 1.25 - 0.06 * Float(R.rows - 1 - row))
+                             self?.playSound(.chipClink, at: target, volume: 0.3, pitch: 0.75)
+                         },
                          settle, .move(to: target, duration: 0)])) { [weak self] in
             guard let self else { return }
             if let line = after.line {
                 self.highlight(line, seat: seat, animated: true)
                 self.haptic(.heavy)
+                self.playSound(.sparkle)
                 self.run(.wait(forDuration: 0.9), completion: completion)
             } else {
                 self.updateHint()
@@ -249,12 +256,14 @@ final class FourInARowStage: GameStage<FourInARowRules> {
             hover.position = CGPoint(x: x, y: y)
             hover.setScale(0.8)
             hover.run(.group([.fadeAlpha(to: 0.95, duration: 0.12), Motion.springScale(to: 1, duration: 0.4, damping: 0.6)]))
+            playSound(.pop, at: CGPoint(x: x, y: y), volume: 0.35)
             columnGlow.removeAllActions()
             columnGlow.run(.fadeAlpha(to: 1, duration: 0.15))
         } else if hoverColumn != c {
             hover.removeAction(forKey: "slide")
             hover.run(Motion.springMove(to: CGPoint(x: x, y: y), duration: 0.35, damping: 0.8), withKey: "slide")
             haptic(.light)
+            playSound(.tick, at: CGPoint(x: x, y: y), volume: 0.3, pitch: 1.3)
         }
         hoverColumn = c
     }

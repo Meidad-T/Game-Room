@@ -92,13 +92,19 @@ final class BeatPadsAudio {
         startEngine()
     }
 
-    /// `.ambient` (the silent switch mutes it, other audio keeps playing). Set again on every (re)start: after an
-    /// interruption the session must be re-activated, after a media-services reset the category is gone too.
+    /// `.ambient` (the silent switch mutes it, other audio keeps playing) through the shared policy
+    /// (`GameAudioSession`, the same one the core sound uses). Taken again on every (re)start: after an interruption
+    /// the session must be re-activated, after a media-services reset the category is gone too.
     private func activateSession() {
-        let s = AVAudioSession.sharedInstance()
-        try? s.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
-        try? s.setActive(true)
+        GameAudioSession.use(.ambient)
     }
+
+    /// The player's Sound effects switch is off (tap your avatar): everything still runs and is scheduled on time
+    /// (the game stays playable, visually), only the output is silent.
+    var muted = false {
+        didSet { if built { engine.mainMixerNode.outputVolume = muted ? 0 : Self.volume } }
+    }
+    private static let volume: Float = 0.9
 
     func stop() {
         wantsRunning = false
@@ -151,7 +157,7 @@ final class BeatPadsAudio {
         notePool = pool(7)
         clickPool = pool(3)
         instantPool = pool(6)
-        engine.mainMixerNode.outputVolume = 0.9
+        engine.mainMixerNode.outputVolume = muted ? 0 : Self.volume
         renderBuffers(rate: rate, format: f)
         built = true
     }

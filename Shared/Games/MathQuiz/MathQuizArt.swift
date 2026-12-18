@@ -39,9 +39,6 @@ enum MathQuizArt {
         }
     }
 
-    /// Two example questions per level (picker).
-    static let levelExamples = [["55 + 45", "5 \u{00D7} 6"], ["7 \u{00D7} 8", "81 \u{00F7} 9"], ["12 \u{00D7} 7 \u{00D7} 3", "17 \u{00D7} 4 \u{2212} 31"]]
-
     /// A small level pill ("HARD", white on the level color), centered on its origin. `width` = its laid-out width.
     static func levelBadge(_ level: Int, height h: CGFloat = 18) -> (node: SKNode, width: CGFloat) {
         let attr = text(MathQuizRules.levelName(level).uppercased(), max(9, round(h * 0.56)), .heavy, color: .white,

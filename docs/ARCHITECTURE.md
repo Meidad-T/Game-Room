@@ -20,7 +20,11 @@ Shared/                      compiled into BOTH the Messages extension and the L
     GameSession.swift        a live match on this device (open / verify / submit / deliver)
     SelfTest.swift           the contract test every game gets for free
   UI/
-    GameStage.swift          SpriteKit base class games subclass
+    GameStage.swift          SpriteKit base class games subclass (+ GameStage+Sound.swift: playSound / startMusic ...)
+    GameSound*.swift         sound: settings + API (GameSound), engine/session (GameSoundEngine), realtime mixer,
+                             synthesized effects; GameMusic*.swift: tracks, instruments, bank + sequencer
+    GameAudioSession.swift   the one audio-session policy (core sound + Beat Pads / Sing It Back's own engines)
+    QuickSettingsView.swift  tap-my-avatar row: Music / Sound effects / Haptics
     GameHostViewController   shared game screen: stage + HUD + replay + send/result panels
     HUDViews.swift           score chips, action panel, buttons, replay banner
     PickerAndBubble.swift    game picker grid + message bubble art
@@ -76,6 +80,43 @@ replay, fingerprint or anti-cheat (the receiving game only reads the signed move
 directory and are cleaned up by the game that made them. They are kept with the unsent turn (`MatchStore.Pending.
 attachments`, path + filename): a turn restored unsent (Messages closed before Send) goes out with them. Tests:
 `Tests/SingItBackRulesTests.swift` (`testTurnAttachmentReachesTheTransport`, `testUnsentTurnKeepsItsAttachment`).
+
+## Sound (effects + procedural music, no audio files)
+
+One `AVAudioEngine` per process (`GameSoundEngine.shared`) with ONE `AVAudioSourceNode` that renders
+`GameSoundMixer` (44.1 kHz stereo; the engine's main mixer converts to the hardware rate):
+- **Mixer** (realtime core): 48 sample voices (linear-interpolated resampling = pitch), an effects bus, two music
+  decks (crossfades), per-layer music gains, ducking under big effects, a soft limiter (ceiling -1 dBFS). Other threads talk to it
+  through a locked inbox the render only *tries* to take (`os_unfair_lock_trylock`), so the audio thread never
+  waits; no allocation in `render`. Voices hold their sample, so a buffer lives until its last voice ends.
+- **Effects** (`GameSoundEffect`, `GameSoundEffectsRenderer`): synthesized once per process (`GameSound.prepare()`
+  renders the library off the main thread when a host appears; any missing one renders on first use, each is tiny).
+- **Music** (`GameMusicTrack` → `MusicSpec` data in GameMusicTracks.swift): sections of 16-step patterns (drums,
+  bass roles, chord pad / stabs, arp ladder indices, lead notes), chord symbols, swing, 8 intensity layers.
+  `GameMusicBank` renders the instruments a track needs (drums 44.1 kHz, tones 22.05 kHz; < 6 MB per track, the 2
+  latest kept + the playing one) off the main thread and compiles the patterns into plain arrays; `GameMusicSequencer` (owned by the audio thread) runs a
+  sample-accurate 16th-note clock with smoothed tempo + intensity and emits note events.
+- **Lifecycle**: lazy start on the first sound; paused after 4 s of silence with no music wanted (a track kept while
+  Music is off doesn't count); music fades + engine pauses on resign-active / background (app and Messages host
+  notifications, and the extension's own `willResignActive`) and comes back on return;
+  restarts after interruptions, route / configuration changes and media-services resets; every failure = silence.
+  Session: ONE policy for everyone, `GameAudioSession` (Shared/UI/GameAudioSession.swift): resting `.ambient` +
+  mixWithOthers; a game may `use(.playback)` / `use(.record)` (`.playAndRecord`, stops core music first) while it
+  needs it and `relax()`s back;
+  the session is only deactivated when the core engine isn't running; the core only turns the default `.soloAmbient`
+  into `.ambient` (Sing It Back / Beat Pads keep theirs). Their own audio follows `GameSound.effectsEnabled` (muted, same
+  timing) with a "Sounds are off — tap your avatar" hint.
+- **Settings** (`SharedDefaults`): `gr.music`, `gr.soundEffects` (+ `gr.haptics`), `GameSound.settingsDidChange` for all
+  three. Music off fades the track and keeps the request (it returns when music is on); effects off silences ringing
+  effects within ~30 ms. Changed from the in-game quick settings (`QuickSettingsView`: tap my avatar circle in the
+  HUD, the host's avatar button on `hidesHUD` stages, `QuickSettingsAvatarButton.mine()` on party screens) or the
+  app's Settings.
+- **Ownership**: `startMusic(owner:)`; stop / intensity / tempo from another owner are ignored, so a screen going away
+  never stops the next one's music. `GameHostViewController` stops its stage's music on disappear / end of my turn /
+  result (and plays `.win` / `.lose` there); containers stop any music when a party screen is removed.
+- **Tests** (`Tests/GameSoundTests.swift`): under XCTest `GameSoundEngine.isOffline` = no hardware, tests render the
+  mixer (and once through a real engine in manual rendering mode). With `/tmp/gr-sound-export` present the export
+  test writes `sound_<track>.wav` + `sound_sfx.wav` to listen to.
 
 ## Turn flow + message bubbles (live, spoiler-free)
 

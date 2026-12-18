@@ -122,6 +122,8 @@ final class SpinTheBottleGlassButton: UIControl {
 final class SpinTheBottleTopBar: UIView {
     static let height: CGFloat = 44
     let close = SpinTheBottleGlassButton(symbol: "xmark", accessibility: "Close")
+    /// My avatar: opens the Music / Sound effects / Haptics quick settings (core `QuickSettingsAvatarButton`).
+    let sound = QuickSettingsAvatarButton.mine()
     private let title = UILabel()
     private var accessory: UIView?
 
@@ -131,11 +133,15 @@ final class SpinTheBottleTopBar: UIView {
         title.textColor = SpinTheBottleStyle.text
         title.textAlignment = .center
         title.accessibilityTraits = .header
-        for v in [close, title] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [close, sound, title] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
             close.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             close.centerYAnchor.constraint(equalTo: centerYAnchor),
             close.widthAnchor.constraint(equalToConstant: 36), close.heightAnchor.constraint(equalToConstant: 36),
+            sound.leadingAnchor.constraint(equalTo: close.trailingAnchor, constant: 10),
+            sound.centerYAnchor.constraint(equalTo: centerYAnchor),
+            sound.widthAnchor.constraint(equalToConstant: QuickSettingsAvatarButton.size),
+            sound.heightAnchor.constraint(equalToConstant: QuickSettingsAvatarButton.size),
             title.centerXAnchor.constraint(equalTo: centerXAnchor),
             title.centerYAnchor.constraint(equalTo: centerYAnchor),
             title.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -170),

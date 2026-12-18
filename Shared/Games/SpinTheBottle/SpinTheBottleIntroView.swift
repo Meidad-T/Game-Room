@@ -133,11 +133,13 @@ final class SpinTheBottleIntroView: UIView {
 
     @objc private func startTapped() {
         Haptics.impact(.medium)
+        GameSound.play(.tap)
         game.startNewGame()
     }
 
     @objc private func continueTapped() {
         Haptics.impact(.medium)
+        GameSound.play(.tap)
         game.continueSavedGame()
     }
 

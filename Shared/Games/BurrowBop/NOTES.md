@@ -151,3 +151,10 @@ clock (moles are on the same clock, so a pause gives no advantage).
 - Feel of the reaction window / mole times (Fast 0.5-0.8 s, Frenzy 0.3-0.5 s, gold 4/5 of that — Frenzy golds are
   meant to be hard), touch zone size on the SE (3 x 3), two-thumb taps, haptics density in Frenzy (up to 5 moles), the
   bomb flash strength, the reveal's 4.5 s auto-continue (long enough to read?), and the interrupted flow.
+
+## Sound (feature/sound)
+- Music: "arcade" during a round (live and replayed): calm bed at the countdown, FAST 140 BPM / 0.55, FRENZY
+  158 BPM / 0.72, every layer for the last 5 s; fades on TIME! (a low chime).
+- Effects: countdown ticks + GO, a soft pop per mole as it rises (panned to its burrow, gold higher, bomb lower,
+  quieter in Frenzy), bonk on a mole (gold + glitter), traps = a muffled bonk + soft "buh", bomb = a soft low boom
+  (deep bonk + low splash, no blast), a mallet thump on empty dirt, ticks on the last 3 seconds.

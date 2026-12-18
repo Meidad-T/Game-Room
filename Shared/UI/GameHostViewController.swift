@@ -11,6 +11,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceivi
 
     deinit {
         if let t = themeOverrideToken { Theme.clearSceneOverride(owner: ObjectIdentifier(t)) }
+        GameSound.stopMusic(fade: 0.3, owner: stage)
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -18,6 +19,9 @@ final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceivi
         liveTimer?.invalidate()
         liveTimer = nil
         if let t = themeOverrideToken { Theme.clearSceneOverride(owner: ObjectIdentifier(t)) }
+        // The game screen went away: its music fades out (a stage never has to remember to stop it).
+        GameSound.stopMusic(fade: 0.4, owner: stage)
+        QuickSettings.dismiss(in: view)
     }
 
     private let session: GameSession<R>
@@ -46,6 +50,8 @@ final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceivi
     private var inReplay = false
     private let liveToastView = LiveToastView()
     private let sendChip = LiveToastView()
+    /// "My avatar" button for stages without the score bar (`hidesHUD`): opens the quick settings.
+    private var quickButton: QuickSettingsAvatarButton?
 
     init(launch: MatchLaunch, transport: MatchTransport, store: MatchStore, options: HostOptions) {
         self.transport = transport
@@ -125,6 +131,49 @@ final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceivi
         stage.submitHandler = { [weak self] move in self?.localMove(move) }
         stage.attachHandler = { [weak self] a in self?.session.attach(a) }
         if isLive { setUpLiveChrome() }
+        setUpQuickSettings()
+        GameSound.prepare()
+    }
+
+    // MARK: Quick settings (tap my avatar: Music / Sound effects / Haptics)
+
+    private func setUpQuickSettings() {
+        hud.onLocalAvatarTap = { [weak self] in self?.toggleQuickSettings() }
+        stage.quickSettingsHandler = { [weak self] rect in
+            guard let self else { return }
+            let r = CGRect(x: rect.minX, y: self.view.bounds.height - rect.maxY, width: rect.width, height: rect.height)
+            QuickSettings.toggle(in: self.view, below: r)
+        }
+        guard stage.hidesHUD, stage.quickSettingsButton != .hidden, let me = session.localSeat, me < names.count else { return }
+        let b = QuickSettingsAvatarButton(avatar: avatarImage(seat: me, diameter: QuickSettingsAvatarButton.size - 6),
+                                          name: names[me], color: Theme.seatColor(me))
+        b.addTarget(self, action: #selector(quickButtonTapped), for: .touchUpInside)
+        view.addSubview(b)
+        quickButton = b
+    }
+
+    private func toggleQuickSettings() {
+        guard let f = hud.localCircleFrame else { return }
+        QuickSettings.toggle(in: view, below: hud.convert(f, to: view))
+    }
+
+    @objc private func quickButtonTapped() {
+        guard let b = quickButton else { return }
+        QuickSettings.toggle(in: view, below: b.frame)
+    }
+
+    private func layoutQuickButton() {
+        guard let b = quickButton else { return }
+        let s = QuickSettingsAvatarButton.size, safe = view.safeAreaInsets
+        let center: CGPoint
+        switch stage.quickSettingsButton {
+        case .topLeading, .hidden: center = CGPoint(x: safe.left + 14 + s / 2, y: safe.top + 6 + s / 2)
+        case .topTrailing: center = CGPoint(x: view.bounds.width - safe.right - 14 - s / 2, y: safe.top + 6 + s / 2)
+        case .at(let p): center = CGPoint(x: p.x, y: view.bounds.height - p.y)
+        }
+        b.bounds = CGRect(x: 0, y: 0, width: s, height: s)
+        b.center = center
+        view.bringSubviewToFront(b)
     }
 
     override func viewDidLayoutSubviews() {
@@ -138,6 +187,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceivi
         let slot = hud.centerSlot
         stage.hudCenterSlot = slot.isEmpty ? .zero : CGRect(x: slot.minX, y: view.bounds.height - (view.safeAreaInsets.top + slot.maxY),
                                                               width: slot.width, height: slot.height)
+        layoutQuickButton()
         if !started, skView.bounds.width > 10 {
             started = true
             stage.size = skView.bounds.size
@@ -279,6 +329,7 @@ final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceivi
         }
 
         stage.setInputEnabled(false)
+        GameSound.stopMusic(fade: 1, owner: stage)   // my turn is over: the stage's music fades with it
         if session.hasUnsentMoves && !delivered {
             let (score, items) = scoreLine()
             showPanel("Turn complete", score, style: .normal, eyebrow: P.descriptor.name, scores: items,
@@ -364,14 +415,21 @@ final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceivi
 
     private var celebrated = false
 
-    /// Gold burst + success haptic, once, when the local player wins.
+    /// Once per result: the stage's music fades; a win gets the gold burst + success haptic + the `.win` fanfare, a
+    /// loss the gentle `.lose` (stages that play their own: `playsResultSounds = false`). Spectators hear nothing.
     private func celebrateIfWon(_ result: MatchResult) {
-        guard !celebrated, case .win(let s) = result, s == session.localSeat else { return }
+        guard !celebrated else { return }
         celebrated = true
+        GameSound.stopMusic(fade: 1.2, owner: stage)
+        guard let me = session.localSeat, case .win(let s) = result else { return }
+        let won = s == me
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             guard let self, self.panelVisible else { return }
-            self.panel.celebrate()
-            Haptics.notify(.success)
+            if won {
+                self.panel.celebrate()
+                Haptics.notify(.success)
+            }
+            if self.stage.playsResultSounds { GameSound.play(won ? .win : .lose) }
         }
     }
 
@@ -440,6 +498,21 @@ final class GameHostViewController<P: GamePlugin>: UIViewController, LiveReceivi
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if isLive { startLiveTimer() }
+        GameSoundEngine.shared.resume()   // on screen = in the foreground (in case a resign/active pair was missed)
+        #if DEBUG
+        // Lab review flags: `-uiMusic quiz` (any GameMusicTrack, `-uiMusicIntensity 0.8`) plays a track on any game;
+        // `-uiQuickSettings YES` opens the quick settings row once the screen is up.
+        if let name = UserDefaults.standard.string(forKey: "uiMusic"), let track = GameMusicTrack(rawValue: name) {
+            let raw = UserDefaults.standard.double(forKey: "uiMusicIntensity"), i = raw > 0 ? raw : 0.7
+            GameSound.startMusic(track, intensity: i, owner: stage)
+        }
+        if UserDefaults.standard.bool(forKey: "uiQuickSettings") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self, QuickSettings.overlay(in: self.view) == nil else { return }
+                if let b = self.quickButton { QuickSettings.toggle(in: self.view, below: b.frame) } else { self.toggleQuickSettings() }
+            }
+        }
+        #endif
     }
 
     private func startLiveTimer() {

@@ -573,6 +573,7 @@ final class HoopsStage: GameStage<HoopsRules> {
         f.shadow.zPosition = Z.shadow
         f.lastPos = P.release
         place(ball: f.ball, shadow: f.shadow, at: P.release, offset: f.launchOffset, spin: 0)
+        playSound(.whoosh, volume: 0.6, pitch: 0.9)   // the throw (also on the friend's replayed shots)
         pendingPips = (before.turn + [res], R.balls(inRound: before.round), before.turn.count)
         f.completion = { [weak self, weak f] in
             guard let self else { completion(); return }
@@ -737,6 +738,7 @@ final class HoopsStage: GameStage<HoopsRules> {
     private func fire(_ e: HoopsEvent, flight f: Flight) {
         let quiet = speed > 2
         let rimCenter = CGPoint(x: rimBase.x + cam.scale(P.rimZ) * CGFloat(hoopX), y: cam.pt(0, P.rimHeight, P.rimZ).y)
+        playEventSound(e)
         switch e.kind {
         case .rim:
             if !quiet { haptic(e.strength > 2.5 ? .heavy : .medium) }
@@ -783,6 +785,27 @@ final class HoopsStage: GameStage<HoopsRules> {
         }
     }
 
+    /// Rim = a ringing clank, backboard = a hollow thud, floor = a soft bounce (louder the harder it hits), make = the
+    /// net swish + a bright chime (a clean swish rings higher). No music in Hoops: the shot is the moment.
+    private func playEventSound(_ e: HoopsEvent) {
+        let at = cam.project(e.position)
+        let k = Float(min(1, max(0.15, e.strength / 3)))
+        switch e.kind {
+        case .rim:
+            playSound(.bonk, at: at, volume: 0.45 + 0.6 * k, pitch: 1.35)
+            playSound(.chipClink, at: at, volume: 0.3 + 0.3 * k, pitch: 0.6)
+        case .board:
+            playSound(.bonk, at: at, volume: 0.35 + 0.5 * k, pitch: 0.8)
+        case .floor:
+            guard e.strength > 0.6 else { return }
+            playSound(.bonk, at: at, volume: 0.25 + 0.55 * k, pitch: 0.55)
+        case .make:
+            let swish = e.strength > 0.5
+            playSound(.whoosh, at: at, volume: 0.8, pitch: swish ? 1.7 : 1.45)
+            playSound(.correct, volume: swish ? 0.85 : 0.65, pitch: swish ? 1.06 : 1)
+        }
+    }
+
     /// The outcome is visible: update the rack pips, streak / airball flair.
     private func decide(_ f: Flight) {
         guard let pp = pendingPips else { return }
@@ -791,6 +814,7 @@ final class HoopsStage: GameStage<HoopsRules> {
         let res = pp.results.last ?? R.miss
         if res == R.miss {
             if f.shot.rimHits == 0 && !f.shot.boardHit {
+                playSound(.wrong, volume: 0.5)
                 popup("Air ball", color: UIColor(white: 1, alpha: 0.75), size: 18, weight: .semibold,
                       at: CGPoint(x: area.midX, y: cam.pt(0, P.rimHeight - P.netDepth - 0.3, P.rimZ).y), rise: 14)
             }
@@ -798,6 +822,7 @@ final class HoopsStage: GameStage<HoopsRules> {
             var streak = 0
             for r in pp.results.reversed() { if r == R.miss { break }; streak += 1 }
             if streak >= 3 {
+                run(.wait(forDuration: 0.25)) { [weak self] in self?.playSound(.sparkle, volume: 0.8) }
                 popup(streak >= 5 ? "Perfect" : "On fire", color: Theme.Dusk.gold, size: 20, weight: .semibold,
                       at: CGPoint(x: area.midX, y: area.minY + area.height * 0.34), rise: 14, delay: 0.25, kern: 0.8)
             }

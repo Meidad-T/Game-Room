@@ -4,46 +4,47 @@ import QuartzCore
 /// Sing It Back audio (stage only, never used by the rules): the audio session, playback of synthesized PCM (the robot
 /// choir, the robot re-singing a take) and of a recording, and the microphone take (`SingItBackRecorder`).
 ///
-/// Session: `.playAndRecord` + `.defaultToSpeaker` for a round (demo + count-in + recording), `.playback` while the
-/// player asked to hear something outside a round, `.ambient` otherwise (and for the automatic reveal playback, so the
-/// silent switch is respected).
+/// Session (the shared policy, `GameAudioSession`, so the core sound and this game never fight over it):
+/// `.playAndRecord` + `.defaultToSpeaker` for a round (demo + count-in + recording), `.playback` while the player asked
+/// to hear something outside a round, `.ambient` otherwise (and for the automatic reveal playback, so the silent switch
+/// is respected).
+///
+/// Sounds switch: playback follows the player's Sound effects setting (tap your avatar) — off = every playback runs
+/// silently (same timing, the staff and mouths still move), turned back on mid-playback = heard from there.
 final class SingItBackAudio: NSObject, AVAudioPlayerDelegate {
     enum Session { case ambient, playback, round }
 
-    private(set) static var session: Session?
-
-    /// Sets the category for `mode` (only when it changes) and ALWAYS (re)activates the session: an interruption (a
+    /// Takes the category for `mode` (only when it changes) and ALWAYS (re)activates the session: an interruption (a
     /// call, Siri, another app) or `relax()` leaves it inactive with the same category, and a recorder started on an
     /// inactive session gets no input.
     static func setSession(_ mode: Session) {
-        let s = AVAudioSession.sharedInstance()
-        do {
-            if session != mode {
-                switch mode {
-                case .ambient:
-                    try s.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
-                case .playback:
-                    try s.setCategory(.playback, mode: .default, options: [.duckOthers])
-                case .round:
-                    try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
-                }
-                session = mode
-            }
-            try s.setActive(true)
-        } catch {
-            session = nil   // try the category again next time
-            NSLog("SingItBack audio session (\(mode)) failed: \(error)")
+        switch mode {
+        case .ambient: GameAudioSession.use(.ambient)
+        case .playback: GameAudioSession.use(.playback)
+        case .round: GameAudioSession.use(.record)
         }
     }
 
     /// Back to `.ambient` and let other apps' audio resume (call when nothing plays or records).
     static func relax() {
-        let s = AVAudioSession.sharedInstance()
-        if session != .ambient {
-            try? s.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
-            session = .ambient
+        GameAudioSession.relax()
+    }
+
+    /// The player's Sound effects switch.
+    static var soundOn: Bool { GameSound.effectsEnabled }
+
+    private var settingsObserver: NSObjectProtocol?
+
+    override init() {
+        super.init()
+        settingsObserver = NotificationCenter.default.addObserver(forName: GameSound.settingsDidChange, object: nil,
+                                                                  queue: .main) { [weak self] _ in
+            self?.player?.volume = Self.soundOn ? 1 : 0
         }
-        try? s.setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    deinit {
+        if let o = settingsObserver { NotificationCenter.default.removeObserver(o) }
     }
 
     // MARK: Microphone permission
@@ -94,6 +95,7 @@ final class SingItBackAudio: NSObject, AVAudioPlayerDelegate {
 
     private func start(_ p: AVAudioPlayer, done: (() -> Void)?) -> Bool {
         p.delegate = self
+        p.volume = Self.soundOn ? 1 : 0
         p.prepareToPlay()
         guard p.play() else { return false }
         player = p
@@ -229,6 +231,8 @@ final class SingItBackRecorder {
     }
 
     private let engine = AVAudioEngine()
+    /// The recorder's own engine (its configuration-change notes are the ones that matter, not another engine's).
+    var audioEngine: AVAudioEngine { engine }
     private let lock = NSLock()
     private var samples: [Float] = []
     private var firstHost: Double?

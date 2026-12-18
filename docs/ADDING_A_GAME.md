@@ -102,7 +102,7 @@ moves during the replay**, so physics games should re-run their deterministic si
 `animate` to get the exact trajectory `apply` computed. If you animate in `update(_:)`, multiply
 dt by `self.speed` (the Skip button speeds replays up).
 
-Useful: `localSeat`, `playerNames`, `color(for: seat)`, `haptic()`, `hostViewController` (present system UI such
+Useful: `localSeat`, `playerNames`, `color(for: seat)`, `haptic()`, `playSound(_:)` / `startMusic(_:)` (see Sound), `hostViewController` (present system UI such
 as a photo picker), `GameArt` (gradients, cached textures, text), `Theme` + `Theme.Dusk` (palette, fonts),
 `FlatArt` (sky, glow, stars, hills, trees, skyline, string lights, flat balls), `Motion` (springs, pops, eased
 counters, particle bursts) and `FlickTracker` (robust flick-to-throw input that survives Messages stealing touches).
@@ -110,6 +110,51 @@ counters, particle bursts) and `FlickTracker` (robust flick-to-throw input that 
 **Look and feel: follow `docs/DESIGN.md` ("Dusk & calm": flat, layered, sleek — no glossy 3D, no cartoon).**
 
 All art is drawn in code (CoreGraphics → `GameArt.texture`). No image files needed.
+
+## Sound (effects + music, all synthesized in code)
+
+Every stage gets sound for free from the core (Shared/UI/GameSound*.swift, GameMusic*.swift). No audio files: effects
+and music are synthesized at runtime, original. Every call is a silent no-op when the player turned it off (tap your
+own avatar → Music / Sound effects / Haptics, or the app's Settings), when audio is unavailable, or while a replay is
+fast-forwarded (Skip). Never block on audio, never check the settings yourself.
+
+```swift
+playSound(.correct)                                  // GameSoundEffect, balanced library levels
+playSound(.pop, volume: 0.7, pitch: 1.2)             // volume 0...2, pitch = rate multiplier, pan: -1...1
+playSound(.bonk, at: node.position)                  // panned a little toward a scene point
+startMusic(.quiz, tempo: 136, intensity: 0.3)        // GameMusicTrack; tempo nil = the track's own BPM
+setMusicIntensity(0.9)                               // 0 calm bed ... 1 every layer; smoothed (up ~0.5 s, down ~0.2 s)
+setMusicTempo(150)                                   // glides there
+stopMusic(fade: 0.8)
+```
+- **Effects** (`GameSoundEffect`): `tap`, `select`, `pop`, `whoosh`, `correct`, `wrong`, `tick`, `go`, `win`, `lose`,
+  `cardFlip`, `cardSlide`, `chipClink`, `splash`, `stir`, `bonk`, `sparkle`. Repeated `tap` / `pop` / `bonk` /
+  `chipClink` / `cardFlip` / swishes cycle through a few fixed pitch variants on their own; musical cues (`tick`,
+  `correct`, `win`...) always sound the same. Big cues (`win`, `lose`, `correct`, `wrong`, `go`) duck the music.
+- **Music** (`GameMusicTrack`): `quiz` (game-show energy, A minor ~132 BPM), `arcade` (bouncy chip-flavored, ~140),
+  `lounge` (smooth swung jazz chords, ~96, card games), `studio` (lo-fi chill, ~84), `party` (upbeat house, ~124).
+  Each is a few 4-bar sections with variations, fills and risers; `intensity` brings in layers in this order:
+  chords → bass → kick/percussion → claps/snare/stabs → arpeggio → lead hook → extra (16th hats, fills, crashes).
+  Typical quiz: `startMusic(.quiz, intensity: 0.35)` when a question appears, raise it as the clock runs
+  (`setMusicIntensity(0.35 + 0.65 * elapsed / limit)`), drop it on a correct answer (`setMusicIntensity(0.3)`).
+- **The host does the rest**: it fades your music when the screen goes away, when your turn is over (Send /
+  Waiting card) and on the result card, where it also plays `.win` / `.lose` for the local player (override
+  `playsResultSounds` → `false` if you play your own). Sounds during your friend's replay are welcome — the same
+  `animate` runs, so the same sounds play.
+- **Quick settings**: with the score bar, tapping your own avatar circle opens the row. With `hidesHUD`, the host
+  adds a small avatar button top-left; move it with `override var quickSettingsButton` (`.topTrailing`,
+  `.at(scenePoint)`) or return `.hidden` and call `showQuickSettings(below: myAvatarRectInScene)` from your own
+  header (Color Contest does).
+- Party games / UIKit screens: `GameSound.play(...)`, `GameSound.startMusic(..., owner: self)`,
+  `GameSound.stopMusic(owner: self)`; `QuickSettingsAvatarButton.mine()` is a drop-in "my avatar" button that opens
+  the quick settings (Spin the Bottle's top bar). Containers stop the music when a party screen is removed.
+- Games with their own audio engine (Beat Pads, Sing It Back) can keep it, but go through the shared session policy
+  `GameAudioSession` (`use(.ambient / .playback / .record)`, `relax()`) — never `AVAudioSession.setCategory` /
+  `setActive(false)` yourself, or you cut the core sounds — and follow the player's switch: `GameSound.effectsEnabled` off
+  = play silently (mute the output, keep the timing) and say so ("Sounds are off — tap your avatar to turn them on"),
+  `GameSound.settingsDidChange` tells you when it flips. Listening games get no background music.
+- Haptics: only `haptic(_:)` / `hapticNotify(_:)` / `hapticSelection()` (or `Haptics.*` in UIKit screens) — they respect
+  the Haptics switch. A prepared `UISelectionFeedbackGenerator` for fast ticks must check `Haptics.isEnabled` first.
 
 ## Run it
 

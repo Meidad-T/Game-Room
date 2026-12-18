@@ -323,6 +323,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
                 display.flashBulbs()
                 self.hapticNotify(.success)
             }
+            self.playResultSting(points: pts, perfect: perfect, timedOut: timedOut)
         }
         if let from = countFrom, from != shown {
             let dur = 0.5
@@ -383,6 +384,21 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         }
     }
 
+    /// A short sting on the revealed time (no music in TimeTap: players count seconds): perfect = sparkle + chime,
+    /// close (<= 0.10 s) = a bright chime, a time out / far off (> 0.50 s) = the soft "buh-buh", else a small blip.
+    private func playResultSting(points: Int, perfect: Bool, timedOut: Bool) {
+        if perfect {
+            playSound(.sparkle, volume: 1.2)
+            playSound(.correct, volume: 0.8)
+        } else if timedOut || points > 50 {
+            playSound(.wrong, volume: 0.75)
+        } else if points <= 10 {
+            playSound(.correct, volume: 0.8)
+        } else {
+            playSound(.select, volume: 0.9, pitch: 0.9)
+        }
+    }
+
     private func runIntro(_ st: IntroStage, _ s: R.State, id: Int) {
         guard introID == id, mode == .intro, liveStep == s.step, let display else { return }
         let round = R.roundFor(step: s.step), rm = reduceMotion, pace = self.pace
@@ -399,6 +415,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
                               reduceMotion: rm)
             display.flashBulbs()
             hapticNotify(.warning)
+            playSound(.whoosh, volume: 0.7)
             wait = 1.0
         case .tiebreaker:
             display.introBeat("TIEBREAKER", color: .white, line: Self.line("One more round decides it"), pace: pace,
@@ -408,6 +425,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         case .hidden:
             display.introHidden(pace: pace, reduceMotion: rm)
             haptic(.heavy)
+            playSound(.whoosh, volume: 0.6, pitch: 0.8)
             hold = 1.5
             wait = 0.15
         case .title:
@@ -421,6 +439,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
                              radius: display.size.width * 0.36, dotSize: 3, zPosition: 0)
             }
             haptic(.medium)
+            playSound(.pop, volume: 0.9)
             hold = 0.45
             wait = 0.5
         case .ready:
@@ -460,6 +479,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         countShown = n
         display?.setCount(n, pace: 1, reduceMotion: reduceMotion)
         haptic(.light)
+        playSound(.tick, volume: 1.1, pitch: n == 1 ? 1.12 : 1)
     }
 
     /// The 3 · 2 · 1 · GO beats, exactly `countStep` (1 s) apart from `countBase` (frame-accurate, no drift).
@@ -500,6 +520,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         lastRendered = Int.min
         display?.setWord("GO!", color: TimeTapArt.go, reduceMotion: reduceMotion)
         haptic(.medium)
+        playSound(.go, volume: 1.1)
         renderLiveFrame(s)
         updateHint()
     }
@@ -552,6 +573,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         if !timeout {
             button?.press()
             haptic(.heavy)
+            playSound(.tap, volume: 1.5, pitch: 0.8)
         } else {
             hapticNotify(.warning)
         }
@@ -567,6 +589,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         showInterrupted(s)
         updateHint()
         hapticNotify(.warning)
+        playSound(.wrong, volume: 0.7)
         let cap = R.capMs(s, round: R.roundFor(step: s.step))
         run(.wait(forDuration: 1.8)) { [weak self] in
             guard let self, self.mode == .interrupted, self.shownState?.step == s.step else { return }
@@ -638,7 +661,11 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         display.run(.sequence([
             .wait(forDuration: 0.15),
             Motion.count(from: 0, to: Double(shown), duration: dur) { [weak display] v in display?.digits.setHundredths(Int(v)) },
-            .run { [weak self] in self?.button?.press(); self?.haptic(.medium) },
+            .run { [weak self] in
+                self?.button?.press()
+                self?.haptic(.medium)
+                self?.playSound(.tap, volume: 1.3, pitch: 0.8)
+            },
         ])) { [weak self] in
             self?.showResult(after, step: step, animated: true) { [weak self] in
                 self?.run(.wait(forDuration: 0.7), completion: finish)
@@ -654,6 +681,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
         if !reduceMotion { banner.run(Motion.springScale(to: 1, duration: 0.45, damping: 0.55)) }
         display?.flashBulbs()
         hapticNotify(.warning)
+        playSound(.chipClink, volume: 0.8)
     }
 
     // MARK: Final table
@@ -795,6 +823,7 @@ final class TimeTapStage: GameStage<TimeTapRules> {
             introFast = true
             introClock.speed = 3
             hapticSelection()
+            playSound(.tap, volume: 0.6)
             updateHint()
         case .running:
             // The whole stage under the display is the button while the clock runs (a near miss still counts).

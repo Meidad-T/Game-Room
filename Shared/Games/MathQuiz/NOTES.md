@@ -63,8 +63,8 @@ Status: first version done (rules, generation, stage, art, tests, Lab demos). `i
 
 ## Stage (MathQuizStage + MathQuizArt)
 - Level picker (creator, match's first round, before the intro): glass card "CHOOSE THE LEVEL" / "For both of you,
-  every round", three big pills (Easy mint, Medium azure, Hard tangerine-red; name + 2 example questions: 55 + 45 ·
-  5 x 6 / 7 x 8 · 81 ÷ 9 / 12 x 7 x 3 · 17 x 4 − 31). The chosen pill is solid with a darker lift + white check, the
+  every round", three big pills (Easy mint, Medium azure, Hard tangerine-red; just the name, 23-26 pt — no example
+  questions since the sound pass). The chosen pill is solid with a darker lift + white check, the
   others tinted 20% with an empty ring; tap = select (spring + selection haptic), white "Start" button -> normal intro.
   Default = the creator's last pick (`mathQuiz.level`), Medium at first. Leaving before the first question = nothing
   committed (the picker shows again next time). Fits SE in iMessage (pills 54-70 pt by height).
@@ -114,3 +114,13 @@ Status: first version done (rules, generation, stage, art, tests, Lab demos). `i
 - "Watch replay" of the friend's round question by question (their taps in real time) — the recap card shows their
   questions and times instead.
 - Sound (a pop per token, a ding / buzz) would add a lot; the app has no audio layer yet.
+
+## Sound (feature/sound)
+- Music: the core "quiz" track. A calm bed (0.2) comes in with the ROUND title, 0.3 on READY?, then every question
+  restarts the build at 140 BPM / 0.38: while the clock runs it climbs to every layer in ~8 s and to 162 BPM over the 20 s
+  (pushed 4x a second, `updateSound`); a right answer drops it to 0.3, time's up to 0.25; it fades out when the round is
+  submitted (the host fades it on the Send card anyway).
+- Effects: picker select (pitch per level) / Start tap, intro whoosh, 3-2-1 ticks + GO chime, a soft pop per question
+  token (rising), correct (panned to the tile) / wrong ("buh-buh"), tick-tock every half second in the last 5 s (louder
+  as it runs out), round card: a tick per row, then the round-end fanfare (`.win`, 0.75) on my own round — a friend's
+  recap and the match's last round (the result card plays win / lose) get a sparkle.

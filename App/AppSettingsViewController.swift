@@ -1,7 +1,7 @@
 import UIKit
 
-/// Settings sheet: Look (Dusk / Daylight, picked from two little previews), Haptics, Live bubbles, About.
-/// The look and haptics live in `SharedDefaults`, so Game Room in Messages follows them.
+/// Settings sheet: Look (Dusk / Daylight, picked from two little previews), Music / Sound effects / Haptics, Live
+/// bubbles, About. The look and the sound / haptics switches live in `SharedDefaults`, so Game Room in Messages follows them.
 /// Rebuilds itself when the look changes (it's the one place you change it from here).
 final class AppSettingsViewController: UIViewController {
     private let scroll = UIScrollView()
@@ -107,9 +107,26 @@ final class AppSettingsViewController: UIViewController {
         hapticsSwitch.onTintColor = Theme.pick(Theme.Dusk.mint.shade(-0.1), UIColor(hex: 0x34C759))
         hapticsSwitch.addTarget(self, action: #selector(hapticsChanged(_:)), for: .valueChanged)
         hapticsSwitch.accessibilityLabel = "Haptics"
-        let feel = card(rows: [row(symbol: "hand.tap.fill", tint: Theme.pick(Theme.Dusk.coral, Theme.Day.coral),
-                                   title: "Haptics", detail: "Taps, throws and wins you can feel", accessory: hapticsSwitch)])
-        add(feel, gap: 28, to: s)
+        let musicSwitch = UISwitch()
+        musicSwitch.isOn = GameSound.musicEnabled
+        musicSwitch.onTintColor = hapticsSwitch.onTintColor
+        musicSwitch.addTarget(self, action: #selector(musicChanged(_:)), for: .valueChanged)
+        musicSwitch.accessibilityLabel = "Music"
+        let effectsSwitch = UISwitch()
+        effectsSwitch.isOn = GameSound.effectsEnabled
+        effectsSwitch.onTintColor = hapticsSwitch.onTintColor
+        effectsSwitch.addTarget(self, action: #selector(effectsChanged(_:)), for: .valueChanged)
+        effectsSwitch.accessibilityLabel = "Sound effects"
+        let feel = card(rows: [
+            row(symbol: "music.note", tint: Theme.pick(Theme.Dusk.gold, Theme.Day.gold),
+                title: "Music", detail: "Background music while you play", accessory: musicSwitch),
+            row(symbol: "speaker.wave.2.fill", tint: Theme.pick(Theme.Dusk.mint, Theme.Day.mint),
+                title: "Sound effects", detail: "Pops, ticks, swishes and fanfares", accessory: effectsSwitch),
+            row(symbol: "hand.tap.fill", tint: Theme.pick(Theme.Dusk.coral, Theme.Day.coral),
+                title: "Haptics", detail: "Taps, throws and wins you can feel", accessory: hapticsSwitch),
+        ])
+        add(feel, gap: 10, to: s)
+        add(note("In a game, tap your own picture to switch these quickly."), gap: 28, to: s)
 
         // Messages
         add(AppUI.eyebrow("Messages"), gap: 10, to: s)
@@ -249,6 +266,17 @@ final class AppSettingsViewController: UIViewController {
     @objc private func hapticsChanged(_ s: UISwitch) {
         Haptics.isEnabled = s.isOn
         Haptics.impact(.light)
+    }
+
+    @objc private func musicChanged(_ s: UISwitch) {
+        GameSound.musicEnabled = s.isOn
+        Haptics.impact(.light)
+    }
+
+    @objc private func effectsChanged(_ s: UISwitch) {
+        GameSound.effectsEnabled = s.isOn
+        Haptics.impact(.light)
+        if s.isOn { GameSound.play(.select) }
     }
 
     @objc private func liveBubblesChanged(_ s: UISwitch) {
