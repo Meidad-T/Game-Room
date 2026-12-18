@@ -7,18 +7,22 @@ import UIKit
 /// confetti, the time flies into the total) and the next question slides in; wrong = red flash, gentle shake, "+2 s",
 /// that tile stays dimmed and the player keeps trying. No right answer by 20 s = time's up (20 s + penalties).
 ///
+/// The match creator first picks the level (Easy / Medium / Hard pills with two example questions each; default = the
+/// last choice, Medium at first): it is sent with the first round and sets every round for both players.
+///
 /// Flow of a round (local player): automatic intro ("ROUND 1" + rules -> READY? -> 3 · 2 · 1 in real seconds -> GO!;
 /// taps speed up the part before the countdown) -> 5 questions -> `submit` (all taps of the round) -> `animate` shows the
 /// round summary card. The round is committed when its first question starts: taps are saved locally after every tap
 /// (`MathQuizRoundStore`); reopening an interrupted round submits what was played (the rest = 20 s each).
 /// A friend's (or bot's) round plays as a short recap card (<= 2.5 s), then my round's intro.
 ///
-/// DEBUG Lab flags: `-mathQuizDemo intro|question|answers|correct|wrong|summary|reveal|final`, `-mathQuizFreeze YES`.
+/// DEBUG Lab flags: `-mathQuizDemo picker|pick|intro|question|answers|correct|wrong|summary|reveal|final`, `-mathQuizFreeze YES`,
+/// `-mathQuizLevel 0|1|2` (the creator's level in demos / the picker's default).
 final class MathQuizStage: GameStage<MathQuizRules> {
     typealias R = MathQuizRules
     typealias Role = MathQuizArt.Role
 
-    private enum Mode { case idle, intro, building, answering, feedback, done, interrupted, card, final }
+    private enum Mode { case idle, picker, intro, building, answering, feedback, done, interrupted, card, final }
     private enum Dot { case pending, current, clean, penalty }
     private var mode: Mode = .idle
 
@@ -60,6 +64,8 @@ final class MathQuizStage: GameStage<MathQuizRules> {
     // MARK: Live round
 
     private var liveStep: Int?
+    /// Level of the live round: the creator's pick on the match's first round, the match's level afterwards.
+    private var liveLevel = R.defaultLevel
     private var qs: [R.Question] = []
     private var qIndex = 0
     /// Taps per question, flat [option, ms, ...] — exactly the Move's format.
@@ -77,6 +83,12 @@ final class MathQuizStage: GameStage<MathQuizRules> {
     private var clockFrozen = false
     /// The round card being animated by `animate` (its completion is still due).
     private var pendingCard: (R.State, Seat, Int)?
+    /// Level picker (creator's first round): the pills' and the Start button's hit rects (scene coordinates).
+    private var pickerHits: [(rect: CGRect, level: Int)] = []
+    private var pickerStart: CGRect = .zero
+    private var pickerPills: [Int: SKNode] = [:]
+    private var pickerPillSize = CGSize(width: 260, height: 62)
+    private let headerBadge = SKNode()
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
     #if DEBUG
     private var demoNoStore = false
@@ -104,6 +116,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
             l.verticalAlignmentMode = .center
             header.addChild(l)
         }
+        header.addChild(headerBadge)
         clockCaption.horizontalAlignmentMode = .left
         clockLabel.horizontalAlignmentMode = .left
         totalCaption.horizontalAlignmentMode = .right
@@ -183,6 +196,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         guard let s = shownState else { return }
         switch mode {
         case .final: showFinal(s, animated: false)
+        case .picker: showPicker(s, animated: false)
         case .intro: startIntro(s)                       // nothing committed yet: replay the intro
         case .building: startQuestion(qIndex)           // the clock hasn't started: rebuild this question
         case .answering: renderLiveStatic()
@@ -240,8 +254,9 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         let d: CGFloat = a.width < 360 ? 20 : 22, g: CGFloat = 7
         for (i, n) in dotNodes.enumerated() {
             n.size = CGSize(width: d, height: d)
-            n.position = CGPoint(x: a.midX + (CGFloat(i) - 2) * (d + g), y: headerY - 1)
+            n.position = CGPoint(x: a.midX + (CGFloat(i) - 2) * (d + g), y: headerY - 3)
         }
+        headerBadge.position = CGPoint(x: a.midX, y: headerY + 18)
         renderDots()
         clockKey = ""
     }
@@ -298,7 +313,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
     override func show(_ state: R.State) {
         if state.result != nil { showFinal(state, animated: false); return }
         if let live = liveStep, live == state.step,
-           [.intro, .building, .answering, .feedback, .done, .interrupted].contains(mode) { return }
+           [.picker, .intro, .building, .answering, .feedback, .done, .interrupted].contains(mode) { return }
         cancelIntro()
         showResting(state)
         if isInputEnabled { enterReady() }
@@ -321,7 +336,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
 
     override func inputEnabledChanged() {
         if isInputEnabled { enterReady(); updateHint(); return }
-        if mode == .intro, let s = shownState {
+        if mode == .intro || mode == .picker, let s = shownState {
             // Nothing is committed before the first question: leaving during the intro just returns to the resting screen.
             cancelIntro()
             showResting(s)
@@ -332,15 +347,18 @@ final class MathQuizStage: GameStage<MathQuizRules> {
     private func enterReady() {
         guard let s = shownState, s.result == nil, isInputEnabled, mode == .idle || mode == .card else { return }
         if liveStep != s.step, let stored = MathQuizRoundStore.load(Self.key(s, s.step)) {
-            interrupt(s, stored)
+            interrupt(s, stored.taps, level: stored.level)
             return
         }
+        if s.step == 0 { showPicker(s, animated: true); return }
+        liveLevel = s.level
         startIntro(s)
     }
 
     private func updateHint() {
         let text: String?
         switch mode {
+        case .picker: text = nil
         case .intro: text = counting ? nil : (introFast ? nil : "Tap to speed up")
         case .building, .answering, .feedback: text = "Tap the right answer  ·  wrong = +2 s"
         default: text = nil
@@ -407,6 +425,179 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         }
     }
 
+    // MARK: Level picker (the creator's first round only)
+
+    private static let levelKey = "mathQuiz.level"
+
+    /// The creator's last pick (default Medium). DEBUG: `-mathQuizLevel 0|1|2` forces it (Lab demos).
+    private static var savedLevel: Int {
+        #if DEBUG
+        if let forced = UserDefaults.standard.object(forKey: "mathQuizLevel") as? Int { return R.clampLevel(forced) }
+        if let forced = UserDefaults.standard.string(forKey: "mathQuizLevel"), let v = Int(forced) { return R.clampLevel(v) }
+        #endif
+        guard let v = UserDefaults.standard.object(forKey: levelKey) as? Int else { return R.defaultLevel }
+        return R.clampLevel(v)
+    }
+
+    /// "CHOOSE THE LEVEL": three big pills (name + two example questions) and Start. Nothing is committed here.
+    private func showPicker(_ s: R.State, animated: Bool) {
+        if mode != .picker { liveLevel = Self.savedLevel }
+        cancelIntro()
+        clearPlay()
+        mode = .picker
+        liveStep = s.step
+        header.removeAllActions()
+        header.alpha = 0
+        updateHint()
+        let a = playArea
+        let cw = min(a.width - 28, 360)
+        let region = cardTop - cardBottom
+        let ph = min(70, max(54, (region - 176) / 3 - 10)), gap: CGFloat = ph < 62 ? 8 : 10
+        let ch = 78 + ph * 3 + gap * 2 + 20 + 50 + 20
+        addCardBackground(width: cw, height: ch)
+        let top = ch / 2
+        _ = cardLabel(MathQuizArt.text("CHOOSE THE LEVEL", 13, .heavy, color: MathQuizArt.amber, kern: 2, rounded: false),
+                      x: 0, y: top - 28)
+        _ = cardLabel(MathQuizArt.text("For both of you, every round", 14, .semibold, color: Theme.P.textDim, rounded: false),
+                      x: 0, y: top - 52)
+        pickerHits = []
+        pickerPills = [:]
+        let pw = cw - 32
+        pickerPillSize = CGSize(width: pw, height: ph)
+        for level in 0..<R.Level.allCases.count {
+            let y = top - 78 - ph / 2 - CGFloat(level) * (ph + gap)
+            let pill = SKNode()
+            pill.position = CGPoint(x: 0, y: y)
+            pill.zPosition = 2
+            cardNode.addChild(pill)
+            pickerPills[level] = pill
+            let c = cardNode.position
+            pickerHits.append((CGRect(x: c.x - pw / 2, y: c.y + y - ph / 2 - gap / 2, width: pw, height: ph + gap), level))
+            renderPill(level, size: pickerPillSize)
+            if animated, !reduceMotion {
+                pill.alpha = 0
+                pill.position = CGPoint(x: 0, y: y - 14)
+                pill.run(.sequence([.wait(forDuration: 0.12 + 0.07 * Double(level)),
+                                    .group([.fadeIn(withDuration: 0.2), Motion.springMove(to: CGPoint(x: 0, y: y), duration: 0.45, damping: 0.7)])]))
+            }
+        }
+        // Start (primary button).
+        let by = -ch / 2 + 20 + 25
+        let bs = CGSize(width: pw, height: 50)
+        let button = SKSpriteNode(texture: MathQuizArt.roundedRect(bs, radius: 25), size: bs)
+        button.color = Theme.P.primary
+        button.colorBlendFactor = 1
+        button.position = CGPoint(x: 0, y: by)
+        button.zPosition = 2
+        button.name = "start"
+        cardNode.addChild(button)
+        let bl = MathQuizArt.label(MathQuizArt.text("Start", 18, .bold, color: Theme.P.onPrimary, rounded: false))
+        bl.zPosition = 1
+        button.addChild(bl)
+        let c = cardNode.position
+        pickerStart = CGRect(x: c.x - bs.width / 2, y: c.y + by - bs.height / 2 - 6, width: bs.width, height: bs.height + 12)
+        guard animated, !reduceMotion else { return }
+        cardNode.alpha = 0
+        cardNode.setScale(0.96)
+        cardNode.run(.group([.fadeIn(withDuration: 0.25), Motion.springScale(to: 1, duration: 0.5, damping: 0.75)]))
+    }
+
+    /// One level pill: name + two example questions; the chosen one is solid with a check, the others tinted.
+    private func renderPill(_ level: Int, size: CGSize) {
+        guard let pill = pickerPills[level] else { return }
+        pill.removeAllChildren()
+        let on = level == liveLevel, c = MathQuizArt.levelColor(level)
+        let tex = MathQuizArt.roundedRect(size, radius: min(22, size.height * 0.36))
+        if on {
+            let shade = SKSpriteNode(texture: tex, size: size)
+            shade.color = c.shade(-0.4)
+            shade.colorBlendFactor = 1
+            shade.position = CGPoint(x: 0, y: -4)
+            pill.addChild(shade)
+        }
+        let plate = SKSpriteNode(texture: tex, size: size)
+        plate.color = c
+        plate.colorBlendFactor = 1
+        plate.alpha = on ? 1 : (Theme.isDay ? 0.16 : 0.2)
+        plate.zPosition = 1
+        pill.addChild(plate)
+        let left = -size.width / 2 + 18
+        let nameColor: UIColor = on ? .white : (Theme.isDay ? c.shade(-0.25) : c)
+        let n = MathQuizArt.label(MathQuizArt.text(R.levelName(level), 22, .heavy, color: nameColor), align: .left)
+        n.position = CGPoint(x: left, y: size.height * 0.17)
+        n.zPosition = 2
+        pill.addChild(n)
+        let ex = MathQuizArt.levelExamples[level].joined(separator: "   ·   ")
+        let e = MathQuizArt.label(MathQuizArt.text(ex, 15, .bold, color: on ? UIColor(white: 1, alpha: 0.9) : Theme.P.textDim), align: .left)
+        e.position = CGPoint(x: left, y: -size.height * 0.2)
+        e.zPosition = 2
+        pill.addChild(e)
+        // Check (chosen) / empty ring.
+        let d: CGFloat = 24
+        let ring = SKSpriteNode(texture: MathQuizArt.circle(d, ring: on ? 0 : 2), size: CGSize(width: d, height: d))
+        ring.color = on ? .white : c.withAlphaComponent(0.55)
+        ring.colorBlendFactor = 1
+        ring.position = CGPoint(x: size.width / 2 - 18 - d / 2, y: 0)
+        ring.zPosition = 2
+        pill.addChild(ring)
+        if on {
+            let check = SKShapeNode(path: {
+                let p = CGMutablePath()
+                p.move(to: CGPoint(x: -5.5, y: 0.5))
+                p.addLine(to: CGPoint(x: -1.5, y: -4))
+                p.addLine(to: CGPoint(x: 6, y: 4.5))
+                return p
+            }())
+            check.strokeColor = c
+            check.lineWidth = 2.6
+            check.lineCap = .round
+            check.lineJoin = .round
+            check.position = ring.position
+            check.zPosition = 3
+            pill.addChild(check)
+        }
+    }
+
+    private func selectLevel(_ level: Int) {
+        guard mode == .picker, level != liveLevel, R.Level(rawValue: level) != nil else { return }
+        let before = liveLevel
+        liveLevel = level
+        UserDefaults.standard.set(level, forKey: Self.levelKey)
+        hapticSelection()
+        for l in [before, level] { renderPill(l, size: pickerPillSize) }
+        if let pill = pickerPills[level], !reduceMotion {
+            pill.removeAllActions()
+            pill.setScale(0.94)
+            pill.run(Motion.springScale(to: 1, duration: 0.45, damping: 0.5))
+        }
+    }
+
+    /// Start: the picked level goes with this (first) round; the normal intro follows.
+    private func startFromPicker() {
+        guard mode == .picker, let s = shownState, s.step == 0 else { return }
+        haptic(.medium)
+        if let b = cardNode.childNode(withName: "start"), !reduceMotion {
+            b.run(.sequence([.scale(to: 0.95, duration: 0.06), .scale(to: 1, duration: 0.1)]))
+        }
+        mode = .idle
+        cardNode.removeAllActions()
+        cardNode.run(.sequence([.group([.fadeOut(withDuration: 0.22), .scale(to: 0.97, duration: 0.22)]),
+                                .run { [weak self] in self?.cardNode.removeAllChildren() },
+                                .fadeIn(withDuration: 0), .scale(to: 1, duration: 0)]))
+        startIntro(s)
+    }
+
+    /// A centered card title followed by the level pill ("ROUND 1 · YOU  [HARD]").
+    private func titleWithBadge(_ attr: NSAttributedString, level: Int, y: CGFloat) {
+        let b = MathQuizArt.levelBadge(level, height: 18)
+        let tw = ceil(attr.size().width), gap: CGFloat = 8
+        let x0 = -(tw + gap + b.width) / 2
+        _ = cardLabel(attr, x: x0, y: y, align: .left)
+        b.node.position = CGPoint(x: x0 + tw + gap + b.width / 2, y: y)
+        b.node.zPosition = 2
+        cardNode.addChild(b.node)
+    }
+
     // MARK: Intro
 
     private func cancelIntro() {
@@ -433,12 +624,15 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         renderDots()
         setClock(0, color: Theme.P.textFaint)
         setTotal(0)
+        headerBadge.removeAllChildren()
+        headerBadge.addChild(MathQuizArt.levelBadge(liveLevel, height: 15).node)
     }
 
     private func startIntro(_ s: R.State) {
         cancelIntro()
         mode = .intro
         liveStep = s.step
+        if s.step > 0 { liveLevel = s.level }    // the first round keeps the creator's pick
         let id = introID, round = R.roundFor(step: s.step)
         prepareRound()
         updateHint()
@@ -457,7 +651,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
 
     private func introTitle(_ s: R.State, round: Int, id: Int) {
         guard introID == id, mode == .intro else { return }
-        var lines = [round == 0 ? "5 QUESTIONS · FASTEST WINS" : "HARDER NUMBERS · 5 QUESTIONS", "Wrong answer = +2 s"]
+        var lines = [round == 0 ? "5 QUESTIONS · FASTEST WINS" : "BIGGER NUMBERS · 5 QUESTIONS", "Wrong answer = +2 s"]
         var colors = [Theme.P.textDim, MathQuizArt.wrong]
         let other = 1 - R.seatFor(step: s.step)
         if let t = R.roundTotal(s, seat: other, round: round) {
@@ -467,7 +661,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
             lines.append("Your total so far: \(R.format(R.total(s, seat: R.seatFor(step: s.step)))) s")
             colors.append(Theme.P.text)
         }
-        introWord("ROUND \(round + 1)", color: MathQuizArt.amber, sub: lines, subColors: colors)
+        introWord("ROUND \(round + 1)", color: MathQuizArt.amber, sub: lines, subColors: colors, badge: liveLevel)
         haptic(.medium)
         #if DEBUG
         if demoHoldTitle { return }
@@ -498,7 +692,8 @@ final class MathQuizStage: GameStage<MathQuizRules> {
     }
 
     /// A big bubbly word in the question zone (pops in), with optional lines under it.
-    private func introWord(_ text: String, color: UIColor, big: Bool = false, sub: [String] = [], subColors: [UIColor] = []) {
+    private func introWord(_ text: String, color: UIColor, big: Bool = false, sub: [String] = [], subColors: [UIColor] = [],
+                           badge: Int? = nil) {
         overlay.removeAllChildren()
         let size = floor(big ? min(maxToken * 1.3, 124) : min(maxToken * 0.78, 66))
         let w = MathQuizArt.token(text, size: size)
@@ -507,6 +702,18 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         w.position = CGPoint(x: 0, y: lift)
         overlay.addChild(w)
         pop(w, burst: big)
+        if let badge {
+            // The level as a little pill above the title ("HARD").
+            let b = MathQuizArt.levelBadge(badge, height: 22).node
+            b.position = CGPoint(x: 0, y: lift + size * 0.5 + 22)
+            overlay.addChild(b)
+            if !reduceMotion {
+                b.alpha = 0
+                b.setScale(0.6)
+                b.run(.sequence([.wait(forDuration: 0.12), .group([.fadeIn(withDuration: 0.15),
+                                                                    Motion.springScale(to: 1, duration: 0.45, damping: 0.55)])]))
+            }
+        }
         if !sub.isEmpty { addSubLines(sub, colors: subColors, from: lift - size * 0.62 - 16) }
     }
 
@@ -520,7 +727,8 @@ final class MathQuizStage: GameStage<MathQuizRules> {
     /// The first question starts: the round is committed from here (saved locally after every tap).
     private func beginRound(_ s: R.State) {
         liveStep = s.step
-        qs = R.questions(seed: s.seed, seat: R.seatFor(step: s.step), round: R.roundFor(step: s.step))
+        if s.step > 0 { liveLevel = s.level }
+        qs = R.questions(seed: s.seed, seat: R.seatFor(step: s.step), round: R.roundFor(step: s.step), level: liveLevel)
         taps = Array(repeating: [], count: R.questionsPerRound)
         roundMs = 0
         persist()
@@ -707,6 +915,9 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         guard isInputEnabled, let t = touches.first else { return }
         let p = t.location(in: self)
         switch mode {
+        case .picker:
+            if pickerStart.contains(p) { startFromPicker(); return }
+            if let hit = pickerHits.first(where: { $0.rect.contains(p) }) { selectLevel(hit.level) }
         case .intro:
             // Speeds up the part before the countdown (3 · 2 · 1 always runs in real seconds).
             guard !counting, !introFast else { return }
@@ -868,7 +1079,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         let out = SKAction.fadeOut(withDuration: 0.25)
         questionNode.run(out)
         tilesNode.run(out)
-        submit(R.Move(r: step, t: taps))
+        submit(R.Move(r: step, t: taps, d: step == 0 ? liveLevel : nil))
     }
 
     // MARK: Effects
@@ -1016,9 +1227,9 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         let top = ch / 2, left = -cw / 2, right = cw / 2
         let text = Theme.P.text, dim = Theme.P.textDim
         let who = seat == localSeat ? "YOU" : name(seat).uppercased()
-        _ = cardLabel(MathQuizArt.text("ROUND \(round + 1)  ·  \(who)", 12, .bold, color: color(for: seat), kern: 1.6, rounded: false),
-                      x: 0, y: top - 28)
-        let questions = R.questions(seed: s.seed, seat: seat, round: round)
+        titleWithBadge(MathQuizArt.text("ROUND \(round + 1)  ·  \(who)", 12, .bold, color: color(for: seat), kern: 1.6, rounded: false),
+                       level: s.level, y: top - 28)
+        let questions = R.questions(seed: s.seed, seat: seat, round: round, level: s.level)
         var rows: [SKNode] = []
         for i in 0..<R.questionsPerRound {
             let row = SKNode()
@@ -1103,17 +1314,19 @@ final class MathQuizStage: GameStage<MathQuizRules> {
     // MARK: Interrupted round
 
     private var interruptedTaps: [[Int]] = []
+    private var interruptedLevel: Int?
 
-    private func interrupt(_ s: R.State, _ stored: [[Int]]) {
+    private func interrupt(_ s: R.State, _ stored: [[Int]], level: Int?) {
         cancelIntro()
         clearPlay()
         mode = .interrupted
         liveStep = s.step
         interruptedTaps = stored
+        interruptedLevel = level
         showInterruptedCard()
         updateHint()
         hapticNotify(.warning)
-        let move = Self.interruptedMove(s, stored)
+        let move = Self.interruptedMove(s, stored, level: level)
         run(.sequence([.wait(forDuration: 2.2), .run { [weak self] in
             guard let self, self.mode == .interrupted, self.shownState?.step == s.step else { return }
             self.submit(move)
@@ -1126,8 +1339,9 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         addCardBackground(width: cw, height: ch)
         var answered = 0
         if let s = shownState {
-            let m = Self.interruptedMove(s, interruptedTaps)
-            let qs = R.questions(seed: s.seed, seat: R.seatFor(step: s.step), round: R.roundFor(step: s.step))
+            let m = Self.interruptedMove(s, interruptedTaps, level: interruptedLevel)
+            let qs = R.questions(seed: s.seed, seat: R.seatFor(step: s.step), round: R.roundFor(step: s.step),
+                                 level: R.level(for: m, in: s))
             answered = m.t.indices.filter { R.score(m.t[$0], correct: qs[$0].correct).solved }.count
         }
         let w = MathQuizArt.token("ROUND INTERRUPTED", size: min(30, (cw - 40) / 9.6))
@@ -1140,14 +1354,17 @@ final class MathQuizStage: GameStage<MathQuizRules> {
                                        color: Theme.P.textDim, rounded: false), x: 0, y: -32)
     }
 
-    /// The stored taps as a valid Move (a damaged question becomes "time's up"; never an invalid move).
-    static func interruptedMove(_ s: R.State, _ stored: [[Int]]) -> R.Move {
+    /// The stored taps as a valid Move (a damaged question becomes "time's up"; never an invalid move). On the match's
+    /// first round it carries the level that round was played at (stored with the taps; Medium if missing).
+    static func interruptedMove(_ s: R.State, _ stored: [[Int]], level: Int? = nil) -> R.Move {
         let seat = R.seatFor(step: s.step)
-        let qs = R.questions(seed: s.seed, seat: seat, round: R.roundFor(step: s.step))
+        let d: Int? = s.step == 0 ? R.clampLevel(level ?? R.defaultLevel) : nil
+        let qs = R.questions(seed: s.seed, seat: seat, round: R.roundFor(step: s.step), level: d ?? s.level)
         var t = (0..<R.questionsPerRound).map { i in stored.indices.contains(i) ? stored[i] : [] }
         for i in t.indices where R.check(t[i], correct: qs[i].correct) != nil { t[i] = [] }
-        let m = R.Move(r: s.step, t: t)
-        return R.validate(m, by: seat, in: s) == .ok ? m : R.Move(r: s.step, t: Array(repeating: [], count: R.questionsPerRound))
+        let m = R.Move(r: s.step, t: t, d: d)
+        return R.validate(m, by: seat, in: s) == .ok ? m
+            : R.Move(r: s.step, t: Array(repeating: [], count: R.questionsPerRound), d: d)
     }
 
     // MARK: Final table
@@ -1170,7 +1387,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         let totals = [R.total(s, seat: 0), R.total(s, seat: 1)]
         let winner: Seat? = totals[0] == totals[1] ? nil : (totals[0] < totals[1] ? 0 : 1)
         let cols: [CGFloat] = [cw * 0.06, cw * 0.33]
-        _ = cardLabel(MathQuizArt.text("GAME OVER", 13, .heavy, color: MathQuizArt.amber, kern: 2, rounded: false), x: 0, y: top - 26)
+        titleWithBadge(MathQuizArt.text("GAME OVER", 13, .heavy, color: MathQuizArt.amber, kern: 2, rounded: false), level: s.level, y: top - 26)
         let rowY = { (i: Int) -> CGFloat in top - 48 - rh * (CGFloat(i) + 0.5) }
         if let w = winner {
             let hl = SKSpriteNode(texture: MathQuizArt.roundedRect(CGSize(width: cw * 0.26, height: rh * 4 - 6), radius: 16))
@@ -1229,13 +1446,20 @@ final class MathQuizStage: GameStage<MathQuizRules> {
         #if DEBUG
         if demoNoStore { return }
         #endif
-        MathQuizRoundStore.save(Self.key(s, step), taps)
+        MathQuizRoundStore.save(Self.key(s, step), taps, level: liveLevel)
     }
 
     // MARK: DEBUG demos (Lab screenshots)
 
     #if DEBUG
     private var demoDone = false
+
+    /// A tap at a scene point through the same hit tests as `touchesBegan` (picker only).
+    private func demoTap(_ p: CGPoint) {
+        guard mode == .picker else { return }
+        if pickerStart.contains(p) { startFromPicker(); return }
+        if let hit = pickerHits.first(where: { $0.rect.contains(p) }) { selectLevel(hit.level) }
+    }
 
     private func runDemoIfNeeded() {
         guard !demoDone, let demo = UserDefaults.standard.string(forKey: "mathQuizDemo") else { return }
@@ -1249,7 +1473,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
                 var s = s
                 while s.step < step, s.result == nil {
                     let seat = R.seatFor(step: s.step)
-                    s = R.apply(R.botMove(for: seat, in: s, rng: &rng), by: seat, to: s)
+                    s = R.apply(R.botMove(for: seat, in: s, rng: &rng, level: Self.savedLevel), by: seat, to: s)
                 }
                 return s
             }
@@ -1259,7 +1483,18 @@ final class MathQuizStage: GameStage<MathQuizRules> {
                 self.run(.wait(forDuration: t)) { [weak self] in self?.isPaused = true }
             }
             self.demoNoStore = true
+            if s0.step == 0 { self.liveLevel = Self.savedLevel }
             switch demo {
+            case "picker", "pick":
+                guard s0.step == 0 else { break }
+                self.showPicker(s0, animated: true)
+                guard demo == "pick" else { break }
+                // Drives the real taps: pick Hard, then Start (the intro holds its title with -mathQuizFreeze YES).
+                self.demoHoldTitle = freeze
+                let pick = self.pickerHits.first { $0.level == 2 }?.rect, start = self.pickerStart
+                self.run(.sequence([.wait(forDuration: 0.9), .run { [weak self] in
+                    if let r = pick { self?.demoTap(CGPoint(x: r.midX, y: r.midY)) }
+                }, .wait(forDuration: 0.8), .run { [weak self] in self?.demoTap(CGPoint(x: start.midX, y: start.midY)) }]))
             case "intro":
                 self.demoHoldTitle = freeze
                 self.shownState = s0
@@ -1292,11 +1527,12 @@ final class MathQuizStage: GameStage<MathQuizRules> {
                 }
                 self.beginRound(s0)
             case "summary":
-                let qs = R.questions(seed: s0.seed, seat: R.seatFor(step: s0.step), round: 0)
+                let d: Int? = s0.step == 0 ? self.liveLevel : nil
+                let qs = R.questions(seed: s0.seed, seat: R.seatFor(step: s0.step), round: 0, level: d ?? s0.level)
                 let w = { (i: Int) in (qs[i].correct + 1) % R.optionCount }
                 let t = [[qs[0].correct, 1840], [w(1), 1210, qs[1].correct, 3120], [qs[2].correct, 2210],
                          [qs[3].correct, 1490], [qs[4].correct, 2675]]
-                let s = R.apply(R.Move(r: s0.step, t: t), by: R.seatFor(step: s0.step), to: s0)
+                let s = R.apply(R.Move(r: s0.step, t: t, d: d), by: R.seatFor(step: s0.step), to: s0)
                 self.cancelIntro()
                 self.clearPlay()
                 self.shownState = s
@@ -1306,7 +1542,7 @@ final class MathQuizStage: GameStage<MathQuizRules> {
             case "reveal":
                 let friend = 1 - me
                 let before = advance(s0, to: friend)
-                let move = R.botMove(for: friend, in: before, rng: &rng)
+                let move = R.botMove(for: friend, in: before, rng: &rng, level: Self.savedLevel)
                 let after = R.apply(move, by: friend, to: before)
                 self.shownState = after
                 self.animate(move, by: friend, from: before, to: after, isReplay: true) { [weak self] in
@@ -1404,17 +1640,18 @@ final class MathQuizTile: SKNode {
 enum MathQuizRoundStore {
     private static let key = "mathQuiz.liveRounds"
 
-    static func load(_ id: String) -> [[Int]]? {
+    /// The saved taps + the level the round was played at (it matters on the match's first round: the creator's pick).
+    static func load(_ id: String) -> (taps: [[Int]], level: Int?)? {
         guard let all = UserDefaults.standard.dictionary(forKey: key), let e = all[id] as? [String: Any],
               let t = e["t"] as? [[Int]] else { return nil }
-        return t
+        return (t, e["d"] as? Int)
     }
 
-    static func save(_ id: String, _ taps: [[Int]]) {
+    static func save(_ id: String, _ taps: [[Int]], level: Int) {
         var all = UserDefaults.standard.dictionary(forKey: key) ?? [:]
         let now = Date().timeIntervalSince1970
         all = all.filter { (($0.value as? [String: Any])?["at"] as? Double ?? 0) > now - 7 * 86_400 }
-        all[id] = ["t": taps, "at": now] as [String: Any]
+        all[id] = ["t": taps, "at": now, "d": level] as [String: Any]
         UserDefaults.standard.set(all, forKey: key)
     }
 

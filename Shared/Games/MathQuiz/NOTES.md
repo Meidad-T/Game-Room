@@ -2,38 +2,58 @@
 
 Status: first version done (rules, generation, stage, art, tests, Lab demos). `id` "math-quiz", category `.new`
 (sortKey 5), `revealsScoresInBubble: true` (the time to beat is part of the fun), `supportsDaylight`, accent hot pink
-0xFF4F9A, rulesVersion 1.
+0xFF4F9A, rulesVersion 2 (2 = creator-chosen levels).
 
 ## Rules (MathQuizRules)
+- **Level (creator's choice)**: like Color Contest's round count, the match's FIRST move carries `d` (0 Easy / 1 Medium /
+  2 Hard; required there, `validate` rejects anything else incl. Int.min/max), every later move must NOT carry it
+  (even the same value). `apply` stores it in `State.level` (`defaultLevel` = Medium before the first move); the first
+  move's taps are checked against the questions of its own `d`. It sets the templates of every round for both seats;
+  the friend never picks. Scoreboard status "Round 2 of 2 · Hard" / "Game over · Hard" (no level before the first move).
 - 2 seats, 2 rounds x 5 questions, strict alternation, ONE Move per turn = the whole 5-question round:
   R1 s0, R1 s1, R2 s0, R2 s1 (`step` 0...3; round = step / 2, seat = step % 2). Lowest total wins; equal = draw.
 - Question time = ms from the options appearing to the first CORRECT tap (rounded to hundredths, so the shown round
   times always add up to the shown total) + 2 000 ms per wrong tap before it. No correct tap by 20 000 ms = 20 000 ms +
   its penalties ("time's up"). State keeps per [seat][round][question] `ms` (-1 = not played), `wrong`, `solved`.
 - Generation (deterministic, `SeededRandom` only):
-  - Slots: per round the seed shuffles 5 templates (+ the `op2` of the multi-step one), the SAME for both seats
-    (stream 0x3A7100 + round). R1: 2-digit + (47 + 28), 2-digit − with borrows (82 − 37), times table 3-9 x 4-9 (7 x 8),
-    exact division (56 ÷ 7), teen x 1-digit (14 x 6). R2 (harder): 3-digit + (186 + 147), 3-digit − (312 − 147),
-    teen x teen (13 x 15), division with a divisor or quotient >= 11 (144 ÷ 12, 104 ÷ 8), multi-step a x b ± c
-    (6 x 7 + 8; product always first, normal precedence). Integers only, answers 1...~410, no negatives, no decimals.
-  - Operands: each seat its own (stream 0x3A7200 + round*2 + seat); seat 1 re-rolls a slot until it differs from seat
+  - Slots: per level + round the seed shuffles that round's 5 templates (`levelKinds[level][round]`, each template in
+    exactly one place) and draws each slot's `op2` (+ / −) variant, the SAME for both seats (stream 0x3A7100 +
+    level*16 + round). Round 2 is a little harder than round 1 at every level. Integers only, answers 1...~450, no
+    negatives (also not mid-way), exact divisions. Values use the usual precedence (`evaluate`: × ÷ first, then + −,
+    left to right); the tokens read left to right exactly as written.
+    - Easy R1: round fives/tens to 50-150 (55 + 45), round tens (110 − 10), 2-6 × 2-6 (5 × 6), by 10 / 5 / 2
+      (110 ÷ 10, 40 ÷ 5), a 1-digit to 101-196 without a carry (3 + 104, either order). R2: 2-digit + 2-digit without
+      a carry (34 + 25), without a borrow (68 − 23), 2-9 × 2-5 (7 × 4), by 2-5 (18 ÷ 3), round tens 100-390 + 11-59
+      (240 + 36). ("110: 10" in the owner's brief may mean ÷ — both are in.)
+    - Medium (= the original game minus the three-number question): R1 47 + 28, 82 − 37 (borrows), 3-9 x 4-9 (7 x 8),
+      exact 9-90 ÷ 3-9 (81 ÷ 9), teen x 3-7 (14 x 6). R2 186 + 147, 312 − 147, teen x teen (13 x 15), division with a
+      divisor or quotient >= 11 up to 256 ÷ 16, 21-39 x 3-9 (24 x 6).
+    - Hard (three numbers, every question): R1 17 + 15 + 6, 7 x 8 ± 9 (product first), 25 + 6 x 7 / 90 − 6 x 7
+      (x first), 84 − 27 + 15 / 45 + 28 − 19, 3 x 4 x 6 (2-4, 3-9, 2-6 any order). R2 47 + 38 + 26, 17 x 4 − 31 /
+      13 x 6 + 27, 12 x 7 x 3 (11-15 x 2-9 x 2-3), 96 ÷ 8 + 15 / 50 − 72 ÷ 8 (÷ first), 250 − 7 x 8 / 150 + 7 x 8.
+      Max ~405.
+  - Operands: each seat its own (stream 0x3A7200 + level*16 + round*2 + seat); seat 1 re-rolls a slot until it differs from seat
     0's, so a friend's replay never shows your numbers (same difficulty, different questions).
   - Options: answer + 2 distinct distractors >= 1 within max(20, answer / 2): tens slips (±10), ±1/±2, neighbouring
-    table products (± either factor), swapped digits, the order-of-operations slip (6 x (7 + 8)); shuffled per question
-    (stream 0x3A7300 + round*2 + seat).
-- Move `{r: step, t: [[option, ms, option, ms, ...] x 5]}`. `validate`: game running, well-formed state, right seat,
+    table products (± either factor; for a x b x c ± a pair's product), ±5 for the round Easy sums, swapped digits,
+    the order-of-operations slips (strict left to right, a x (b ± c)) when they land close; shuffled per question
+    (stream 0x3A7300 + level*16 + round*2 + seat).
+- Move `{r: step, t: [[option, ms, option, ms, ...] x 5], d: level (first move only)}`. `validate`: game running, well-formed state, right seat,
   `r == step`, exactly 5 entries, each: even length <= 6, option 0...2, ms 0...20 000, first tap >= 250 ms (human floor),
   strictly ascending, each option at most once, nothing after the correct tap (so the correct one is last if present).
   Comparisons only — never traps on Int.min/Int.max (contract fuzz + own tests).
 - Scoreboard: total seconds "9.82", detail "R1 9.82" (last round played), status "Round 2 of 2" / "Game over".
-- Bot: per question 0.7-2.6 s (R1) / 0.7-4.0 s (R2), 14% a wrong tap first (+0.35-1.5 s). Always valid.
+- Bot: per question 0.7 s up to 2.2 s (Easy R1) ... 5.0 s (Hard R2) (+1 s R2, +0.9 s per level), 14% a wrong tap first
+  (+0.35-1.5 s). As the creator it picks a random level (`botMove(..., level:)` forces one for the Lab). Always valid.
 
 ## Anti-cheat / honesty
 - **Tap timings are self-reported** (like every timing game without a server): the phone measures `touch.timestamp -
   options shown` and sends the ms. The receiver only range-checks (250 ms floor, 20 s cap, order, options) and re-scores.
   A modified client could send fast perfect taps; it can't change the questions (seed), the scoring, or claim a result.
+- The level can't be re-picked after seeing questions: it is locked when the first question starts (stored with the
+  taps, below) and the interrupted first round is submitted with THAT level.
 - Anti-redo: the round is committed when its first question starts. From then on the taps are saved after every tap in
-  `UserDefaults` "mathQuiz.liveRounds" ["seed.step": {t, at}] (`MathQuizRoundStore`). If my turn opens with an entry for
+  `UserDefaults` "mathQuiz.liveRounds" ["seed.step": {t, at, d}] (`MathQuizRoundStore`). If my turn opens with an entry for
   that step and no live round in this stage (Messages killed mid-round), the round is NOT offered again: "ROUND
   INTERRUPTED" card -> after 2.2 s the stored taps are submitted (`interruptedMove`): answered questions count, the rest
   (incl. the one in progress, keeping its wrong taps) are time's up. A damaged entry degrades to "time's up". Closing
@@ -42,6 +62,14 @@ Status: first version done (rules, generation, stage, art, tests, Lab demos). `i
 - Within a live stage the question clock keeps running if Messages collapses (taps resume when it comes back).
 
 ## Stage (MathQuizStage + MathQuizArt)
+- Level picker (creator, match's first round, before the intro): glass card "CHOOSE THE LEVEL" / "For both of you,
+  every round", three big pills (Easy mint, Medium azure, Hard tangerine-red; name + 2 example questions: 55 + 45 ·
+  5 x 6 / 7 x 8 · 81 ÷ 9 / 12 x 7 x 3 · 17 x 4 − 31). The chosen pill is solid with a darker lift + white check, the
+  others tinted 20% with an empty ring; tap = select (spring + selection haptic), white "Start" button -> normal intro.
+  Default = the creator's last pick (`mathQuiz.level`), Medium at first. Leaving before the first question = nothing
+  committed (the picker shows again next time). Fits SE in iMessage (pills 54-70 pt by height).
+- Level badge (small pill in the level color): above "ROUND 1" in the intro, above the progress dots in the header,
+  next to the round card title ("ROUND 1 · YOU [HARD]", also the friend's recap) and next to "GAME OVER".
 - Scene: quiz room. Dusk = deep violet gradient, soft magenta glow behind the question, warm low glow; Daylight = pastel
   lilac -> peach with a white haze. ~10 flat rounded + − × ÷ glyphs (palette colors, 20% / 28%) drift and tilt slowly.
 - Header (top of playArea): TIME (current question incl. penalties, mono rounded digits) · progress dots 1-5 (current =
@@ -61,7 +89,7 @@ Status: first version done (rules, generation, stage, art, tests, Lab demos). `i
   question flashes rose with a gentle 0.28 s shake, "+2 s" pops and floats up, the clock jumps +2.00 in rose, warning
   haptic; keep trying. Time's up (20 s): the answer shows in gold, "TIME'S UP", +20 s flies into the total.
 - Intro per round (automatic, ~0.35 s after the turn opens; after a friend's reveal first a "YOUR TURN" beat): "ROUND 1"
-  (gold) + "5 QUESTIONS · FASTEST WINS" / "HARDER NUMBERS" + "Wrong answer = +2 s" + the friend's time for this round
+  (gold) + "5 QUESTIONS · FASTEST WINS" / "BIGGER NUMBERS" + "Wrong answer = +2 s" + the friend's time for this round
   (or your total so far) -> READY? -> 3 · 2 · 1 (one real second each) -> GO! -> question 1. Taps before the countdown
   run that part 3x faster ("Tap to speed up").
 - Own round done -> `submit` -> `animate` shows the ROUND card: 5 rows (number dot, "13 × 15 = 195", "+2 s" /
@@ -73,7 +101,9 @@ Status: first version done (rules, generation, stage, art, tests, Lab demos). `i
 - Icon: "7×8" in bubbly coral/gold/sky digits over three little answer pills (middle one mint) on `GameArt.duskTile`.
 
 ## DEBUG flags (Lab)
-- `-mathQuizDemo intro|question|answers|correct|wrong|summary|reveal|final`, `-mathQuizFreeze YES`:
+- `-mathQuizDemo picker|pick|intro|question|answers|correct|wrong|summary|reveal|final`, `-mathQuizFreeze YES`,
+  `-mathQuizLevel 0|1|2` (the creator's level in every demo + the picker's default): `picker` (the level card), `pick`
+  (taps Hard then Start through the real hit tests; freeze holds the intro title with the badge),
   `intro` (freeze: holds the ROUND title), `question` (freeze: stops mid-build after the second number), `answers`
   (freeze: clock stopped at ~1.8 s), `correct` / `wrong` (a simulated right / wrong tap; freeze pauses the scene a moment
   later to hold the green / red frame), `summary` (own round card with one penalty), `reveal` (friend's recap, then the
