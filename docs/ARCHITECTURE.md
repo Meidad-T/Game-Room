@@ -86,21 +86,23 @@ attachments`, path + filename): a turn restored unsent (Messages closed before S
 One `AVAudioEngine` per process (`GameSoundEngine.shared`) with ONE `AVAudioSourceNode` that renders
 `GameSoundMixer` (44.1 kHz stereo; the engine's main mixer converts to the hardware rate):
 - **Mixer** (realtime core): 48 sample voices (linear-interpolated resampling = pitch), an effects bus, two music
-  decks (crossfades), per-layer music gains, ducking under big effects, a soft limiter. Other threads talk to it
+  decks (crossfades), per-layer music gains, ducking under big effects, a soft limiter (ceiling -1 dBFS). Other threads talk to it
   through a locked inbox the render only *tries* to take (`os_unfair_lock_trylock`), so the audio thread never
   waits; no allocation in `render`. Voices hold their sample, so a buffer lives until its last voice ends.
 - **Effects** (`GameSoundEffect`, `GameSoundEffectsRenderer`): synthesized once per process (`GameSound.prepare()`
   renders the library off the main thread when a host appears; any missing one renders on first use, each is tiny).
 - **Music** (`GameMusicTrack` → `MusicSpec` data in GameMusicTracks.swift): sections of 16-step patterns (drums,
   bass roles, chord pad / stabs, arp ladder indices, lead notes), chord symbols, swing, 8 intensity layers.
-  `GameMusicBank` renders the instruments a track needs (drums 44.1 kHz, tones 22.05 kHz; < 6 MB per track) off the
-  main thread and compiles the patterns into plain arrays; `GameMusicSequencer` (owned by the audio thread) runs a
+  `GameMusicBank` renders the instruments a track needs (drums 44.1 kHz, tones 22.05 kHz; < 6 MB per track, the 2
+  latest kept + the playing one) off the main thread and compiles the patterns into plain arrays; `GameMusicSequencer` (owned by the audio thread) runs a
   sample-accurate 16th-note clock with smoothed tempo + intensity and emits note events.
-- **Lifecycle**: lazy start on the first sound; paused after 4 s of silence with no music wanted; music fades +
-  engine pauses on resign-active / background (app and Messages host notifications) and comes back on return;
+- **Lifecycle**: lazy start on the first sound; paused after 4 s of silence with no music wanted (a track kept while
+  Music is off doesn't count); music fades + engine pauses on resign-active / background (app and Messages host
+  notifications, and the extension's own `willResignActive`) and comes back on return;
   restarts after interruptions, route / configuration changes and media-services resets; every failure = silence.
   Session: ONE policy for everyone, `GameAudioSession` (Shared/UI/GameAudioSession.swift): resting `.ambient` +
-  mixWithOthers; a game may `use(.playback)` / `use(.record)` (`.playAndRecord`) while it needs it and `relax()`s back;
+  mixWithOthers; a game may `use(.playback)` / `use(.record)` (`.playAndRecord`, stops core music first) while it
+  needs it and `relax()`s back;
   the session is only deactivated when the core engine isn't running; the core only turns the default `.soloAmbient`
   into `.ambient` (Sing It Back / Beat Pads keep theirs). Their own audio follows `GameSound.effectsEnabled` (muted, same
   timing) with a "Sounds are off — tap your avatar" hint.

@@ -163,11 +163,16 @@ zero, linear), RHYTHM (30 %: <= 120 ms full, >= 500 ms zero), SOUND (15 %, "word
 35 %; consonants not judged). One syllable per round, so the sound weighs less than the old words (25 %).
 THE GLIDE counts as 3 notes (a double glide 4; `weight`) and its pitch points come from the 50 ms CONTOUR
 (`SingItBackScore.glide`), from where it was actually started or in the phrase's timing, whichever fits better:
-- octave slips folded first (a sample > 4 st off the path that jumped > 9 st from the one before moves by octaves);
+- octave slips folded first (a sample > 4 st off the path that jumped > 9 st from the one before — the first one:
+  from the glide's pitch span, so a note held at the END pitch is never folded down an octave into a fake rise —
+  moves by octaves);
 - FOLLOW: every 50 ms of the path vs the closest sung pitch within +-150 ms, after the glide's own key (median error,
   +-2 st): <= 1 st full, >= 4 st zero;
-- RANGE per leg: the sung rise / fall from around its start to around its end vs the leg (<= 30 % -> 0, >= 70 % ->
-  full): a straight held note gets NOTHING;
+- RANGE per leg: the sung rise / fall from around its start to around its end vs the leg, AND the net gradual travel
+  along the leg (small steps the right way minus back, jumps left out), the smaller one (<= 30 % -> 0, >= 70 % ->
+  full): a straight held note gets NOTHING — at the start, the middle, the end, with vibrato, with a scoop or a jump
+  into it from the note before (`testAStraightNoteGetsNoGlideCredit`: worst 0; before this a note held at the end
+  pitch earned 33-41 glide points: the octave fold + the scoop);
 - SMOOTH: jumps > 2.5 st in 50 ms or voice breaks inside it (one free, -30 % each further), times DIRECTION: moving back
   against the leg by more than a quarter of the way forward costs (as much back as forward = 0; jumps don't count
   here): a staircase of held notes or random music scores ~0, vibrato doesn't matter.

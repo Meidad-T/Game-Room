@@ -174,10 +174,10 @@ final class GameSoundEngine {
 
     /// The compiled track, or nil while it builds in the background (offline: built right away).
     func bank(_ track: GameMusicTrack) -> GameMusicBank? {
-        if let b = banks[track] { return b }
+        if let b = banks[track] { remember(track, b); return b }
         if Self.isOffline {
             let b = GameMusicBank(track)
-            banks[track] = b
+            remember(track, b)
             return b
         }
         guard !building.contains(track) else { return nil }
@@ -186,11 +186,29 @@ final class GameSoundEngine {
             let b = GameMusicBank(track)
             DispatchQueue.main.async { [self] in
                 building.remove(track)
-                banks[track] = b
+                remember(track, b)
                 if request?.track == track { startRequested(fade: 0.8) }
             }
         }
         return nil
+    }
+
+    /// Compiled tracks kept in memory: the latest two (the one playing + the one before, still fading out after a
+    /// switch) — and always the one playing / asked for. Each is a few MB and the Messages extension's memory is tight;
+    /// a dropped one is rebuilt (off the main thread) the next time it's wanted.
+    static let keptBanks = 2
+    private var bankOrder: [GameMusicTrack] = []     // least recently used first
+    var cachedTracks: Set<GameMusicTrack> { Set(banks.keys) }
+
+    private func remember(_ track: GameMusicTrack, _ b: GameMusicBank) {
+        banks[track] = b
+        bankOrder.removeAll { $0 == track }
+        bankOrder.append(track)
+        while bankOrder.count > Self.keptBanks,
+              let old = bankOrder.first(where: { $0 != track && $0 != playingTrack && $0 != request?.track }) {
+            bankOrder.removeAll { $0 == old }
+            banks[old] = nil
+        }
     }
 
     private func clamp01(_ v: Double) -> Double { v.isFinite ? max(0, min(1, v)) : 0.5 }
@@ -306,6 +324,7 @@ final class GameSoundEngine {
     /// Memory warning: drop the compiled tracks that aren't playing.
     private func purge() {
         banks = banks.filter { $0.key == playingTrack || $0.key == request?.track }
+        bankOrder.removeAll { banks[$0] == nil }
     }
 
     // MARK: Tests

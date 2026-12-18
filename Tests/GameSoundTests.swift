@@ -329,6 +329,18 @@ final class GameSoundTests: XCTestCase {
         }
     }
 
+    /// At most two compiled tracks stay in memory (a few MB each), never dropping the one playing.
+    func testCompiledTracksAreBounded() {
+        let eng = GameSoundEngine.shared
+        GameSound.startMusic(.party, owner: self)
+        for track in [GameMusicTrack.quiz, .arcade, .lounge, .studio] { _ = eng.bank(track) }
+        XCTAssertLessThanOrEqual(eng.cachedTracks.count, GameSoundEngine.keptBanks + 1)
+        XCTAssertTrue(eng.cachedTracks.contains(.party), "the playing track is kept")
+        XCTAssertTrue(eng.cachedTracks.contains(.studio), "the latest one is kept")
+        XCTAssertFalse(eng.cachedTracks.contains(.quiz))
+        GameSound.stopMusic(owner: self)
+    }
+
     /// Music switched off keeps the request (it comes back) but no longer counts as music wanted, so the idle engine
     /// pauses; a recording session stops any music first.
     func testMusicOffLetsTheEngineIdleAndRecordingStopsTheMusic() {
