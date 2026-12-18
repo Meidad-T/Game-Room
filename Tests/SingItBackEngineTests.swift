@@ -527,7 +527,7 @@ final class SingItBackEngineTests: XCTestCase {
         let l = Score.score(late, phrase: p)
         XCTAssertEqual(l.glide, 100)
         XCTAssertEqual(l.notes[4].rhythm, 526)
-        // Choppy: three 3-semitone jumps (a staircase) cost smoothness (one is free: 1000 - 2 * 300).
+        // Choppy: three 3-semitone jumps (a staircase of held notes) is no glide: 3 breaks, and no gradual movement.
         let c = Score.Contour(with { c in
             for k in first..<c.count where c[k] > 0 {
                 let t = k * 50 + 25
@@ -535,8 +535,14 @@ final class SingItBackEngineTests: XCTestCase {
             }
         })
         let choppy = Score.glide(c, phrase: p, note: 4, offset: 0, shift: 0)
-        XCTAssertEqual(choppy.smooth, 400)
-        XCTAssertLessThan(choppy.points, 450)
+        XCTAssertEqual(choppy.smooth, 0)
+        XCTAssertEqual(choppy.points, 0)
+        // A smooth glide with one tracker slip (an octave up for 150 ms) keeps its points; a fifth-and-octave slip
+        // (two jumps, one is free) costs 30 %.
+        let slip = Score.glide(Score.Contour(with { c in for k in (first + 12)..<(first + 15) { c[k] += 24 } }), phrase: p, note: 4, offset: 0, shift: 0)
+        XCTAssertEqual(slip.points, 1000)
+        let fifth = Score.glide(Score.Contour(with { c in for k in (first + 12)..<(first + 15) { c[k] += 36 } }), phrase: p, note: 4, offset: 0, shift: 0)
+        XCTAssertEqual(fifth.smooth, 700)
         // Sung legato from the note before (no note of its own): the contour still earns the glide's pitch.
         var legato = good
         legato.notes.removeLast()

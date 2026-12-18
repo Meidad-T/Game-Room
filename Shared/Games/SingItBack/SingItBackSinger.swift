@@ -148,8 +148,22 @@ enum SingItBackSinger {
         if let score { for (j, r) in score.notes.enumerated() where r.sung >= 0 { target[r.sung] = j } }
         let pitched = features.notes.filter { $0.p > 0 }.map { Double($0.p) / 10 }
         let t = transpose(style, low: pitched.min() ?? 60, high: pitched.max() ?? 60)
+        // Their glide, if the analyzer heard it in pieces: one long sung note (no "la" re-sung at every piece).
+        var pieces = Set<Int>()
+        var glideEnd: [Int: Int] = [:]
+        if let score, let g = phrase.glideIndex, g < score.notes.count, score.notes[g].sung >= 0 {
+            let j = score.notes[g].sung
+            let limit = phrase.onsetMs(g) + phrase.lengthMs(g) + score.offset + 300
+            var k = j + 1
+            while k < features.notes.count, target[k] == nil, features.notes[k].on <= limit {
+                pieces.insert(k)
+                glideEnd[j] = features.notes[k].on + features.notes[k].dur
+                k += 1
+            }
+        }
         var out: [Note] = []
-        for (i, n) in features.notes.enumerated() where n.p > 0 {
+        for (i, var n) in features.notes.enumerated() where n.p > 0 && !pieces.contains(i) {
+            if let end = glideEnd[i], end > n.on + n.dur { n.dur = end - n.on }
             let base = Double(n.p) / 10
             let phraseSyl = target[i].flatMap { $0 < phrase.notes.count ? phrase.notes[$0].syllable : nil }
             let heard = SingItBackVowel(rawValue: n.v)

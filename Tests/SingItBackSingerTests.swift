@@ -208,7 +208,7 @@ final class SingItBackSingerTests: XCTestCase {
             let vs = S.style(preset)
             let notes = S.notes(of: f, phrase: p, score: score, style: vs)
             let pitched = f.notes.filter { $0.p > 0 }
-            XCTAssertEqual(notes.count, pitched.count)
+            XCTAssertLessThanOrEqual(notes.count, pitched.count)      // a glide heard in pieces is re-sung as one note
             XCTAssertGreaterThanOrEqual(notes.count, p.notes.count - 1)
             // Their syllables carry the vowel that was heard (the phrase's own syllable when it was right).
             for (n, sung) in zip(notes, pitched) where sung.v >= 0 {
@@ -216,7 +216,7 @@ final class SingItBackSingerTests: XCTestCase {
             }
             guard let x = S.render(notes, units: u, style: vs) else { XCTFail("no hum"); continue }
             let t = S.transpose(vs, low: Double(pitched.map(\.p).min() ?? 600) / 10, high: Double(pitched.map(\.p).max() ?? 600) / 10)
-            for (i, e) in pitchErrors(x, notes).enumerated() {
+            for (i, e) in pitchErrors(x, notes).enumerated() where abs(notes[i].duration - Double(pitched[i].dur) / 1000) < 0.001 {
                 XCTAssertLessThanOrEqual(abs(e), 0.6, "\(preset.title) hum note \(i) \(e)")
                 XCTAssertEqual(notes[i].midi, Double(pitched[i].p) / 10 + t, accuracy: 0.001)
             }

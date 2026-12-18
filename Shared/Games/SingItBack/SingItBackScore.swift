@@ -22,7 +22,8 @@ import Foundation
 ///    > 2.5 st in 50 ms or breaks in the voice inside it: one is free, every further one costs 30 %; moving back
 ///    against the leg by more than a quarter of the way forward costs too, as much back as forward = 0). Even when the glide isn't
 ///    found as its own note (sung legato from the note before) the contour still earns its pitch points. A glide that
-///    was found is judged from where it was actually started (late = a rhythm slip, not a pitch one).
+///    was found is judged from where it was actually started (late = a rhythm slip, not a pitch one) or in the
+///    phrase's timing, whichever fits better.
 /// 4. Extra sung notes inside the phrase (spamming syllables to fish for matches) beyond a small allowance
 ///    (max(1, notes/4)) scale every sub-score down by 7% each (at most to 50%). A piece within 1.5 semitones of the
 ///    matched note before or after it is a fragment (a held note heard in parts, an echo), and pieces inside the
@@ -122,12 +123,6 @@ enum SingItBackScore {
         }
         /// Sung pitch (tenths) of step k, nil = silent / outside.
         func at(_ k: Int) -> Int? { k >= 0 && k < levels.count && levels[k] > 0 ? base + (levels[k] - 1) * 5 : nil }
-        /// Step k's pitch as the median with its voiced neighbours (kills one-step blips); nil when k is silent.
-        func smoothed(_ k: Int) -> Int? {
-            guard let c = at(k) else { return nil }
-            let v = [at(k - 1), c, at(k + 1)].compactMap { $0 }.sorted()
-            return v.count == 3 ? v[1] : c
-        }
     }
 
     struct GlideResult: Equatable {
@@ -148,6 +143,31 @@ enum SingItBackScore {
         let p0 = phrase.pitchTenths(i) + shift
         /// Contour step at phrase time `ms`.
         func index(_ ms: Int) -> Int { floorDiv(ms + offset - c.start, step) }
+        // The contour around the glide, octave slips folded (a tracker slip or a yodel flip is not a jump of the line):
+        // a pitch within 4 st of the target at its time stays; any other that jumped > 9 st from the one before (the
+        // first: from the target) moves by octaves toward it. A held note never gets folded into a glide.
+        let kLo = index(on - 300), kHi = index(on + len + 500)
+        var folded = [Int?](repeating: nil, count: kHi - kLo + 1)
+        var prev: Int?
+        for k in kLo...kHi {
+            guard var v = c.at(k) else { continue }
+            let ms = (k - kLo) * step + step / 2 - 300           // ~ ms from the glide's start
+            let target = p0 + SingItBackPhrases.glideOffset(legs, permille: ms * 1000 / len)
+            if abs(v - target) > 40 {
+                let ref = prev ?? target
+                while v - ref > 90 { v -= 120 }
+                while ref - v > 90 { v += 120 }
+            }
+            folded[k - kLo] = v
+            prev = v
+        }
+        func at(_ k: Int) -> Int? { k >= kLo && k <= kHi ? folded[k - kLo] : nil }
+        /// Step k as the median with its voiced neighbours (kills one-step blips); nil when k is silent.
+        func smoothed(_ k: Int) -> Int? {
+            guard let v = at(k) else { return nil }
+            let n = [at(k - 1), v, at(k + 1)].compactMap { $0 }.sorted()
+            return n.count == 3 ? n[1] : v
+        }
 
         // FOLLOW: each 50 ms of the glide vs the closest sung pitch within +-150 ms.
         let samples = max(1, len / step)
@@ -158,7 +178,7 @@ enum SingItBackScore {
             let k0 = index(t)
             var best: Int?
             for k in (k0 - 3)...(k0 + 3) {
-                guard let s = c.at(k) else { continue }
+                guard let s = at(k) else { continue }
                 let e = s - target
                 if best == nil || abs(e) < abs(best!) { best = e }
             }
@@ -183,17 +203,17 @@ enum SingItBackScore {
             let up = leg > 0
             // How far the line moves the right way along the leg, and how far back (vibrato barely; jumps of music do).
             for q in index(ta)..<index(tb) {
-                guard let a = c.smoothed(q), let b = c.smoothed(q + 1) else { continue }
+                guard let a = smoothed(q), let b = smoothed(q + 1), abs(b - a) <= 25 else { continue }   // jumps: see breaks
                 let d = up ? b - a : a - b
                 if d > 0 { forward += d } else { back -= d }
             }
             var from: Int?, to: Int?
             for q in index(max(lo, ta - 250))...index(min(hi, ta + 150)) {
-                guard let s = c.smoothed(q) else { continue }
+                guard let s = smoothed(q) else { continue }
                 from = from.map { up ? min($0, s) : max($0, s) } ?? s
             }
             for q in index(max(lo, tb - 150))...index(min(hi, tb + 350)) {
-                guard let s = c.smoothed(q) else { continue }
+                guard let s = smoothed(q) else { continue }
                 to = to.map { up ? max($0, s) : min($0, s) } ?? s
             }
             guard let from, let to else { continue }
@@ -204,14 +224,14 @@ enum SingItBackScore {
 
         // SMOOTH: no big jumps or breaks inside it.
         var breaks = 0, gap = 0
-        var prev: Int?
+        var last: Int?
         for q in index(on)...index(on + len) {
-            guard let s = c.at(q) else { if prev != nil { gap += 1 }; continue }
-            if let p = prev {
+            guard let s = at(q) else { if last != nil { gap += 1 }; continue }
+            if let p = last {
                 if abs(s - p) > 25 { breaks += 1 }
                 if gap >= 2 { breaks += 1 }
             }
-            prev = s
+            last = s
             gap = 0
         }
         // One is free (a voice crack, a tracker blip); every further one costs 30 % (music / chopped notes: ~0). And
@@ -322,8 +342,13 @@ enum SingItBackScore {
                 var r = NoteResult.missed
                 let j = matched[i]
                 if t.glide {
-                    // Judged from where it was actually started (a late glide is a rhythm slip, not a pitch one).
-                    let g = glide(contour, phrase: phrase, note: i, offset: j >= 0 ? sung[j].on - t.on : offset, shift: shift)
+                    // Judged from where it was actually started (a late glide is a rhythm slip, not a pitch one), or
+                    // in the phrase's timing when that fits better (its start was smeared into the note before).
+                    var g = glide(contour, phrase: phrase, note: i, offset: offset, shift: shift)
+                    if j >= 0, sung[j].on - t.on != offset {
+                        let own = glide(contour, phrase: phrase, note: i, offset: sung[j].on - t.on, shift: shift)
+                        if own.points > g.points { g = own }
+                    }
                     r.pitch = g.points
                     r.pitchError = g.error
                     glidePoints += g.points * t.w; glideWeight += t.w
