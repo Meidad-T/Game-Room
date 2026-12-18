@@ -811,8 +811,16 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         var window: (samples: [Float], rate: Double)?
         if let r = recorder {
             r.stop()
-            window = r.window(start: goTime - Double(R.leadMs) / 1000, lengthMs: R.leadMs + p.durationMs + R.tailMs)
             recorder = nil
+            if r.sampleCount == 0 {
+                // The mic started but never delivered a sample (a device / route failure, not the singer): nothing
+                // was heard and no score exists yet, so the round isn't held against them.
+                SingItBackRoundStore.clear(SingItBackRoundStore.key(s, step))
+                mode = .ready
+                showNoMic(found: false)
+                return
+            }
+            window = r.window(start: goTime - Double(R.leadMs) / 1000, lengthMs: R.leadMs + p.durationMs + R.tailMs)
         }
         #if DEBUG
         if let f = fakeTake { window = (f.x, f.rate) }

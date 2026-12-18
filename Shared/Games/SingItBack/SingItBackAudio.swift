@@ -301,6 +301,13 @@ final class SingItBackRecorder {
         }
     }
 
+    /// Samples captured so far (0 = the microphone never delivered anything).
+    var sampleCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return samples.count
+    }
+
     /// Readings since the last call (main thread).
     func drainReadings() -> [Reading] {
         lock.lock()

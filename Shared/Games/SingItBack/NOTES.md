@@ -197,7 +197,9 @@ after an interruption (cached category short-circuited `setActive`); an engine c
 count-in left a dead mic (silent take = 0); a long count-in stall filled the 14 s buffer before GO (take = zeros);
 closing during the analysis lost a sung take (saved on the main thread, after the stage was gone); a restored unsent
 turn lost its recording (core: attachments now persist with the pending turn) and so did a re-sent saved take; the sung line struck out the bubble words; an invalid analyzer Move
-would hang "Listening back...". Not bugs: receiver score determinism (integers only, URL round trip tested); URL size
+would hang "Listening back..."; the hint "Their real voice is in the chat" showed for skips and bots; a mic that started
+but delivered no sample scored a committed 0 (now: "No microphone found", the round isn't held against the singer).
+Not bugs: receiver score determinism (integers only, URL round trip tested); URL size
 (worst case on the longest-phrase seed 2902 chars < 5000); classic games (no attachments = the old insert path).
 rulesVersion stays 1 (the game has not shipped; the scoring change needs no replay compatibility).
 
