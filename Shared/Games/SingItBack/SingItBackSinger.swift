@@ -30,6 +30,8 @@ enum SingItBackSinger {
 
         /// Shown on screen while it sings.
         var title: String { ["Chipmunk", "Opera Diva", "Big Bear", "Robot Choir"][rawValue] }
+        /// Short id (Lab flag `-singItBackVoice <id>`, file names).
+        var id: String { ["chipmunk", "opera", "bear", "robot"][rawValue] }
         var blurb: String { ["tiny, squeaky, very excited", "huge vibrato, dramatic slides", "deep, scoopy, a bit silly",
                              "beep boop harmony"][rawValue] }
         /// The robot is the formant synth (`SingItBackVoice`); the others sing with the speech samples.
