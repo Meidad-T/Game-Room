@@ -175,13 +175,31 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
     override func didMove(to view: SKView) {
         super.didMove(to: view)
         view.isMultipleTouchEnabled = true
+        audio.muted = !GameSound.effectsEnabled
         audio.start()
+        if soundObserver == nil {
+            // The Sound effects switch (tap your avatar): Beat Pads' own synth follows it live (no background music
+            // here — players must hear the pattern); off = playable silently, the pads still light up on the beat.
+            soundObserver = NotificationCenter.default.addObserver(forName: GameSound.settingsDidChange, object: nil,
+                                                                   queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.audio.muted = !GameSound.effectsEnabled
+                    self.updateHint()
+                }
+            }
+        }
     }
 
     override func willMove(from view: SKView) {
         super.willMove(from: view)
         audio.stop()
+        if let o = soundObserver { NotificationCenter.default.removeObserver(o) }
+        soundObserver = nil
     }
+
+    private var soundObserver: NSObjectProtocol?
+    static let soundsOffHint = "Sounds are off \u{2014} tap your avatar to turn them on"
 
     override func layoutStage() {
         let a = playArea
@@ -468,7 +486,7 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
     }
 
     private func updateHint() {
-        let text: String?
+        var text: String?
         switch mode {
         case .intro: text = introFast ? nil : "Tap to speed up"
         case .listen: text = "Listen: watch the pads, feel the beat"
@@ -476,6 +494,8 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         case .play: text = nil      // the judgement chips under the bottom pads need the room
         default: text = nil
         }
+        // Sound effects off: say why it's quiet (and how to fix it) before the pattern plays.
+        if !GameSound.effectsEnabled, [.intro, .listen, .countIn].contains(mode) { text = Self.soundsOffHint }
         if let text, isInputEnabled {
             hint.attributedText = Art.text(text, 14, .semibold, color: Theme.P.textFaint)
             hint.removeAllActions()

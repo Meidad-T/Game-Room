@@ -181,6 +181,8 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private var timerStroke: SKShapeNode?
     private var lastTimerFrac: CGFloat = -1
     private var timerUrgent = false
+    /// Last whole second the final-seconds tick played for (sound).
+    private var lastTickSecond = -1
     private static let ringWidth: CGFloat = 5
 
     // Rounds chooser (creator's first move only)
@@ -848,6 +850,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private func chooseRounds(_ n: Int) {
         guard n != chosenRounds, R.roundOptions.contains(n), screen == .gallery || screen == .chosen else { return }
         haptic(.light)
+        playSound(.select)
         chosenRounds = n
         UserDefaults.standard.set(n, forKey: Self.roundsKey)
         refreshChooser(animated: true)
@@ -921,6 +924,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         if start > now { start = now }
         if stored != start { Self.storeStart(key, start) }
         timerStart = start
+        lastTickSecond = -1
         guard screen == .gallery else { return }
         #if DEBUG
         if (debugDemo || debugHoldChosen != nil) && debugHoldGallery == nil {
@@ -967,6 +971,12 @@ final class ColorContestStage: GameStage<ColorContestRules> {
             }
         }
         timerUrgent = urgent
+        // A soft tick each of the last 5 seconds (the outline pulses rose from 10 s).
+        let sec = Int(remaining.rounded(.up))
+        if !held, remaining > 0, sec <= 5, sec != lastTickSecond {
+            lastTickSecond = sec
+            playSound(.tick, volume: 0.6, pitch: sec == 1 ? 1.12 : 1)
+        }
         if !held, !timerFired, remaining <= 0 {
             timerFired = true
             timeOut()
@@ -983,6 +993,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private func timeOut() {
         guard isInputEnabled else { return }
         haptic(.medium)
+        playSound(.go, volume: 0.8, pitch: 0.75)
         if chosenImage != nil { submitChosen(); return }
         if chosenPending {
             autoSubmitPending = true
@@ -1057,6 +1068,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private func photoPicked() {
         guard isInputEnabled, screen == .gallery || screen == .chosen else { return }
         haptic(.light)
+        playSound(.select, pitch: 1.1)
         chosenImage = nil
         chosenSquare = nil
         chosenPending = true
@@ -1152,6 +1164,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
     private func reopenGallery() {
         guard isInputEnabled, screen == .chosen else { return }
         haptic(.light)
+        playSound(.tap)
         screen = .gallery
         removeButtons()
         if let l = chosenLayer {
@@ -1181,6 +1194,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         if screen == .gallery { showChosen(buttons: false) }
         screen = .submitting
         haptic(.medium)
+        playSound(.tap)
         removeButtons()
         gallery.setVisible(false, animated: true)
         chooser?.run(.fadeAlpha(to: 0.35, duration: 0.2))
@@ -1544,6 +1558,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
             t = d0 + 0.7
         }
         let wave = 2.4
+        at(t) { [weak self] in self?.playSound(.whoosh, volume: 0.5, pitch: 0.8) }
         tween(t, wave + 0.35) { p in
             let w = p * (wave + 0.35) / wave
             card.grid.setWave(w, transition: 0.16)
@@ -1557,7 +1572,8 @@ final class ColorContestStage: GameStage<ColorContestRules> {
                 Motion.burst(at: counter.position, in: self.content, colors: [ColorContestArt.color(sw.hex), self.winColor, self.txt(0.9)],
                              count: 20, radius: 64, dotSize: 2.6, zPosition: 30)
             }
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            self.hapticNotify(.success)
+            self.playSound(cells > 0 ? .correct : .select, volume: 0.75)
         }
         at(t + wave + 0.9) { next(card, counter, caption) }
     }
@@ -1680,6 +1696,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
         pixelate(their, at: tPix)
         let tWave = tPix + (photos ? 0.75 : 0.1)
         let wave = 2.1
+        at(tWave) { [weak self] in self?.playSound(.whoosh, volume: 0.5, pitch: 0.8) }
         tween(tWave, wave + 0.3) { p in
             let w = p * (wave + 0.3) / wave
             my.grid.setWave(w, transition: 0.16)
@@ -1696,11 +1713,13 @@ final class ColorContestStage: GameStage<ColorContestRules> {
             self.popIn(result, duration: 0.55, from: 0.9)
             guard let w = winner else {
                 self.haptic(.light)
+                self.playSound(.select)
                 return
             }
             let (winPct, winCard) = w == me ? (myPct, my) : (theirPct, their)
             winPct.run(.sequence([.scale(to: 1.14, duration: 0.12), Motion.springScale(to: 1, duration: 0.5, damping: 0.5)]))
-            if w == me { UINotificationFeedbackGenerator().notificationOccurred(.success) } else { self.haptic(.light) }
+            if w == me { self.hapticNotify(.success) } else { self.haptic(.light) }
+            self.playSound(w == me ? .correct : .pop, volume: 0.8)
             // "+1" badge on the winner's card corner; its confetti flies into the winner's header circle.
             let badgePos = CGPoint(x: winCard.node.position.x + outer / 2 - 16, y: revealY + outer / 2 - 12)
             let badge = self.plusOneBadge()
@@ -1708,6 +1727,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
             badge.zPosition = 30
             self.content.addChild(badge)
             self.popIn(badge, delay: 0.1, duration: 0.6, from: 0.4)
+            self.at(0.12) { [weak self] in self?.playSound(.pop, volume: 0.7, pitch: 1.2) }
             let target = self.avatarCenter(w)
             self.at(0.32) { [weak self] in
                 guard let self else { return }
@@ -1715,6 +1735,7 @@ final class ColorContestStage: GameStage<ColorContestRules> {
                               colors: [ColorContestArt.color(sw.hex), self.winColor, self.color(for: w),
                                        Theme.isDay ? self.color(for: w).withAlphaComponent(0.55) : self.txt(0.92)]) { [weak self] in
                     self?.bumpPoints(newPoints ?? state.points, winner: w)
+                    self?.playSound(.sparkle, volume: 0.7)
                 }
             }
         }

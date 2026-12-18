@@ -342,6 +342,7 @@ final class CupPongStage: GameStage<CupPongRules> {
         }
         cups = next
         haptic(.light)
+        playSound(.cardSlide, volume: 0.6, pitch: 0.8)   // the cups slide into the new rack
     }
 
     private var rackCenter: CGPoint { cam.project(Vec3(0, P.cupHeight + 0.12, P.rackMidZ)) }
@@ -444,6 +445,7 @@ final class CupPongStage: GameStage<CupPongRules> {
         ballReady = false
         updateHint()
         if !isReplay && speed <= 2 { haptic(.light) }
+        playSound(.whoosh, volume: 0.5, pitch: 1.1)   // the toss (live and replayed)
     }
 
     private func removeFlight(_ f: Flight, fade: Bool) {
@@ -570,7 +572,31 @@ final class CupPongStage: GameStage<CupPongRules> {
 
     private var quiet: Bool { speed > 2 }
 
+    /// Ping-pong ball sounds: a light tick-tock off the table (higher, quieter as it settles), a hollow plastic
+    /// clink off a rim, a dull tap off a cup's side, a little plop + splash into a cup.
+    private func playEventSound(_ e: CupPongEvent) {
+        let at = cam.project(e.position)
+        let k = Float(min(1, max(0.2, e.strength / 2.5)))
+        switch e.kind {
+        case .table:
+            guard e.strength > 0.25 else { return }
+            playSound(.tap, at: at, volume: 0.4 + 0.7 * k, pitch: 1.5)
+        case .rim:
+            playSound(.chipClink, at: at, volume: 0.35 + 0.5 * k, pitch: 1.2)
+            playSound(.tap, at: at, volume: 0.5 * k, pitch: 1.3)
+        case .wall:
+            playSound(.tap, at: at, volume: 0.3 + 0.4 * k, pitch: 1.1)
+        case .made:
+            playSound(.bonk, at: at, volume: 0.6, pitch: 1.6)
+            playSound(.splash, at: at, volume: 0.75, pitch: 1.3)
+            run(.wait(forDuration: 0.12)) { [weak self] in self?.playSound(.correct, volume: 0.7) }
+        case .off:
+            break
+        }
+    }
+
     private func fire(_ e: CupPongEvent, flight f: Flight) {
+        playEventSound(e)
         switch e.kind {
         case .rim:
             if !quiet { haptic(e.strength > 1.5 ? .medium : .light) }
@@ -745,7 +771,8 @@ final class CupPongStage: GameStage<CupPongRules> {
         Motion.burst(at: c, in: fxLayer, colors: [Theme.Dusk.gold, Theme.Dusk.mint, Theme.Dusk.glow, .white],
                      count: 36, radius: 110, dotSize: 3, zPosition: Z.aboveCups + 2)
         floatLabel("Rack cleared", at: CGPoint(x: c.x, y: c.y + 20), color: Theme.Dusk.gold)
-        if !quiet { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        if !quiet { hapticNotify(.success) }
+        playSound(.sparkle)
     }
 
     // MARK: Input

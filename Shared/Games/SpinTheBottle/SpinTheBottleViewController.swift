@@ -70,6 +70,7 @@ final class SpinTheBottleViewController: UIViewController {
     override func willMove(toParent parent: UIViewController?) {
         super.willMove(toParent: parent)
         guard parent == nil else { return }
+        GameSound.stopMusic(fade: 0.4, owner: self)
         save()
         view.endEditing(true)
         presentedViewController?.dismiss(animated: false)
@@ -127,7 +128,14 @@ final class SpinTheBottleViewController: UIViewController {
             old?.removeFromSuperview()
         }
         if s == .play { play?.didAppear() }
+        updateMusic()
         UIAccessibility.post(notification: .screenChanged, argument: new)
+    }
+
+    /// The "party" track: upbeat while players gather (intro, setup), a soft bed at the table (truths and dares are
+    /// read out loud). Stopped when the game is closed (here and by the containers).
+    private func updateMusic() {
+        GameSound.startMusic(.party, intensity: screen == .play ? 0.22 : 0.6, owner: self)
     }
 
     /// The look changed (Lab sun/moon): rebuild the chrome and the current screen in the new palette.
@@ -141,6 +149,7 @@ final class SpinTheBottleViewController: UIViewController {
 
     @objc private func closeTapped() {
         Haptics.impact(.light)
+        GameSound.play(.tap)
         save()
         view.endEditing(true)
         context.close()

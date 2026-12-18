@@ -242,11 +242,10 @@ final class GameSoundEngine {
         }
     }
 
-    /// `.ambient` unless a game already picked a category (Sing It Back's `.playAndRecord` / `.playback` stay).
+    /// `.ambient` unless a game already picked a category (Sing It Back's `.playAndRecord` / `.playback` stay) —
+    /// the shared policy, `GameAudioSession`.
     private func activateSession() {
-        let s = AVAudioSession.sharedInstance()
-        if s.category == .soloAmbient { try? s.setCategory(.ambient, mode: .default, options: [.mixWithOthers]) }
-        try? s.setActive(true)
+        GameAudioSession.activateForCoreSound()
     }
 
     /// After an interruption / route or configuration change / media reset: running again if music is wanted.

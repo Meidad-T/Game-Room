@@ -167,6 +167,8 @@ final class SpinTheBottleTableView: UIView {
     private var target = 0
     private var lastTick: CFTimeInterval = 0
     private var lastFrameAngle: Double = 0
+    /// Bottle angle at the last whirr swish (one every half turn).
+    private var lastWhirr: Double = 0
     private var reduceMotion = false
     var isSpinning: Bool { plan != nil || windup != nil }
     /// A finger is holding the bottle.
@@ -461,6 +463,8 @@ final class SpinTheBottleTableView: UIView {
         lastFrameAngle = angle
         chosenIndex = nil
         Haptics.impact(.light)
+        GameSound.play(.whoosh, volume: 0.7, pitch: 0.8)
+        lastWhirr = angle
         onSpinStarted?()
         if let f = freezeFraction, let p = plan {
             // DEBUG: a still frame mid-spin.
@@ -502,6 +506,7 @@ final class SpinTheBottleTableView: UIView {
         let t = now - planStart
         if t < p.duration {
             setAngle(p.angle(at: t))
+            whirr(speed: abs(p.speed(at: t)))
             tickHaptics(speed: abs(p.speed(at: t)), now: now)
             return
         }
@@ -517,6 +522,15 @@ final class SpinTheBottleTableView: UIView {
         landed()
     }
 
+    /// The whirr of the spinning bottle: a swish every half turn, higher and louder the faster it goes.
+    private func whirr(speed: Double) {
+        guard abs(angle - lastWhirr) >= Double.pi else { return }
+        lastWhirr = angle
+        let k = Float(min(1, speed / 14))
+        guard k > 0.08 else { return }
+        GameSound.play(.whoosh, volume: 0.12 + 0.4 * k, pitch: 0.7 + 0.65 * k)
+    }
+
     /// Selection ticks as the neck passes a seat while slowing down (at most one per 60 ms).
     private func tickHaptics(speed: Double, now: CFTimeInterval) {
         defer { lastFrameAngle = angle }
@@ -528,6 +542,7 @@ final class SpinTheBottleTableView: UIView {
             if a != b, now - lastTick >= 0.06 {
                 lastTick = now
                 Haptics.selection()
+                GameSound.play(.tick, volume: 0.45, pitch: 1.15)
                 chips[i].nudge()
             }
         }
@@ -538,6 +553,8 @@ final class SpinTheBottleTableView: UIView {
         angle = SpinTheBottleSpin.normalized(angle)
         applyAngle()
         Haptics.impact(.medium)
+        GameSound.play(.select, volume: 1.1, pitch: 0.8)   // the ding on landing
+        GameSound.play(.sparkle, volume: 0.6)
         chosenIndex = i
         if chips.indices.contains(i) {
             chips[i].pop()

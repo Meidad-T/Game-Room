@@ -168,11 +168,19 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         // The engine stops itself on a hardware change (headphones in/out, a Bluetooth route, the session settling
         // right after the switch to play-and-record): during the count-in the mic is simply restarted (nothing is
         // committed yet), while recording the take ends there and what was sung is scored.
-        observers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] _ in
+        observers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] n in
+            let source = n.object as AnyObject?
             MainActor.assumeIsolated {
-                guard let self, self.recorder != nil else { return }
+                // Only the recorder's own engine: Game Room's core sound engine reconfigures too when the category
+                // switches to play-and-record, and that must not end a take.
+                guard let self, let r = self.recorder, source === r.audioEngine else { return }
                 if self.mode == .countIn { self.restartRecorder() } else if self.mode == .recording { self.audioInterrupted() }
             }
+        })
+        // The Sound effects switch (tap your avatar): the playback mutes / unmutes itself (SingItBackAudio); the hint
+        // says why it's quiet.
+        observers.append(nc.addObserver(forName: GameSound.settingsDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshHint() }
         })
         // Low memory: forget the spoken syllables (they come back from the tmp files) and the re-sung hums.
         observers.append(nc.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
@@ -381,7 +389,20 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         return legs[0] > 0 ? "a looong glide up to a squeak" : "a looong glide down to a growl"
     }
 
+    /// The hint the flow asked for last (the sounds-off line can stand in for it while something would play).
+    private var hintText: String?
+    static let soundsOffHint = "Sounds are off \u{2014} tap your avatar to turn them on"
+
     private func setHint(_ text: String?) {
+        hintText = text
+        refreshHint()
+    }
+
+    /// Sound effects off: while the demo singer / a take would be heard, the hint says so (the game stays playable
+    /// silently: the staff, the playhead and the mouths still move).
+    private func refreshHint() {
+        let listening = mode == .demo || playing != nil
+        let text = !SingItBackAudio.soundOn && listening ? Self.soundsOffHint : hintText
         hint.attributedText = text.map { SingItBackArt.text($0, 13, .semibold, Theme.P.textDim) }
         hint.isHidden = text == nil
     }
@@ -668,6 +689,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         SingItBackAudio.setSession(.round)
         lastBounced = -1
         playing = .demo
+        refreshHint()
         let ok = audio.play(samples: d.x, sampleRate: d.rate) { [weak self] in
             MainActor.assumeIsolated { self?.finishDemo(id: id) }
         }
@@ -1431,6 +1453,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
                 MainActor.assumeIsolated { self?.playbackEnded() }
             }
             if !ok { self.playing = nil }
+            self.refreshHint()
             started?(ok)
         }
     }
@@ -1449,10 +1472,12 @@ final class SingItBackStage: GameStage<SingItBackRules> {
             ok = audio.play(file: file) { [weak self] in MainActor.assumeIsolated { self?.playbackEnded() } }
         }
         if !ok { playing = nil }
+        refreshHint()
     }
 
     private func playbackEnded() {
         playing = nil
+        refreshHint()
         staff?.setPlayhead(ms: nil)
         for m in mouths { m.yScale = 1 }
         if mode != .demo && mode != .intro && mode != .ready { SingItBackAudio.relax() }

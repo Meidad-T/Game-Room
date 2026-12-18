@@ -266,6 +266,7 @@ final class SpinTheBottleSetupView: UIView {
             Haptics.notify(.warning)
         case .success:
             Haptics.impact(.light)
+            GameSound.play(.pop)
             UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseIn], animations: {
                 self.entry.alpha = 0
                 self.entry.transform = CGAffineTransform(translationX: -24, y: 0)
@@ -297,6 +298,7 @@ final class SpinTheBottleSetupView: UIView {
             return
         }
         Haptics.impact(.medium)
+        GameSound.play(.go)
         endEditing(true)
         game.beginPlay()
     }

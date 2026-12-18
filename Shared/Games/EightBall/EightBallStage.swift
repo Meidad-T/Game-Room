@@ -103,6 +103,12 @@ final class EightBallStage: GameStage<EightBallRules> {
     private var lastTick = 0
     private var shooting = false
     private let selection = UISelectionFeedbackGenerator()
+    /// Aiming / power ticks: the prepared generator (low latency), silenced by the Haptics switch like every haptic.
+    private func aimTick() {
+        guard Haptics.isEnabled else { return }
+        selection.selectionChanged()
+    }
+    private var lastSoundT = -1.0
 
     // MARK: Playback
 
@@ -544,7 +550,7 @@ final class EightBallStage: GameStage<EightBallRules> {
         if abs(k) <= 10 { k = 0 }
         guard k != spin else { return }
         spin = k
-        selection.selectionChanged()
+        aimTick()
         layoutSpin()
     }
 
@@ -806,6 +812,11 @@ final class EightBallStage: GameStage<EightBallRules> {
             } else {
                 self.haptic(move.p > 650 ? .heavy : .medium)
             }
+            // The cue tip on the cue ball: a short knock, firmer with power.
+            let power = Float(max(0, min(1000, move.p))) / 1000
+            self.playSound(.tap, volume: 0.6 + 0.8 * power, pitch: 1.15)
+            self.playSound(.bonk, volume: 0.3 + 0.4 * power, pitch: 1.7)
+            self.lastSoundT = -1
             self.playback = Playback(outcome: outcome, t: 0, rate: isReplay ? 1.15 : 1, before: before, after: after,
                                      nextEvent: 0, prev: start, completion: completion)
             self.lastTime = nil
@@ -862,7 +873,26 @@ final class EightBallStage: GameStage<EightBallRules> {
         if pb.t >= last { finish(pb) }
     }
 
+    /// Ball-on-ball = a clack (louder the faster), cushion = a soft thud; throttled so a break never clatters.
+    private func playEventSound(_ e: EightBallEvent) {
+        switch e.kind {
+        case .pocket:
+            break   // pocketBall
+        case .ball:
+            guard e.speed > 0.3, e.t - lastSoundT > 0.03 else { return }
+            lastSoundT = e.t
+            let k = Float(min(1, e.speed / 4))
+            playSound(.chipClink, volume: 0.25 + 0.75 * k, pitch: 0.82)
+            playSound(.tap, volume: 0.3 + 0.6 * k, pitch: 1.5)
+        case .cushion:
+            guard e.speed > 0.8, e.t - lastSoundT > 0.05 else { return }
+            lastSoundT = e.t
+            playSound(.bonk, volume: 0.2 + 0.4 * Float(min(1, e.speed / 4)), pitch: 0.62)
+        }
+    }
+
     private func handle(_ e: EightBallEvent, before: R.State) {
+        playEventSound(e)
         switch e.kind {
         case .pocket:
             pocketBall(e.a, pocket: e.b, before: before)
@@ -901,6 +931,13 @@ final class EightBallStage: GameStage<EightBallRules> {
         }()
         let color: UIColor = n == 0 ? D.rose : (n == 8 ? D.gold : EightBallArt.color(n).shade(0.15))
         burst(at: hole, color: color, big: n == 8 || mine)
+        // The drop: a hollow thunk in the pocket, + a bright blip for one of mine, the soft "buh" for a scratch.
+        playSound(.bonk, volume: 0.9, pitch: 0.5)
+        if n == 0 {
+            playSound(.wrong, volume: 0.6)
+        } else if mine && n != 8 {
+            run(.wait(forDuration: 0.1)) { [weak self] in self?.playSound(.select, volume: 0.6) }
+        }
         if n != 0 {
             let icon = SKSpriteNode(texture: Art.trayBall(n, diameter: 18))
             icon.size = CGSize(width: 18, height: 18)
@@ -1167,7 +1204,7 @@ final class EightBallStage: GameStage<EightBallRules> {
             pull = max(0, min(1, (startY - p.y) / travel))
             cuePull = pull
             let tick = Int(pull * 20)
-            if tick != lastTick { lastTick = tick; selection.selectionChanged() }
+            if tick != lastTick { lastTick = tick; aimTick() }
             layoutCue()
             layoutPower()
         case .spin:
@@ -1178,7 +1215,7 @@ final class EightBallStage: GameStage<EightBallRules> {
             wheelPhase += dy
             drag = .wheel(lastY: p.y)
             let tick = Int(floor(wheelPhase / 8))
-            if tick != lastTick { lastTick = tick; selection.selectionChanged() }
+            if tick != lastTick { lastTick = tick; aimTick() }
             layoutWheel()
             layoutCue()
             updateGuide(visible: true)
@@ -1231,13 +1268,14 @@ final class EightBallStage: GameStage<EightBallRules> {
                 let dv = tablePoint(start) - cuePosition
                 if dv.length > T.ballRadius * 1.5 {
                     aimAngle = atan2(dv.y, dv.x)
-                    selection.selectionChanged()
+                    aimTick()
                 }
             }
             refreshControls()
         case .pocket(let k):
             calledPocket = k
             haptic(.medium)
+            playSound(.select)
             refreshControls()
         case .wheel, .spin:
             refreshControls()
@@ -1249,7 +1287,7 @@ final class EightBallStage: GameStage<EightBallRules> {
         let q = Vec2(Fixed.dq(Fixed.q(v.x, 10_000), 10_000), Fixed.dq(Fixed.q(v.y, 10_000), 10_000))
         placement = q
         let ok = R.canPlaceCue(at: q, in: s)
-        if ok != placementOK { placementOK = ok; if !ok { selection.selectionChanged() } }
+        if ok != placementOK { placementOK = ok; if !ok { aimTick() } }
         if ok { lastGoodPlacement = q }
         refreshControls()
     }
