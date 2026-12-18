@@ -659,7 +659,7 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         #if DEBUG
         // `-beatPadsAutoTap YES`: the stage plays its own round (bot taps fed through the real tap path + submit).
         if demoTaps.isEmpty, UserDefaults.standard.bool(forKey: "beatPadsAutoTap") {
-            var rng = SeededRandom(seed: s.seed, stream: 0xA070)
+            var rng = SeededRandom(seed: s.seed, stream: 0xA070 &+ UInt64(s.step))
             let bot = R.botMove(for: R.seatFor(step: s.step), in: s, rng: &rng).t
             demoTaps = stride(from: 0, to: bot.count - 1, by: 2).map { (bot[$0], bot[$0 + 1]) }
             demoTapIndex = 0

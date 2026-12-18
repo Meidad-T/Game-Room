@@ -117,7 +117,12 @@ final class BeatPadsAudio {
         // Whatever the stopped engine still held is stale (its times are gone): drop it, the stage re-schedules.
         for p in notePool + clickPool + instantPool { p.stop() }
         startEngine()
-        if engine.isRunning { onRestart?() }
+        guard engine.isRunning else { return }
+        // Let the fresh voices render once before host-time scheduling resumes (their timeline starts at play()).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self, self.isRunning else { return }
+            self.onRestart?()
+        }
     }
 
     private func startEngine() {

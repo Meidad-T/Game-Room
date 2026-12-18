@@ -67,7 +67,10 @@ metronome keeps going. Three rounds; highest total wins.
   free. Entries are removed when an own move for that step is animated; > 7 days pruned on write.
   Verified in the Lab: kill mid-LISTEN, relaunch the same seed -> "interrupted step=0".
 - Inside a live stage the round keeps running if Messages collapses; if it ends while input is off, the move waits in
-  `pendingMove` and is submitted as soon as input comes back.
+  `pendingMove` and is submitted as soon as input comes back (`deliver`). The interrupted card's auto-submit goes the
+  same way (before the review fix it called `submit` directly: with input off at that moment the move was dropped and
+  the stage hung in `.done`). The finished round is passed through the `interruptedMove` sanitizer too, so the host
+  can never reject it (an illegal move would be silently dropped and leave the round hanging).
 
 ## Audio (BeatPadsAudio — inside the game folder, no core change)
 - `AVAudioEngine` + pools of `AVAudioPlayerNode` -> main mixer: 7 note voices + 3 click voices (round-robin, scheduled
@@ -79,27 +82,39 @@ metronome keeps going. Three rounds; highest total wins.
   `AVAudioTime.hostTime(forSeconds:)`, minus `AVAudioSession.outputLatency`, so the beat is HEARD on the grid the taps
   are measured against.
 - Session `.ambient` + `.mixWithOthers` (silent switch respected; mixes with music). Engine starts in `didMove(to:)`,
-  stops in `willMove(from:)`. Interruption ended / engine configuration change / route change -> restart + the stage
-  re-schedules what's still ahead (`onRestart`); media services reset -> rebuild the graph. Every call is guarded
+  stops in `willMove(from:)`. Interruption ended / engine configuration change / route change / host (extension) or
+  app became active with the engine stopped -> restart: category + `setActive(true)` again (needed after an
+  interruption, and the category is gone after a media-services reset), the stale voices are stopped (no doubled
+  sounds), and 0.1 s later the stage re-schedules what's still ahead (`onRestart`; the fresh voices render once first);
+  media services reset -> rebuild the graph. Every call is guarded
   (`isRunning`), nothing throws or traps: without audio the game runs silently with visuals + haptics.
 
 ## Stage (BeatPadsStage + BeatPadsArt)
 - Scene: calm music stage. Dusk = deep indigo gradient, a soft violet glow behind the ring, warm low glow, faint
   concentric sound rings, a few stars; Daylight = pale sky -> peach, white haze, no stars.
 - Pads (`BeatPadsPad`): flat-top hexagon ring, radius = min((w − 16) / 2.8, h / 2.6, 140), pad = 0.8 x radius (SE in
-  iMessage: ~100 pt pads). Socket = the pad color laid thinly over indigo (white by day) with ONE soft lower shade + a
-  hairline rim; flat shape glyph with a flat lift shade. Lit = crisp spring (1.16 -> 1), soft glow, expanding ring.
+  iMessage: ~100 pt pads). Socket = a hint (12-13 %) of the pad color over indigo (white by day) with ONE soft,
+  shallow lower crescent, plus a thin rim in the pad's color (42-50 %, full while lit) — the earlier 20 % mix turned the
+  warm pads muddy brown and the half-disc shade read as a hard horizon; flat shape glyph with a flat lift shade. Lit = crisp spring (1.16 -> 1), soft glow, expanding ring.
   Hit test: nearest active pad within 0.64 x pad size; multi-touch on; taps read on touch-down from the touch's own
   timestamp. Round 1's unused pads are dimmed and ignored.
 - Center beat ring: a disc + thin ring that sends out a ripple on every beat (gold + stronger on the count-in) and shows
-  LISTEN / YOUR TURN / 4 · 3 · 2 · 1 / GO / PLAY.
+  LISTEN / YOUR TURN / 4 · 3 · 2 · 1 / GO / PLAY. Four beads on the ring (12, 3, 6, 9 o'clock) = the beats of the bar:
+  each beat lights its bead (the downbeat a little bigger, gold on the count-in) — the meter is visible, not only
+  heard. Beads only while a round's timeline runs.
 - Header: banner pill ("ROUND 2 · LISTEN" / "YOUR TURN" (gold) / "PLAY" (mint)) + the rhythm strip (track, a tick per
   beat, playhead). LISTEN draws the notes in their pad colors as they play; they clear for YOUR TURN; during PLAY each
   note appears only when judged (mint >= 70 points, gold 1-69, rose miss) — the rhythm itself stays a memory task.
-- Judgement pops: "PERFECT" (gold) / "GREAT" (mint) / "EARLY" (sky) / "LATE" (coral) / "MISS" (rose), 12 pt heavy caps
-  above (or below, bottom row) the pad, spring + 10 pt rise + fade. A note whose window passed pops a faint MISS on the
-  pad that was due.
-- Live judgement is a greedy preview (closest unjudged note on that pad); the card shows the rules' exact alignment.
+- Judgement chips: "PERFECT" (gold) / "GREAT" (mint) / "EARLY" (sky) / "LATE" (coral) / "MISS" (rose), 11 pt heavy
+  caps on a small capsule (dark glass by dusk / white by day + a tint and hairline in the word's color) above (or
+  below, bottom row) the pad; spring in (PERFECT bigger), 8 pt rise, fade. A newer chip on the same pad replaces the
+  old one at once (round 3's quick repeats used to stack two words). A note whose window passed (+ 60 ms grace for
+  touch delivery) pops a faint MISS on the pad that was due. No hint line during PLAY (the bottom chips need the room).
+- Live judgement = the rules' scoring: every tap (and every closed note window) re-runs `R.align` on the taps so far;
+  the chip shows the word of the note the new tap matched (MISS = matched nothing: extra / wrong pad, −5), the strip
+  dots follow the alignment, so the screen always agrees with the card. A later tap may re-assign an earlier one
+  (round 3: a late first tap of a quick pair first reads as an early second note; the real second tap moves it back
+  and the dots update). Was a greedy "closest unjudged note on that pad" preview that could disagree with the card.
 - Intro (automatic, ~0.35 s after the turn opens; after a friend's reveal first a "YOUR TURN" beat): "ROUND n" (gold)
   + "8 NOTES · 105 BPM · EIGHTHS + RESTS" + "Listen once, then play it back in time" + the friend's score for this round
   (or your total so far), ring dimmed; taps speed it up (x3). Then LISTEN on one continuous beat grid: 2 lead-in ticks,
@@ -124,8 +139,29 @@ metronome keeps going. Three rounds; highest total wins.
   checks intro -> listen -> count-in -> play -> submit end to end. Prints `BEATPADS:` lines to the console.
 
 ## Screenshots (re/shots/)
-bp_listen (R2 listen, pad lit), bp_countin_day (Daylight count-in "3"), bp_play_se (R3 mid-play, PERFECT / LATE pops,
-SE in iMessage), bp_summary (R3 card), bp_final, bp_reveal_se (friend recap, SE), bp_intro_day_se (Daylight intro, SE).
+bp_listen (R2 listen, pad lit), bp_countin_day (Daylight count-in "3"), bp_play_se (R3 mid-play, SE in iMessage),
+bp_summary (R3 card), bp_final, bp_reveal_se (friend recap, SE), bp_intro_day_se (Daylight intro, SE).
+After the review pass: bp_play_chips (R2 play: judgement chips, beat beads, rimmed sockets), bp_play_day_se (Daylight
+R3 play, SE), bp_countin_day_se (Daylight count-in, gold bead), bp_final_draw (GAME OVER after a full match played
+through the real tap path, `-auto YES -delay 21 -beatPadsAutoTap YES`), bp_interrupted_card (relaunch after a kill
+mid-LISTEN: the stored round is submitted, 5 misses).
+
+## Review pass (findings)
+- FIXED: interrupted card auto-submit with input off was dropped -> stage stuck in `.done` (now `deliver`).
+- FIXED: a finished round is sanitized (`interruptedMove`) before `submit` (an illegal move would hang the round).
+- FIXED: live judgement could disagree with the card (greedy "closest note on that pad"); now `R.align` on the taps so
+  far, dots re-assign; misses wait 60 ms past the window (touch delivery) so a late-but-valid tap never shows MISS first.
+- FIXED: audio restart didn't re-activate the session / re-set the category, kept stale voices, and nothing restarted
+  the engine when the host came back without an interruption-ended note.
+- FIXED (DEBUG): `-beatPadsAutoTap` used the same timing rng for both seats (every auto match was a draw).
+- NOT A BUG: taps exactly at ±250 ms match (0 points, no penalty), ±251 = miss + extra; double tap on one note = the
+  better tap counts, the other −5; a tap between a quick same-pad pair matches exactly one (fixed tie-break); taps
+  before −250 ms (count-in) are never recorded (soft press) and would be illegal; equal totals = draw.
+- NOT A BUG: clock mapping. Taps (`UITouch.timestamp`), events and audio (`hostTime(forSeconds:)` of the same uptime,
+  minus `outputLatency`) share one clock; the metronome grid is within 1 ms of every on-beat note
+  (`testMetronomeGridMatchesNoteTimes`), so tapping on the heard beat is Perfect (100). Bluetooth routes that
+  under-report latency remain the calibration idea below.
+- NOT A BUG: input — LISTEN, `.done`, card, interrupted and final modes ignore touches; intro taps only speed it up.
 
 ## Ideas / not done
 - Calibration screen for Bluetooth headphones (tap along to 8 clicks, store an offset) — `outputLatency` covers wired
