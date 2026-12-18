@@ -223,12 +223,17 @@ final class GameSoundMixer {
         if peak > 0.0005 { lastAudibleFrame = framesRendered }
     }
 
-    @inline(__always) private static func limit(_ x: Float) -> Float {
+    /// Output ceiling: -1 dBFS (0.891) is the most any sample can reach, whatever piles up (no clipping, and headroom
+    /// for the phone's own output stage).
+    static let ceiling: Float = 0.89
+
+    @inline(__always) static func limit(_ x: Float) -> Float {
         let a = abs(x)
         if a < 0.7 { return x }
-        // Smooth knee above 0.7, never past 1.
-        let over = (a - 0.7) / 0.3
-        let y = 0.7 + 0.3 * over / (1 + over)
+        // Smooth knee above 0.7 (slope 1 there), approaching the ceiling and never past it.
+        let k = ceiling - 0.7
+        let over = (a - 0.7) / k
+        let y = min(ceiling, 0.7 + k * over / (1 + over))
         return x < 0 ? -y : y
     }
 

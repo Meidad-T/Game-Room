@@ -102,6 +102,8 @@ struct MusicSpec {
     var crackle = false
     /// Layer of the chord stabs (the game-show pulse comes in with the claps; house piano with the arps).
     var stabLayer = MusicLayer.backbeat
+    /// Track trim (every note's gain): evens out the tracks' loudness, measured (`testTracksSitAtAConsistentLoudness`).
+    var level: Float = 1
 }
 
 // MARK: - The tracks (all original)
@@ -225,7 +227,7 @@ enum MusicSpecs {
                          sections: [a, b], order: [0, 0, 1, 0], kit: .brush, bassStyle: .round,
                          padStyle: .ep, stabStyle: nil, arpStyle: .vibes, leadStyle: .vibes,
                          bassLow: 36, chordLow: 55, arpLow: 67, bassGain: 0.8, padGain: 0.9, arpGain: 0.6, leadGain: 0.8,
-                         crash: false, riser: false)
+                         crash: false, riser: false, level: 1.26)   // +2 dB: the soft brushes / EP sat ~3 dB under the rest
     }()
 
     // STUDIO — lo-fi: dusty laid-back drums, warm wobbly keys, sub bass, vinyl crackle, a music-box melody.

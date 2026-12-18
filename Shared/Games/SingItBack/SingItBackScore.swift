@@ -18,7 +18,8 @@ import Foundation
 /// 3. The GLIDE (the long slide that ends the phrase) counts as 3 notes (a double glide as 4). Its pitch points come
 ///    from the sung 50 ms CONTOUR along the glide (`glide`), not from one note pitch: how closely it follows the path
 ///    (direction + shape, +-150 ms of slack, its own key within +-2 st), times how much of each leg's RANGE was
-///    covered (<= 30 % -> 0, >= 70 % -> full: a straight held note gets nothing) times SMOOTHNESS (jumps of
+///    covered (<= 30 % -> 0, >= 70 % -> full; both from-start-to-end AND the net gradual travel along the leg, so a
+///    straight held note — at the start, the end or with a scoop into it — gets nothing) times SMOOTHNESS (jumps of
 ///    > 2.5 st in 50 ms or breaks in the voice inside it: one is free, every further one costs 30 %; moving back
 ///    against the leg by more than a quarter of the way forward costs too, as much back as forward = 0). Even when the glide isn't
 ///    found as its own note (sung legato from the note before) the contour still earns its pitch points. A glide that
@@ -145,7 +146,10 @@ enum SingItBackScore {
         func index(_ ms: Int) -> Int { floorDiv(ms + offset - c.start, step) }
         // The contour around the glide, octave slips folded (a tracker slip or a yodel flip is not a jump of the line):
         // a pitch within 4 st of the target at its time stays; any other that jumped > 9 st from the one before (the
-        // first: from the target) moves by octaves toward it. A held note never gets folded into a glide.
+        // first: from the glide's pitch span — a note held at the glide's END pitch is inside it, never folded down an
+        // octave into a fake rise) moves by octaves toward it. A held note never gets folded into a glide.
+        let path = SingItBackPhrases.glidePath(legs)
+        let spanLo = p0 + (path.map(\.tenths).min() ?? 0), spanHi = p0 + (path.map(\.tenths).max() ?? 0)
         let kLo = index(on - 300), kHi = index(on + len + 500)
         var folded = [Int?](repeating: nil, count: kHi - kLo + 1)
         var prev: Int?
@@ -154,7 +158,7 @@ enum SingItBackScore {
             let ms = (k - kLo) * step + step / 2 - 300           // ~ ms from the glide's start
             let target = p0 + SingItBackPhrases.glideOffset(legs, permille: ms * 1000 / len)
             if abs(v - target) > 40 {
-                let ref = prev ?? target
+                let ref = prev ?? clamp(v, spanLo, spanHi)
                 while v - ref > 90 { v -= 120 }
                 while ref - v > 90 { v += 120 }
             }
@@ -194,19 +198,23 @@ enum SingItBackScore {
         }
         follow /= samples
 
-        // RANGE: per leg, the sung rise (fall) from around its start to around its end vs the leg's size.
-        let path = SingItBackPhrases.glidePath(legs)
+        // RANGE: per leg, the sung rise (fall) from around its start to around its end vs the leg's size — and the
+        // line must really travel it gradually along the leg: the net movement the right way in small steps (jumps
+        // left out) counts too, so a straight note with a scoop into it (or a jump from the note before) is no glide.
         let lo = on, hi = on + len + 200
         var rangeSum = 0, forward = 0, back = 0
         for (k, leg) in legs.enumerated() where 2 + 2 * k < path.count {
             let ta = on + path[1 + 2 * k].at * len / 1000, tb = on + path[2 + 2 * k].at * len / 1000
             let up = leg > 0
             // How far the line moves the right way along the leg, and how far back (vibrato barely; jumps of music do).
+            var legForward = 0, legBack = 0
             for q in index(ta)..<index(tb) {
                 guard let a = smoothed(q), let b = smoothed(q + 1), abs(b - a) <= 25 else { continue }   // jumps: see breaks
                 let d = up ? b - a : a - b
-                if d > 0 { forward += d } else { back -= d }
+                if d > 0 { legForward += d } else { legBack -= d }
             }
+            forward += legForward
+            back += legBack
             var from: Int?, to: Int?
             for q in index(max(lo, ta - 250))...index(min(hi, ta + 150)) {
                 guard let s = smoothed(q) else { continue }
@@ -217,7 +225,8 @@ enum SingItBackScore {
                 to = to.map { up ? max($0, s) : min($0, s) } ?? s
             }
             guard let from, let to else { continue }
-            let q = (up ? to - from : from - to) * 1000 / max(10, abs(leg) * 10)
+            let size = max(10, abs(leg) * 10)
+            let q = min(up ? to - from : from - to, legForward - legBack) * 1000 / size
             rangeSum += q <= 300 ? 0 : (q >= 700 ? 1000 : (q - 300) * 1000 / 400)
         }
         let range = rangeSum / max(1, legs.count)

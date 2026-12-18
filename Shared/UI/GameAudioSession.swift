@@ -4,7 +4,8 @@ import AVFoundation
 /// (Beat Pads, Sing It Back) all go through it, so none of them undoes what another one needs:
 /// - Resting category: `.ambient` + `.mixWithOthers` (the silent switch mutes it, other apps' audio keeps playing).
 /// - A game may take `.playback` (hear something over the silent switch, other audio ducks) or `.record`
-///   (`.playAndRecord` + speaker) while it needs it, then `relax()` back to `.ambient`.
+///   (`.playAndRecord` + speaker) while it needs it, then `relax()` back to `.ambient`. Taking `.record` stops any
+///   core music first (it must never be recorded).
 /// - `relax()` deactivates the session (other apps' audio comes back to full volume) only when the core engine is not
 ///   running: deactivating under a running engine would cut Game Room's own effects.
 /// - The core engine never changes a category a game took (`activateForCoreSound`): it only turns the default
@@ -21,6 +22,9 @@ public enum GameAudioSession {
     /// recorder started on an inactive session gets no input. False = the session refused (stay silent / no mic).
     @discardableResult
     public static func use(_ m: Mode) -> Bool {
+        // The microphone is about to listen: Game Room's background music (whoever asked for it) fades out first so it
+        // never ends up in a recording.
+        if m == .record { GameSound.stopMusic(fade: 0.15) }
         let s = AVAudioSession.sharedInstance()
         do {
             if mode != m || s.category != category(m) {

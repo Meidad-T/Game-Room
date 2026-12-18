@@ -255,8 +255,12 @@ final class GameMusicSequencer {
     /// Steps triggered so far (tests).
     private(set) var stepsTriggered = 0
 
+    /// The track's trim (`MusicSpec.level`).
+    private let level: Float
+
     init(bank: GameMusicBank, tempo: Double, intensity: Float) {
         self.bank = bank
+        level = bank.spec.level
         self.tempo = tempo
         targetTempo = tempo
         self.intensity = intensity
@@ -326,7 +330,7 @@ final class GameMusicSequencer {
         let chord = sec.chords[bar % sec.chords.count]
         func note(_ sample: GameSoundSample?, _ gain: Float, _ layer: Int, pan: Float = 0, group: Int = -1, release: Double = 0.03) {
             guard layerOn(layer) else { return }
-            emit(MusicEvent(sample: sample, offset: offset, gain: gain, pan: pan, layer: layer, group: group, release: release))
+            emit(MusicEvent(sample: sample, offset: offset, gain: gain * level, pan: pan, layer: layer, group: group, release: release))
         }
 
         // Drums (the fill takes over the second half of the section's last bar).

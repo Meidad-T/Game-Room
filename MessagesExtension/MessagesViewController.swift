@@ -70,6 +70,7 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
 
     override func didBecomeActive(with conversation: MSConversation) {
         super.didBecomeActive(with: conversation)
+        GameSoundEngine.shared.resume()   // the music a kept screen asked for comes back (see willResignActive)
         // LIVE: catch up on anything that arrived while we weren't active (no didReceive then).
         if let live = host as? LiveReceiving, live.liveMatchID != nil { live.refreshLive() }
     }
@@ -171,6 +172,9 @@ final class MessagesViewController: MSMessagesAppViewController, MatchTransport 
     override func willResignActive(with conversation: MSConversation) {
         super.willResignActive(with: conversation)
         flowLog("willResignActive", conversation.selectedMessage, conversation)
+        // Closed / another chat or iMessage app (Messages itself stays active, so no host-resign note): the music fades
+        // and the sound engine pauses now — the process may linger in the background.
+        GameSoundEngine.shared.suspend()
     }
 
     /// Live bubbles have one fixed 3:2 size for every state (Messages can't be asked to re-measure later).

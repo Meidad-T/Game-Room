@@ -397,6 +397,56 @@ final class SingItBackEngineTests: XCTestCase {
         XCTAssertTrue((5...70).contains(half.glide), "half glide \(half.glide)")
     }
 
+    /// A straight note where the glide should be earns NO glide credit, wherever it is held (the glide's start, its
+    /// middle, its end, in another key), with or without vibrato — exactly (the contour math) and with the synthetic
+    /// singer (every round, two voice set-ups, held at the start or jumped straight to the end).
+    func testAStraightNoteGetsNoGlideCredit() {
+        let p = glidePhrase()
+        let first = exact(p, shift: 0).contour.indices.first { $0 * 50 + 25 >= 2700 }!
+        func level(_ tenths: Int, base: Int) -> Int { (tenths - base + 2) / 5 + 1 }
+        for shift in [0, 70, -50] {
+            let f0 = exact(p, shift: shift)
+            let real = Score.score(f0, phrase: p)
+            XCTAssertEqual(real.glide, 100, "shift \(shift): the real glide")
+            // Start (620), middle (660), end (700) of the slide up 8 st from semitone 2, + the key shift.
+            for held in [620, 660, 700] {
+                for vibrato in [0, 5, 10] {      // +-0, 0.5, 1 st wobble at 5 Hz (a 4-step period of 50 ms)
+                    var f = f0
+                    for k in first..<f.contour.count where f.contour[k] > 0 {
+                        f.contour[k] = level(held + shift + [0, vibrato, 0, -vibrato][k % 4], base: f0.contourBase)
+                    }
+                    f.notes[4].p = held + shift
+                    let what = "held \(held) shift \(shift) vibrato \(vibrato)"
+                    let s = Score.score(f, phrase: p)
+                    XCTAssertEqual(s.glide, 0, what)
+                    XCTAssertEqual(s.notes[4].pitch, 0, what)
+                    XCTAssertLessThanOrEqual(s.total, real.total - 30, what)
+                    let g = Score.glide(Score.Contour(f), phrase: p, note: 4, offset: 0, shift: shift)
+                    XCTAssertEqual(g.points, 0, "\(what): \(g)")
+                }
+            }
+        }
+        // The synthetic singer: the glide note sung straight (its start pitch, or jumped right to its end pitch).
+        var worst = 0
+        for seed in UInt64(1)...6 {
+            for r in 0..<3 {
+                let ph = phrase(seed &* 7919, r, Int(seed % 2))
+                var st = copier(seed)
+                st.vibratoDepth = [0.0, 0.35][Int(seed % 2)]
+                let atStart = sing(ph, st) { notes in notes[notes.count - 1].legs = [] }.score
+                let atEnd = sing(ph, st) { notes in
+                    let last = notes.count - 1
+                    notes[last].midi += Double(notes[last].legs.reduce(0, +))
+                    notes[last].legs = []
+                }.score
+                worst = max(worst, atStart.glide, atEnd.glide)
+                XCTAssertLessThanOrEqual(atStart.glide, 5, "seed \(seed) r\(r): held at the start")
+                XCTAssertLessThanOrEqual(atEnd.glide, 5, "seed \(seed) r\(r): held at the end")
+            }
+        }
+        print("SingItBack straight note: worst glide credit \(worst)")
+    }
+
     func testRobotReplayOfARecordingSoundsLikeIt() {
         for seed in UInt64(1)...2 {
             let p = phrase(seed &* 61, 2)

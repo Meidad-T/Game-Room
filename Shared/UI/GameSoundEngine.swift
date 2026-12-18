@@ -250,7 +250,7 @@ final class GameSoundEngine {
 
     /// After an interruption / route or configuration change / media reset: running again if music is wanted.
     private func recover() {
-        guard !suspended, request != nil || playingTrack != nil else { return }
+        guard !suspended, musicWanted || playingTrack != nil else { return }
         guard ensureRunning() else { return }
         if playingTrack == nil { startRequested(fade: 0.8) }
     }
@@ -283,7 +283,8 @@ final class GameSoundEngine {
         idleTimer = t
     }
 
-    /// Nothing audible for 4 s and no music wanted: pause (saves battery; the next sound restarts it).
+    /// Nothing audible for 4 s and no music wanted: pause (saves battery; the next sound restarts it). A track asked
+    /// for while Music is off doesn't count (it is kept so it comes back, `musicEnabledChanged` restarts the engine).
     private func pauseIfIdle() {
         guard let e = engine, e.isRunning else { idleTimer?.invalidate(); idleTimer = nil; return }
         #if DEBUG
@@ -293,11 +294,14 @@ final class GameSoundEngine {
         }
         #endif
         let silentFrames = mixer.framesRendered - mixer.lastAudibleFrame
-        guard request == nil, playingTrack == nil, !mixer.musicAlive, mixer.activeVoices == 0,
+        guard !musicWanted, playingTrack == nil, !mixer.musicAlive, mixer.activeVoices == 0,
               Double(silentFrames) > 4 * GameSoundMixer.sampleRate else { return }
         e.pause()
         idleTimer?.invalidate(); idleTimer = nil
     }
+
+    /// A track is asked for AND Music is on (a request kept while Music is off doesn't keep the engine running).
+    var musicWanted: Bool { request != nil && GameSound.musicEnabled }
 
     /// Memory warning: drop the compiled tracks that aren't playing.
     private func purge() {

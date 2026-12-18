@@ -149,7 +149,30 @@ final class GameSoundTests: XCTestCase {
         let (l, _) = render(m, seconds: 0.1)
         XCTAssertLessThanOrEqual(m.activeVoices, GameSoundMixer.voiceCount)
         XCTAssertGreaterThan(m.activeVoices, 40)
-        XCTAssertLessThanOrEqual(l.map(abs).max() ?? 0, 1, "the limiter keeps a pile-up below full scale")
+        XCTAssertLessThanOrEqual(l.map(abs).max() ?? 0, GameSoundMixer.ceiling, "the limiter keeps a pile-up below -1 dBFS")
+    }
+
+    /// Whatever piles up (every layer of the loudest track + big effects at double volume on top), no output sample
+    /// reaches -1 dBFS; and the limiter is transparent below its knee.
+    func testOutputNeverPassesMinusOneDBFS() {
+        XCTAssertEqual(GameSoundMixer.limit(0.5), 0.5)
+        XCTAssertEqual(GameSoundMixer.limit(-0.69), -0.69)
+        XCTAssertLessThan(GameSoundMixer.limit(1000), 0.8913)
+        XCTAssertLessThan(GameSoundMixer.limit(0.8), 0.8)
+        var big: Float = 0
+        for track in GameMusicTrack.allCases {
+            let (m, _) = musicMixer(track, intensity: 1)
+            let (l, r) = render(m, seconds: 4) { b in
+                guard b % 15 == 0 else { return }
+                for e in [GameSoundEffect.win, .bonk, .correct, .splash] {
+                    m.send(.play(GameSoundEffectsRenderer.render(e), gain: e.gain * 2, step: 1, pan: 0, duck: 1))
+                }
+            }
+            let peak = max(l.map(abs).max() ?? 0, r.map(abs).max() ?? 0)
+            big = max(big, peak)
+            XCTAssertLessThan(peak, 0.8913, "\(track): peak \(db(peak)) dBFS")
+        }
+        print("GameSound stress peak \(db(big)) dBFS")
     }
 
     // MARK: Music
@@ -284,6 +307,43 @@ final class GameSoundTests: XCTestCase {
         GameSound.stopMusic(owner: a)
         XCTAssertNil(GameSound.requestedTrack)
         XCTAssertNil(eng.playingTrack)
+    }
+
+    /// The music tracks at the same intensity sit at a similar loudness (no track jumps out when the next game starts),
+    /// and their peaks stay below -1 dBFS.
+    func testTracksSitAtAConsistentLoudness() {
+        for intensity: Float in [0.5, 0.9] {
+            var levels: [GameMusicTrack: Float] = [:]
+            for track in GameMusicTrack.allCases {
+                let (m, _) = musicMixer(track, intensity: intensity)
+                let (l, r) = render(m, seconds: 8)
+                let body = Int(rate)...
+                levels[track] = db(sqrt((pow(rms(l[body]), 2) + pow(rms(r[body]), 2)) / 2))
+                let peak = max(l.map(abs).max() ?? 0, r.map(abs).max() ?? 0)
+                XCTAssertLessThan(peak, 0.8913, "\(track) at \(intensity): peak \(db(peak)) dBFS")
+            }
+            let v = levels.values
+            let spread = (v.max() ?? 0) - (v.min() ?? 0)
+            print("GameSound loudness at \(intensity): " + GameMusicTrack.allCases.map { "\($0.rawValue) \(String(format: "%.1f", levels[$0]!))" }.joined(separator: ", ") + " dB (spread \(String(format: "%.1f", spread)))")
+            XCTAssertLessThanOrEqual(spread, 2.5, "tracks at \(intensity): \(levels)")
+        }
+    }
+
+    /// Music switched off keeps the request (it comes back) but no longer counts as music wanted, so the idle engine
+    /// pauses; a recording session stops any music first.
+    func testMusicOffLetsTheEngineIdleAndRecordingStopsTheMusic() {
+        let eng = GameSoundEngine.shared
+        GameSound.startMusic(.lounge, owner: self)
+        XCTAssertTrue(eng.musicWanted)
+        GameSound.musicEnabled = false
+        XCTAssertEqual(GameSound.requestedTrack, .lounge)
+        XCTAssertFalse(eng.musicWanted, "a kept request while Music is off doesn't keep the engine awake")
+        GameSound.musicEnabled = true
+        XCTAssertTrue(eng.musicWanted)
+        GameAudioSession.use(.record)
+        XCTAssertNil(GameSound.requestedTrack, "the microphone never records the music")
+        XCTAssertNil(eng.playingTrack)
+        GameAudioSession.relax()
     }
 
     func testSuspendFadesMusicAndResumeBringsItBack() {
