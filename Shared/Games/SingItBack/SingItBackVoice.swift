@@ -13,6 +13,19 @@ enum SingItBackFormants {
         ([500, 880, 2450, 3300], [70, 90, 150, 200]),     // oh
         ([300, 870, 2240, 3300], [60, 90, 150, 200]),     // oo
     ]
+    /// Measured American English averages (Hillenbrand et al. 1995: men, women, children; F4 estimated) — a
+    /// different "population" from the model table, used to check the classifier on voices it wasn't built from.
+    static let measured: [String: [Set4]] = [
+        "men": [([342, 2322, 3000, 3600], [60, 100, 150, 200]), ([580, 1799, 2605, 3500], [70, 100, 150, 200]),
+                ([768, 1333, 2522, 3400], [90, 110, 160, 200]), ([497, 910, 2459, 3300], [70, 90, 150, 200]),
+                ([378, 997, 2343, 3300], [60, 90, 150, 200])],
+        "women": [([437, 2761, 3372, 4100], [70, 110, 170, 230]), ([731, 2058, 2979, 4000], [80, 110, 170, 230]),
+                  ([936, 1551, 2815, 3900], [100, 120, 180, 230]), ([555, 1035, 2828, 3800], [80, 100, 170, 230]),
+                  ([459, 1105, 2735, 3800], [70, 100, 170, 230])],
+        "children": [([452, 3081, 3702, 4400], [80, 120, 180, 250]), ([749, 2267, 3310, 4300], [90, 120, 180, 250]),
+                     ([1002, 1688, 2950, 4200], [110, 130, 190, 250]), ([597, 1137, 2987, 4100], [90, 110, 180, 250]),
+                     ([494, 1345, 2988, 4100], [80, 110, 180, 250])],
+    ]
     static let nasalM: Set4 = ([250, 1100, 2300, 3300], [60, 200, 250, 300])
     static let nasalN: Set4 = ([250, 1600, 2500, 3300], [60, 200, 250, 300])
     static let liquidL: Set4 = ([360, 1000, 2700, 3400], [70, 120, 200, 250])
@@ -60,6 +73,7 @@ enum SingItBackVoice {
         var choir = 1                // number of voices (3 = the demo "robot choir")
         var formantJitter = 0.0      // per-vowel random formant detuning (fraction, e.g. 0.08): a "different person"
         var bandwidth = 1.0          // formant bandwidth multiplier (breathier / duller voices > 1)
+        var vowelTable: [SingItBackFormants.Set4]? = nil   // own formant table (ee, eh, ah, oh, oo), e.g. measured data
         var gain = 0.5               // output peak
         var seed: UInt64 = 1
 
@@ -206,7 +220,8 @@ enum SingItBackVoice {
         var c = Control()
         let n = notes[i]
         let scale = style.formantScale
-        let vowelSet = personal(SingItBackFormants.vowel(n.vowel, scale: scale), style: style, key: n.vowel.rawValue)
+        let vowelSet = personal(style.vowelTable.map { $0[n.vowel.rawValue] } ?? SingItBackFormants.vowel(n.vowel, scale: scale),
+                                style: style, key: n.vowel.rawValue)
         let prevMidi = i > 0 ? notes[i - 1].midi : n.midi - (n.slide ? 5 : 0)
         let cStart = starts[i]
         let nextStart = i + 1 < notes.count ? starts[i + 1] : Double.infinity

@@ -24,6 +24,8 @@ enum SingItBackAnalyzer {
     static let yinWindow = 512
     static let tauMin = 14
     static let tauMax = 229
+    static let yinThreshold: Float = 0.15
+    static let dipFlat: Float = 6
     /// ms from frame index to frame centre time.
     static func frameMs(_ f: Int) -> Int { f * 10 + 16 }
 
@@ -173,8 +175,8 @@ enum SingItBackAnalyzer {
                 }
                 var minD: Float = 10, minT = tauMin
                 for tau in tauMin...tauMax where dp[tau] < minD { minD = dp[tau]; minT = tau }
-                // Relative threshold: the shortest period that is nearly as periodic as the best one.
-                let thr = max(0.12, minD + 0.1)
+                // Absolute threshold (the first clearly periodic lag = the shortest period), else the global minimum.
+                let thr = yinThreshold
                 var best = minT
                 var tau = tauMin
                 while tau < tauMax {
@@ -184,6 +186,22 @@ enum SingItBackAnalyzer {
                         break
                     }
                     tau += 1
+                }
+                // Octave-up guard: a strong 2nd harmonic (F1 on it) can dip at half the period; if twice the lag is
+                // clearly more periodic, that's the real period.
+                if dp[best] > 0.05, best > 1, 2 * best + 3 <= tauMax {
+                    var b2 = 2 * best
+                    for t in (2 * best - 2)...(2 * best + 2) where d[t] < d[b2] { b2 = t }
+                    /// Interpolated minimum of the raw difference, relative to the frame energy (no lag bias, no
+                    /// integer-lag error at high pitch).
+                    func floorAt(_ t: Int) -> Double {
+                        let a = Double(d[t - 1]), b = Double(d[t]), c = Double(d[t + 1])
+                        let den = a - 2 * b + c
+                        let m = den > 0 ? b - (a - c) * (a - c) / (8 * den) : b
+                        return max(0, m) / max(1e-12, e0 + cs[s + t + w] - cs[s + t])
+                    }
+                    let a1 = floorAt(best), a2 = floorAt(b2)
+                    if a1 > 0.03 && a2 < 0.5 * a1 { best = b2 }
                 }
                 var shift = 0.0
                 if best > 1 && best < tauMax {
@@ -285,7 +303,12 @@ enum SingItBackAnalyzer {
             var cuts: [Int] = []
             // Energy dips (consonants inside legato).
             if g - f >= 12 {
-                for k in (f + 5)...(g - 5) where max(dip(es, k, f, g), dip(ds, k, f, g)) >= 4.5 {
+                for k in (f + 5)...(g - 5) {
+                    let depth = max(dip(es, k, f, g), dip(ds, k, f, g))
+                    guard depth >= 4.5 else { continue }
+                    // Same pitch on both sides (a held note's vibrato / room wobble, or "la la" on one note): deeper dip needed.
+                    let before = median((k - 5...k - 2).map { frames[$0].midi }), after = median((k + 2...k + 5).map { frames[$0].midi })
+                    if abs(after - before) < 0.5 && depth < dipFlat { continue }
                     if let last = cuts.last, k - last < 6 {
                         // Two minima of one dip: keep the deeper.
                         if ds[k] + es[k] < ds[last] + es[last] { cuts[cuts.count - 1] = k }
@@ -371,8 +394,14 @@ enum SingItBackAnalyzer {
     static func harmonicCount(_ f0: Double) -> Int { max(1, min(60, Int(4700 / f0))) }
 
     /// Model envelope of vowel `v` with formant scale `w` at pitch f0.
-    static func prototype(_ v: SingItBackVowel, warp w: Double, f0: Double) -> [Double] {
-        let set = SingItBackFormants.vowel(v, scale: w)
+    static let useVariants = true
+
+    static func prototype(_ v: SingItBackVowel, warp w: Double, f0: Double, variant: Int = 0) -> [Double] {
+        var set = SingItBackFormants.vowel(v, scale: w)
+        if variant == 1, let men = SingItBackFormants.measured["men"] {
+            let m = men[v.rawValue]
+            set = (m.f.map { $0 * w }, m.bw.map { $0 * (0.6 + 0.4 * w) })
+        }
         let amps = (1...harmonicCount(f0)).map { h -> Double in
             20 * log10(SingItBackFormants.gain(Double(h) * f0, set) / Double(h) + 1e-9)
         }
@@ -380,8 +409,8 @@ enum SingItBackAnalyzer {
     }
 
     /// Distance between envelopes after removing level and a penalised tilt.
-    static var floorDB = 40.0
-    static var tiltPenalty = 8.0
+    static let floorDB = 40.0
+    static let tiltPenalty = 8.0
 
     /// Envelope with everything more than `floorDB` under its peak raised to that floor (noise, leakage and the
     /// model's deep valleys don't count; only the top of the spectrum shapes the vowel).
@@ -477,7 +506,9 @@ enum SingItBackAnalyzer {
         var weight: [Double] = []
         for n in notes {
             guard let (env, f0) = observedEnvelope(n, frames: frames, signal: x, setup: setup) else { dist.append(nil); weight.append(0); continue }
-            dist.append(warps.map { w in SingItBackVowel.allCases.map { distance(env, prototype($0, warp: w, f0: f0), f0: f0) } })
+            dist.append(warps.map { w in SingItBackVowel.allCases.map { v in
+                (0..<(useVariants ? 2 : 1)).map { distance(env, prototype(v, warp: w, f0: f0, variant: $0), f0: f0) }.min()!
+            } })
             weight.append(Double(n.b - n.a + 1))
         }
         // Voice size for the whole recording.

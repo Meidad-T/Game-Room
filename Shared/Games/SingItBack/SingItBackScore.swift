@@ -16,7 +16,8 @@ import Foundation
 ///      vowel chain -> 35%, else 0. Consonants (b, d, k, m, l, r...) are NOT judged: they are too short and too
 ///      device/mic dependent to classify reliably; the vowel carries the "word" you hear in a sung syllable.
 /// 3. Extra sung notes inside the phrase (spamming syllables to fish for matches) beyond a small allowance
-///    (max(1, notes/4)) scale every sub-score down by 7% each (at most to 50%).
+///    (max(1, notes/4)) scale every sub-score down by 7% each (at most to 50%). A piece within 1.5 semitones of the
+///    matched note before or after it is a fragment (a held note heard in parts, an echo), not an extra note.
 /// Sub-scores and total are 0...100; total = (2 * pitch + rhythm + words) / 4.
 enum SingItBackScore {
     struct NoteResult: Equatable {
@@ -146,10 +147,19 @@ enum SingItBackScore {
                 notes[i] = r
                 sp += r.pitch; sr += r.rhythm; sw += r.words
             }
-            // Extra notes sung inside the phrase (100 ms or longer).
+            // Extra notes sung inside the phrase (100 ms or longer). A piece at the pitch of the matched note just before
+            // or after it (a held note heard in parts, its echo) is not an extra note.
             let lo = targets[0].on + offset - 300, hi = targets[n - 1].end + offset + 300
             var extras = 0
-            for j in 0..<m where !used[j] && sung[j].dur >= 100 && sung[j].on >= lo && sung[j].on <= hi { extras += 1 }
+            for j in 0..<m where !used[j] && sung[j].dur >= 100 && sung[j].on >= lo && sung[j].on <= hi {
+                var prev = j - 1, next = j + 1
+                while prev >= 0 && !used[prev] { prev -= 1 }
+                while next < m && !used[next] { next += 1 }
+                let p = sung[j].p
+                let fragment = p > 0 && ((prev >= 0 && sung[prev].p > 0 && abs(sung[prev].p - p) <= 15) ||
+                                         (next < m && sung[next].p > 0 && abs(sung[next].p - p) <= 15))
+                if !fragment { extras += 1 }
+            }
             let over = max(0, extras - max(1, n / 4))
             let factor = max(500, 1000 - 70 * over)
             func sub(_ s: Int) -> Int { (s * factor / 1000 / n + 5) / 10 }      // 0...100
