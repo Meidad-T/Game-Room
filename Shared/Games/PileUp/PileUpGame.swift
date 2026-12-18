@@ -12,7 +12,7 @@ final class PileUpGame: NSObject, GamePlugin {
 
     static let descriptor = GameDescriptor(
         id: "pile-up", name: "Pile Up", tagline: "Match a color, stack the draws, dump a whole hand. 2–8 players, live.",
-        category: .partyOnline, seats: 8, rulesVersion: 1, accent: accent, sortKey: 15, revealsScoresInBubble: true,
+        category: .party, seats: 8, rulesVersion: 1, accent: accent, sortKey: 15, revealsScoresInBubble: true,
         live: LivePlay(minSeats: 2, turnSeconds: 25))
 
     static func makeStage() -> GameStage<PileUpRules> { PileUpStage() }

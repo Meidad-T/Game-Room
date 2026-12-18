@@ -184,9 +184,9 @@ public final class GamePickerView: UIView, UICollectionViewDataSource, UICollect
             group.interItemSpacing = .fixed(spacing)
             let section = NSCollectionLayoutSection(group: group)
             section.interGroupSpacing = spacing
-            section.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: inset, bottom: 18, trailing: inset)
+            section.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: inset, bottom: 12, trailing: inset)
             let header = NSCollectionLayoutBoundarySupplementaryItem(
-                layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(30)),
+                layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(26)),
                 elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
             section.boundarySupplementaryItems = [header]
             return section

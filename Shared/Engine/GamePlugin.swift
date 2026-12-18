@@ -3,25 +3,25 @@ import SpriteKit
 
 /// Categories shown as sections in the game picker.
 public enum GameCategory: String, CaseIterable, Codable {
-    /// Newly added games (shown first in the picker while they're fresh).
+    /// Picker order = declaration order. Empty sections are hidden.
+    /// Newly added games (shown first while they're fresh).
     case new = "New"
-    case classic = "Classic"
-    case sports = "Sports"
     /// Race-the-clock games (Math Quiz, TimeTap).
     case time = "Time"
-    /// Color games (Color Contest, Color Mixer).
-    case paint = "Paint"
+    /// Playful one-offs: color games, arcade fun (Color Contest, Color Mixer, Burrow Bop).
+    case fun = "Fun"
+    case sports = "Sports"
     case arcade = "Arcade"
     /// Rhythm and singing games (Beat Pads, Sing It Back).
     case music = "Music"
-    /// Live group games played together across phones (Pile Up).
-    case partyOnline = "Party · Online"
-    /// One phone passed around the room (Spin the Bottle).
-    case party = "Party · One Phone"
+    case classic = "Classic"
+    /// Group games: live online (Pile Up) and one phone passed around (Spin the Bottle).
+    case party = "Party"
     case board = "Board"
     case cards = "Cards"
     case word = "Word"
 }
+
 
 /// LIVE group play (docs/specs/LIVE_PLAY.md): a lobby before the match, `minSeats...seats` players, every move sent
 /// automatically, live receive, per-entry timestamps, timeout claims and fork choice. nil on classic 2-seat games.

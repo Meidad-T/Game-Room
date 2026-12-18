@@ -1,6 +1,6 @@
 # Color Mixer — working notes
 
-Status: v1 playable (science + rules + studio stage + art + tests + Lab demos). `id` "color-mixer", category `.paint`,
+Status: v1 playable (science + rules + studio stage + art + tests + Lab demos). `id` "color-mixer", category `.fun`,
 rulesVersion 1, accent lagoon 0x23B5C8, `revealsScoresInBubble: true` (knowing the friend's round score is part of the
 fun), `supportsDaylight`. Shots (main checkout): `re/shots/color_mixer_1.jpg` (pour, rings, stir, brush stroke),
 `color_mixer_2.jpg` (score, 100 + confetti, friend reveal + YOUR TURN, final), `color_mixer_3.jpg` (Daylight, iPhone SE).

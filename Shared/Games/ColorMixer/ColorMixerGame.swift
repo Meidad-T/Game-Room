@@ -8,7 +8,7 @@ final class ColorMixerGame: NSObject, GamePlugin {
 
     static let descriptor = GameDescriptor(
         id: "color-mixer", name: "Color Mixer", tagline: "Pour five paints, mix, and match the color. Closest wins.",
-        category: .paint, rulesVersion: 1, accent: 0x23B5C8, sortKey: 20, revealsScoresInBubble: true)
+        category: .fun, rulesVersion: 1, accent: 0x23B5C8, sortKey: 20, revealsScoresInBubble: true)
 
     static func makeStage() -> GameStage<ColorMixerRules> { ColorMixerStage() }
 
