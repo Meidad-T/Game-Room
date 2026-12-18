@@ -117,3 +117,11 @@ id `pile-up`, category `.new`, `seats: 8`, `live: LivePlay(minSeats: 2, turnSeco
 - Found + fixed: with two active seats, a timeout mid-Dump after a dumped Skip / Reverse gave the turn straight back
   to the idle seat, so no claim was possible and the match hung. A timeout now always passes the turn (the stray
   "skipped" event is dropped); the SelfTest contract checks this for every live game.
+
+## Sound (feature/sound)
+- Music: "lounge", low (0.28, 0.42 while a stack is pending), under the whole live match (it doesn't stop
+  between turns); stops when someone wins (the host plays the win / lose fanfare).
+- Effects: card slide as a card flies to the pile + a snap when it lands, a swish per drawn card (a few at most),
+  a soft slide for every other dealt card, chip clink as a stack grows (two when it's taken), a quick riffle on a
+  reshuffle, the Dump pours (splash + stir), skip / reverse swish, time out "buh", wrong card "buh", wild / color pick
+  blips, a glitter for the winner.

@@ -163,3 +163,8 @@ Files: `ColorContestPalette.swift` (color bank), `ColorContestPhoto.swift` (thum
   side-by-side photos at 375 x 560 (Dusk), mid-wave (Dusk), +1 confetti (Daylight), sealed (Daylight), 4-round final
   with a placeholder (Dusk). Full 4-round demo match ran end to end. Tests + contract pass; iMessage app builds.
 - Known: at very short areas (<= 560 pt) the reveal cards bottom out at 96 pt (the host panel keeps 150 pt).
+
+## Sound (feature/sound)
+- No music (photo hunting). Rounds chooser / photo picked = blips, back = tap, Submit = tap, time out = low chime, a
+  soft tick each of the last 5 seconds, analysis wave = whoosh then a chime when the % lands, head-to-head: winner
+  chime (mine) or pop, "+1" pop, glitter when the point lands in the header. Haptics now via `hapticNotify`.

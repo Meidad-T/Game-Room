@@ -147,3 +147,10 @@ edge of the paint, ring areas now follow the poured volumes inside the rim (a bi
 - Sound (pour glug, stir, brush swish) — no audio layer in the app yet.
 - A "best match" record per player (RecordBook) and a practice mode.
 - Icon is drawn on the dusk tile in both modes (like TimeTap).
+
+## Sound (feature/sound)
+- Music: "studio" (lo-fi) from the start of my round (0.4), 0.6 while it mixes, back to 0.35 after the score; also
+  under a friend's reveal. The host fades it on the Send card.
+- Effects: a splash when a pot starts pouring and a pour sound every ~0.3 s (louder / lower as the flow ramps up),
+  reset = whoosh, MIX = tap, two stirs, the brush dips (small splash) and swishes, soft ticks every 5 points while the
+  score counts up (rising), 100 = fanfare + glitter, 90-99 = glitter, 70-89 = soft chime, < 70 = calm.

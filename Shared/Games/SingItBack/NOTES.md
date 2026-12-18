@@ -330,3 +330,11 @@ to 2: the phrases and the score changed, v1 replays would re-score differently.
 - Real-device tuning: mic latency / AGC / speaker bleed on actual iPhones (the analyzer was proven with the synth singer
   + simulated rooms; the Mac mic in the simulator works). Headphones are best (no speaker bleed).
 - Known weak spot: a legato vowel change on a 1-semitone step in a reverberant room can merge two notes (one miss).
+
+## Sound (feature/sound)
+- No background music. Every playback (demo singer, hums, my take) follows the Sound effects switch live
+  (`AVAudioPlayer.volume` 0 / 1, same timing: the staff, playhead and mouths still move); off = the hint "Sounds are off
+  — tap your avatar to turn them on" while something would be heard. Session through the shared `GameAudioSession`
+  (`.record` for a round, `.playback`, `relax()` — which no longer deactivates the session under a running core engine).
+  The engine-configuration observer only reacts to the recorder's own engine (the core engine reconfiguring on the
+  switch to play-and-record no longer ends a take).

@@ -23,6 +23,7 @@ Shared/                      compiled into BOTH the Messages extension and the L
     GameStage.swift          SpriteKit base class games subclass (+ GameStage+Sound.swift: playSound / startMusic ...)
     GameSound*.swift         sound: settings + API (GameSound), engine/session (GameSoundEngine), realtime mixer,
                              synthesized effects; GameMusic*.swift: tracks, instruments, bank + sequencer
+    GameAudioSession.swift   the one audio-session policy (core sound + Beat Pads / Sing It Back's own engines)
     QuickSettingsView.swift  tap-my-avatar row: Music / Sound effects / Haptics
     GameHostViewController   shared game screen: stage + HUD + replay + send/result panels
     HUDViews.swift           score chips, action panel, buttons, replay banner
@@ -98,7 +99,11 @@ One `AVAudioEngine` per process (`GameSoundEngine.shared`) with ONE `AVAudioSour
 - **Lifecycle**: lazy start on the first sound; paused after 4 s of silence with no music wanted; music fades +
   engine pauses on resign-active / background (app and Messages host notifications) and comes back on return;
   restarts after interruptions, route / configuration changes and media-services resets; every failure = silence.
-  Session: `.ambient` only if the category is still the default (Sing It Back / Beat Pads keep theirs).
+  Session: ONE policy for everyone, `GameAudioSession` (Shared/UI/GameAudioSession.swift): resting `.ambient` +
+  mixWithOthers; a game may `use(.playback)` / `use(.record)` (`.playAndRecord`) while it needs it and `relax()`s back;
+  the session is only deactivated when the core engine isn't running; the core only turns the default `.soloAmbient`
+  into `.ambient` (Sing It Back / Beat Pads keep theirs). Their own audio follows `GameSound.effectsEnabled` (muted, same
+  timing) with a "Sounds are off — tap your avatar" hint.
 - **Settings** (`SharedDefaults`): `gr.music`, `gr.soundEffects` (+ `gr.haptics`), `GameSound.settingsDidChange` for all
   three. Music off fades the track and keeps the request (it returns when music is on); effects off silences ringing
   effects within ~30 ms. Changed from the in-game quick settings (`QuickSettingsView`: tap my avatar circle in the

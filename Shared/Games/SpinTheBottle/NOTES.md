@@ -55,3 +55,10 @@ Demo runs overwrite the Lab's saved game.
   12 players, tracker, deck) + Tests/PartyGameTests.swift (discovery, kept out of match contract, screens build).
 - Needs a real iPhone in Messages: the resize gesture with flicks on the table, keyboardLayoutGuide inside the
   extension, haptic tick feel, whether Messages keeps the extension alive across a lock (save covers it).
+
+## Sound (feature/sound)
+- Music: "party" while players gather (intro + setup, 0.6), a soft bed at the table (0.22: truths and dares are
+  read out loud); stopped when the game closes (`willMove(toParent: nil)`, the containers too).
+- Effects: spin start whoosh, a whirr while it spins (a swish every half turn, higher / louder the faster), a tick as
+  the neck passes a seat, the landing ding (+ a little glitter), truth / dare pick blip, card flip on the reveal, taps
+  on Start / Continue / Done / Close, a pop per player added, GO on "Start the game".

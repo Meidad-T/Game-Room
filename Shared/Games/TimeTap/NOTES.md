@@ -112,3 +112,8 @@ knowing the score to beat is part of the fun), `supportsDaylight`, accent violet
 ## Ideas / not done
 - Sound (a click + a buzzer) would add a lot; the app has no audio layer yet.
 - A per-round "best ever" record could live in RecordBook later.
+
+## Sound (feature/sound)
+- No background music (players count seconds). 3-2-1 ticks (the 1 a little higher), a crisp GO chime, the big
+  button = a deep click (also on a friend's replayed press), target pop, tie / tiebreaker swishes, interrupted = soft
+  "buh". Result sting: PERFECT = sparkle + chime, <= 0.10 s = chime, > 0.50 s / time out = soft "buh", else a blip.

@@ -228,3 +228,8 @@ No rules / physics / Move / rulesVersion / test changes. DONE:
   touch; swiping from the top strip, the HUD or the Messages grabber still minimizes. `touchesCancelled` safety stays.
 - Needs a device check (Lab has no Messages): look for `GAMEROOM-TOUCH ... BLOCK` in the console while pulling power.
   Fallback if it ever doesn't hold: power slides UP + FINE nudge buttons (plan in the wave-5 controls report).
+
+## Sound (feature/sound)
+- No music (aiming). Cue knock (firmer with power), ball-on-ball clack by speed (throttled to 30 ms so a break
+  never clatters), cushion thud, pocket thunk + blip for one of my group, scratch = soft "buh", called pocket = blip.
+  The prepared aim-tick generator now checks `Haptics.isEnabled` (`aimTick()`).

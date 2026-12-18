@@ -200,3 +200,7 @@ Tests: 74 passed, darts SELFTEST OK (inline xcodebuild test).
   NOTE: the `-dartsDemo flick` default script (T20 5.6 / bull 3.0 sh/s) predates the 2.6 idealSpeed retune, so it
   lands singles now; use `-dartsDemoSpeed 4.8 -dartsDemoAngle 0` for T20s (180 in one turn).
 - Not changed: DartsPhysics `DartsHit.popup` (tested strings "T20 • 60"/"BULL!"); the stage builds its own text.
+
+## Sound (feature/sound)
+- No music (aiming). Release whoosh, board thunk (a duller thud off the board), bull / treble = glitter, double =
+  blip, bust = soft "buh", checkout = chime (the host plays the fanfare). Haptics now via `hapticNotify`.

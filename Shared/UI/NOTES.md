@@ -119,3 +119,7 @@ min 78 pt, spacing 10, card radius 20. Bubble 300×200 @3x, icon 100 pt.
   on the result and on disappear. Containers stop music when a party screen is removed.
 - Mix tuned by measurement (no listening on the build machine): music RMS ~-17..-20 dBFS at intensity 0.5-0.95,
   energy kept above 120 Hz so phone speakers carry it (bass in octave 2-3 with harmonics, short kick tails).
+- Sound pass (every game wired, see each game's NOTES "Sound"): Math Quiz quiz music builds with the clock; Burrow Bop
+  arcade; Pile Up lounge (low); Color Mixer studio; Spin the Bottle party (lobby/setup, soft at the table); no music in
+  TimeTap / aiming games / Beat Pads / Sing It Back. `GameAudioSession` = the one session policy (core engine + Beat Pads
+  + Sing It Back). Every game haptic goes through `Haptics.isEnabled`.

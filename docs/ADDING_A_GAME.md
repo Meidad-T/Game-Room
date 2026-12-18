@@ -148,8 +148,13 @@ stopMusic(fade: 0.8)
 - Party games / UIKit screens: `GameSound.play(...)`, `GameSound.startMusic(..., owner: self)`,
   `GameSound.stopMusic(owner: self)`; `QuickSettingsAvatarButton.mine()` is a drop-in "my avatar" button that opens
   the quick settings (Spin the Bottle's top bar). Containers stop the music when a party screen is removed.
-- Games with their own audio engine (Beat Pads, Sing It Back) can keep it; `GameSound` never changes an audio-session
-  category a game has set (it only turns the default `.soloAmbient` into `.ambient`).
+- Games with their own audio engine (Beat Pads, Sing It Back) can keep it, but go through the shared session policy
+  `GameAudioSession` (`use(.ambient / .playback / .record)`, `relax()`) — never `AVAudioSession.setCategory` /
+  `setActive(false)` yourself, or you cut the core sounds — and follow the player's switch: `GameSound.effectsEnabled` off
+  = play silently (mute the output, keep the timing) and say so ("Sounds are off — tap your avatar to turn them on"),
+  `GameSound.settingsDidChange` tells you when it flips. Listening games get no background music.
+- Haptics: only `haptic(_:)` / `hapticNotify(_:)` / `hapticSelection()` (or `Haptics.*` in UIKit screens) — they respect
+  the Haptics switch. A prepared `UISelectionFeedbackGenerator` for fast ticks must check `Haptics.isEnabled` first.
 
 ## Run it
 

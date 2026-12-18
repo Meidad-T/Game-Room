@@ -52,3 +52,7 @@ id `cup-pong`, rulesVersion 1, category .sports. Files: `CupPongRules` (state/mo
   would equalize turns — owner decision.
 - FlatArt.trees (core) only renders trunks (CGContext.fill(rect) clears the pending path) -> own `CupPongArt.treeLine`.
 - Possible polish: own cups small at the near end; ghost flick during replays; ball-in-cup bob visible from above.
+
+## Sound (feature/sound)
+- No music (aiming). Toss whoosh, table = light ping-pong tick by impact, rim = plastic clink, cup side = tap,
+  into a cup = plop + splash + chime, re-rack slide, rack cleared = glitter. Haptics now via `hapticNotify`.
