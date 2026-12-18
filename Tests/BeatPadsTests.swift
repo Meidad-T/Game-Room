@@ -179,6 +179,78 @@ final class BeatPadsTests: XCTestCase {
         XCTAssertEqual(a.tapOfNote.filter { $0 >= 0 }, Array(0..<(p.count - 1)), "order preserving, each tap once")
     }
 
+    func testWindowEdgesDoubleTapsAndAmbiguousTaps() {
+        let s = newMatch()
+        let p = pat(s)
+        // Exactly at the window edges: still a match (0 points, no extra-tap penalty); one ms further: a miss + extra.
+        for edge in [-R.windowMs, R.windowMs] {
+            let a = R.align(taps(p) { $0 == 1 ? edge : 0 }, pattern: p)
+            XCTAssertEqual(a.offsets[1], edge)
+            XCTAssertEqual(a.points[1], 0)
+            XCTAssertEqual(a.extras, 0)
+            XCTAssertEqual(R.judgement(offset: edge), edge < 0 ? .early : .late)
+            let out = R.align(taps(p) { $0 == 1 ? edge + (edge < 0 ? -1 : 1) : 0 }, pattern: p)
+            XCTAssertEqual(out.offsets[1], R.missed)
+            XCTAssertEqual(out.extras, 1)
+        }
+        // The first note may be hit up to 250 ms before the downbeat (during the count-in); earlier is impossible
+        // (the stage never records it) and illegal.
+        XCTAssertEqual(R.validate(R.Move(r: 0, t: taps(p) { $0 == 0 ? -R.windowMs : 0 }), by: 0, in: s), .ok)
+        XCTAssertNotEqual(R.validate(R.Move(r: 0, t: taps(p) { $0 == 0 ? -R.windowMs - 1 : 0 }), by: 0, in: s), .ok)
+        // Two taps for one note: the better one counts, the other is an extra (-5).
+        var t = taps(p)
+        t.insert(contentsOf: [p.pads[2], p.times[2] - 20], at: 4)
+        t[7] = p.times[2] + 60
+        XCTAssertNil(R.check(t, pattern: p))
+        var a = R.align(t, pattern: p)
+        XCTAssertEqual(a.points, Array(repeating: 100, count: p.count))
+        XCTAssertEqual(a.offsets[2], -20)
+        XCTAssertEqual(a.extras, 1)
+        XCTAssertEqual(a.score, 95)
+        // Round 3's quick same-pad pair: one tap exactly between the two notes matches ONE of them (always the same
+        // one: the tie-break is fixed), the other is a miss; never both.
+        let p3 = pat(s, seat: 0, round: 2)
+        guard let i = (1..<p3.count).first(where: { p3.pads[$0] == p3.pads[$0 - 1] }) else { return XCTFail("no repeat") }
+        t = []
+        for k in 0..<p3.count where k != i - 1 && k != i { t += [p3.pads[k], p3.times[k]] }
+        let mid = (p3.times[i - 1] + p3.times[i]) / 2
+        let at = 2 * (i - 1)
+        t.insert(contentsOf: [p3.pads[i], mid], at: at)
+        XCTAssertNil(R.check(t, pattern: p3))
+        a = R.align(t, pattern: p3)
+        XCTAssertEqual(a, R.align(t, pattern: p3))
+        XCTAssertEqual([a.tapOfNote[i - 1], a.tapOfNote[i]].filter { $0 >= 0 }.count, 1)
+        XCTAssertEqual(a.extras, 0)
+        // Live judgement re-assigns: a late tap on the first note of the pair first reads as the SECOND note (early);
+        // once the second note's own tap arrives, the alignment moves it back (first late, second perfect).
+        t = []
+        for k in 0..<i { t += [p3.pads[k], p3.times[k] + (k == i - 1 ? 130 : 0)] }
+        let live = R.align(t, pattern: p3)
+        XCTAssertEqual(live.tapOfNote[i], i - 1)
+        XCTAssertEqual(live.tapOfNote[i - 1], -1)
+        t += [p3.pads[i], p3.times[i]]
+        let after = R.align(t, pattern: p3)
+        XCTAssertEqual(after.tapOfNote[i - 1], i - 1)
+        XCTAssertEqual(after.offsets[i - 1], 130)
+        XCTAssertEqual(after.points[i], 100)
+    }
+
+    func testMetronomeGridMatchesNoteTimes() {
+        // The stage's play metronome sits on `beatMs(playBeat + b)` from the LISTEN downbeat, the player's note 1 on
+        // `beatMs(playBeat)`: a player tapping exactly on the heard beat must be within 1 ms of every on-beat note
+        // (integer rounding only), i.e. a perfect player scores 100.
+        for round in 0..<R.rounds {
+            let bpm = R.bpm[round]
+            for template in R.templates[round] {
+                let playBeat = (template.last! + 1) / 2 + 6
+                for tick in template where tick % 2 == 0 {
+                    let heard = R.beatMs(playBeat + tick / 2, bpm: bpm) - R.beatMs(playBeat, bpm: bpm)
+                    XCTAssertLessThanOrEqual(abs(heard - R.tickMs(tick, bpm: bpm)), 1, "round \(round + 1) tick \(tick)")
+                }
+            }
+        }
+    }
+
     // MARK: Validation
 
     func testValidateRejectsHostileTaps() {
