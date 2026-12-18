@@ -69,8 +69,17 @@ final class SingItBackStage: GameStage<SingItBackRules> {
     // Audio
     private let audio = SingItBackAudio()
     private var recorder: SingItBackRecorder?
-    private var pcm: [String: [Float]] = [:]
+    /// Rendered demos per phrase: the PCM and the voice that actually sings it (the robot when speech failed).
+    private var pcm: [String: Demo] = [:]
     private var rendering: Set<String> = []
+    private struct Demo {
+        let x: [Float]
+        let rate: Double
+        let preset: SingItBackSinger.Preset
+    }
+    /// Re-sung takes (the friend's hum), per step.
+    private var hums: [Int: Demo] = [:]
+    private var humWaiting: [Int: [(Demo?) -> Void]] = [:]
     private static let synthRate = 24000.0
     private static let renderQueue = DispatchQueue(label: "singitback.render", qos: .userInitiated)
     private var observers: [NSObjectProtocol] = []
@@ -103,6 +112,9 @@ final class SingItBackStage: GameStage<SingItBackRules> {
     private var demoFreeze = false
     private var fakeTake: (x: [Float], rate: Double)?
     private var demoSamples: (x: [Float], rate: Double)?
+    private var freezeDemoAt: Double?
+    /// Lab freeze mid-song: the audio plays on, its end must not move the frozen screen to "ready".
+    private var demoFrozen = false
     #endif
 
     deinit {
@@ -156,6 +168,13 @@ final class SingItBackStage: GameStage<SingItBackRules> {
             MainActor.assumeIsolated {
                 guard let self, self.recorder != nil else { return }
                 if self.mode == .countIn { self.restartRecorder() } else if self.mode == .recording { self.audioInterrupted() }
+            }
+        })
+        // Low memory: forget the spoken syllables (they come back from the tmp files) and the re-sung hums.
+        observers.append(nc.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                SingItBackSpeech.shared.purge()
+                self?.hums = [:]
             }
         })
     }
@@ -296,6 +315,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         setPhrase(R.phrase(s, step: s.step))
         staff?.showAll()
         setHint(seat != localSeat ? "Waiting for \(name(seat)) to sing" : nil)
+        if seat == localSeat, s.result == nil { prerender(R.phrase(s, step: s.step)) }   // the demo voice warms up early
     }
 
     override func inputEnabledChanged() {
@@ -359,7 +379,6 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         staff.clearResults()
         staff.setPlayhead(ms: nil)
         setCaption(p)
-        prerender(p)
     }
 
     private func clearBottom() {
@@ -416,19 +435,100 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         "\(p.round).\(p.root).\(p.bpm)." + p.notes.map { "\($0.syllable)-\($0.semi)-\($0.start)-\($0.length)" }.joined(separator: ",")
     }
 
+    /// The voice of a round (from the match seed: both phones hear the same singer).
+    private func voice(round: Int) -> SingItBackSinger.Preset {
+        #if DEBUG
+        if let v = UserDefaults.standard.string(forKey: "singItBackVoice"),
+           let p = SingItBackSinger.Preset.allCases.first(where: { $0.id == v.lowercased() }) { return p }
+        #endif
+        guard let s = shownState else { return .opera }
+        return SingItBackSinger.preset(seed: s.seed, round: round)
+    }
+
+    /// Renders the demo of `p` off the main thread: the round's voice singing the speech syllables (rendered once per
+    /// syllable, `SingItBackSpeech`), or the robot choir when that voice is the robot or speech gives no audio.
     private func prerender(_ p: SingItBackPhrase) {
         let k = Self.key(p)
         guard pcm[k] == nil, !rendering.contains(k) else { return }
         rendering.insert(k)
+        let preset = voice(round: p.round)
+        let store: (Demo) -> Void = { [weak self] d in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if self.pcm[k] == nil { self.pcm[k] = d }
+                    self.rendering.remove(k)
+                }
+            }
+        }
+        let robot = {
+            Self.renderQueue.async {
+                store(Demo(x: SingItBackVoice.render(phrase: p, style: .robot, sampleRate: Self.synthRate), rate: Self.synthRate, preset: .robot))
+            }
+        }
+        guard preset.usesSpeech else { robot(); return }
+        SingItBackSpeech.shared.samples(for: p.notes.map(\.syllable)) { voice, samples in
+            Self.renderQueue.async {
+                let st = SingItBackSinger.style(preset)
+                let units = SingItBackSpeech.shared.units(for: samples, voice: voice ?? "")
+                if let x = SingItBackSinger.render(SingItBackSinger.notes(of: p, style: st), units: units, style: st) {
+                    store(Demo(x: x, rate: SingItBackSinger.rate, preset: preset))
+                } else {
+                    robot()   // no speech voice / silent output: the formant choir, silently
+                }
+            }
+        }
+    }
+
+    /// The robot choir's demo of `p`, unless a demo is already there (speech too slow / unavailable).
+    private func renderRobotDemo(_ p: SingItBackPhrase) {
+        let k = Self.key(p)
         Self.renderQueue.async { [weak self] in
             let x = SingItBackVoice.render(phrase: p, style: .robot, sampleRate: Self.synthRate)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self?.pcm[k] = x
-                    self?.rendering.remove(k)
+                    guard let self, self.pcm[k] == nil else { return }
+                    self.pcm[k] = Demo(x: x, rate: Self.synthRate, preset: .robot)
                 }
             }
         }
+    }
+
+    /// A take re-sung (the friend's hum) by the round's voice with their syllables; the robot when speech fails.
+    /// `done` on the main thread.
+    private func prepareHum(_ t: Take, done: @escaping (Demo?) -> Void) {
+        if let h = hums[t.step] { done(h); return }
+        if humWaiting[t.step] != nil { humWaiting[t.step]!.append(done); return }
+        humWaiting[t.step] = [done]
+        guard let f = R.features(of: t.move), !f.notes.isEmpty else { finishHum(t.step, nil); return }
+        let preset = voice(round: R.roundFor(step: t.step))
+        let st = SingItBackSinger.style(preset)
+        let notes = SingItBackSinger.notes(of: f, phrase: t.phrase, score: t.score, style: st)
+        let robot = { [weak self] in
+            let hs = Self.humStyle
+            Self.renderQueue.async {
+                let x = SingItBackVoice.render(SingItBackVoice.performance(of: f, leadIn: hs.leadIn), style: hs, sampleRate: Self.synthRate)
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.finishHum(t.step, Demo(x: x, rate: Self.synthRate, preset: .robot)) } }
+            }
+        }
+        guard preset.usesSpeech, !notes.isEmpty else { robot(); return }
+        SingItBackSpeech.shared.samples(for: notes.map(\.syllable)) { voice, samples in
+            Self.renderQueue.async { [weak self] in
+                let units = SingItBackSpeech.shared.units(for: samples, voice: voice ?? "")
+                guard let x = SingItBackSinger.render(notes, units: units, style: st) else { robot(); return }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.finishHum(t.step, Demo(x: x, rate: SingItBackSinger.rate, preset: preset)) }
+                }
+            }
+        }
+    }
+
+    private func finishHum(_ step: Int, _ d: Demo?) {
+        if let d {
+            if hums.count >= 2 { hums = hums.filter { abs($0.key - step) <= 1 } }   // memory: the recent ones only
+            hums[step] = d
+        }
+        for f in humWaiting.removeValue(forKey: step) ?? [] { f(d) }
     }
 
     /// The robot re-singing a take from its features (one voice: it's "their" hum).
@@ -482,6 +582,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         staff.alpha = 1; choir.alpha = 1; banner.alpha = 1; caption.alpha = 1
         setBanner("ROUND \(round + 1) OF \(R.rounds)", color: Theme.P.text)
         setPhrase(p)
+        prerender(p)
         for b in staff.bubbles { b.alpha = 0 }
         setHint("Tap to speed up")
         after(0.4, id: id) { [weak self] in
@@ -523,12 +624,22 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         haptic(.medium)
     }
 
-    /// The robot choir sings the phrase (bubbles bounce, playhead sweeps, LED mouths open with the sound).
+    /// The round's voice sings the phrase (bubbles bounce, playhead sweeps, LED mouths open with the sound).
     private func startDemo(_ p: SingItBackPhrase, id: Int, waited: Double = 0) {
         guard introID == id else { return }
-        guard let x = pcm[Self.key(p)] else {
-            // Still rendering: wait a little (at most ~4 s, then go on without the demo).
-            if waited < 4 {
+        guard let d = pcm[Self.key(p)] else {
+            // Still rendering (the first time a syllable is spoken): "warming up", at most ~8 s, then without the demo.
+            prerender(p)
+            if Int((waited * 10).rounded()) == 40 { renderRobotDemo(p) }   // speech is slow today: the robot sings instead
+            if waited < 8 {
+                if waited == 0 {
+                    mode = .demo
+                    introClock.speed = 1
+                    introFast = false
+                    clearBottom()
+                    setBanner("LISTEN", color: SingItBackArt.accent)
+                    setHint("Warming up the choir…")
+                }
                 introClock.run(.wait(forDuration: 0.1)) { [weak self] in self?.startDemo(p, id: id, waited: waited + 0.1) }
             } else {
                 finishDemo(id: id)
@@ -540,17 +651,38 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         introFast = false
         clearBottom()
         setBanner("LISTEN", color: SingItBackArt.accent)
-        setHint("The robot choir sings it first")
+        showVoice(d.preset)
+        setHint("\(d.preset.title) sings it first · \(d.preset.blurb)")
         SingItBackAudio.setSession(.round)
         lastBounced = -1
         playing = .demo
-        let ok = audio.play(samples: x, sampleRate: Self.synthRate) { [weak self] in
+        let ok = audio.play(samples: d.x, sampleRate: d.rate) { [weak self] in
             MainActor.assumeIsolated { self?.finishDemo(id: id) }
         }
         if !ok { finishDemo(id: id) }
     }
 
+    /// The singer's name tag under the staff ("VOICE · OPERA DIVA").
+    private func showVoice(_ p: SingItBackSinger.Preset) {
+        let t = NSMutableAttributedString(attributedString: SingItBackArt.text("VOICE  ", 11, .bold, Theme.P.textDim))
+        t.append(SingItBackArt.text(p.title.uppercased(), 13, .heavy, Theme.P.gold, rounded: true))
+        let l = SingItBackArt.label(t)
+        let w = l.frame.width + 28
+        let tag = SKSpriteNode(texture: SingItBackArt.cardTexture(CGSize(width: w, height: 26), radius: 13, strong: false))
+        tag.size = CGSize(width: w, height: 26)
+        tag.position = CGPoint(x: bottomRect.midX, y: cardTop - 18)
+        tag.name = "voiceTag"
+        l.position = .zero
+        l.zPosition = 1
+        tag.addChild(l)
+        titleNode.addChild(tag)
+        if !reduceMotion { tag.setScale(0.7); tag.run(Motion.springScale(to: 1, duration: 0.45, damping: 0.6)) }
+    }
+
     private func finishDemo(id: Int) {
+        #if DEBUG
+        if demoFrozen { return }
+        #endif
         guard introID == id, mode == .demo || mode == .intro else { return }
         playing = nil
         staff?.setPlayhead(ms: nil)
@@ -567,13 +699,15 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         let w = min(bottomRect.width - 32, 360)
         let y = cardTop - 34
         let bw = (w - 12) / 2
-        addButton("Hear again", primary: false, icon: "redo", at: CGPoint(x: bottomRect.midX - (bw + 12) / 2, y: y), width: bw) { [weak self] in
+        addButton("Hear it again", primary: false, icon: "redo", at: CGPoint(x: bottomRect.midX - (bw + 12) / 2, y: y), width: bw) { [weak self] in
             self?.replayDemo()
         }
         addButton("Sing it!", primary: true, icon: "mic", at: CGPoint(x: bottomRect.midX + (bw + 12) / 2, y: y), width: bw) { [weak self] in
             self?.askMicrophone()
         }
-        let l = SingItBackArt.label(SingItBackArt.text("Same notes, same words. Any key is fine.", 13, .semibold, Theme.P.textDim))
+        let sung = pcm[Self.key(R.phrase(s, step: step))]?.preset
+        let line = sung.map { "Sung by \($0.title) · same notes + words, any key" } ?? "Same notes, same words. Any key is fine."
+        let l = SingItBackArt.label(SingItBackArt.text(line, 13, .semibold, Theme.P.textDim))
         l.position = CGPoint(x: bottomRect.midX, y: y - 42)
         titleNode.addChild(l)
         setHint(nil)
@@ -1035,7 +1169,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         #endif
         if hasAudio { return [("Play mine back", false, "play", { [weak self] in self?.playMine(t) })] }
         guard sung(t) else { return [] }
-        return [("Play the robot version", false, "play", { [weak self] in self?.playHum(t, ambient: false) })]
+        return [("Play it re-sung", false, "play", { [weak self] in self?.playHum(t, ambient: false) })]
     }
 
     private func revealButtons(_ t: Take) -> [ButtonSpec] {
@@ -1068,9 +1202,10 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         let sung = sung(t)
         setHint(sung ? Self.voiceHint : nil)
         let duration = Double(t.phrase.durationMs) / 1000 + 0.7
-        run(.wait(forDuration: 0.6)) { [weak self] in
+        let hum = sung && speed <= 1
+        if hum { prepareHum(t) { _ in } }   // the voice warms up while the bubbles pop in
+        let begin = { [weak self] in
             guard let self, self.mode == .reveal else { return }
-            if sung, self.speed <= 1 { self.playHum(t, ambient: true) }
             self.revealStart = CACurrentMediaTime()
             self.lastBounced = -1
             self.revealDrawing = sung
@@ -1079,6 +1214,19 @@ final class SingItBackStage: GameStage<SingItBackRules> {
                 self.revealDrawing = false
                 self.showTake(t, animated: true, buttons: self.revealButtons(t), completion: completion)
             }
+        }
+        run(.wait(forDuration: 0.6)) { [weak self] in
+            guard let self, self.mode == .reveal else { return }
+            guard hum else { begin(); return }
+            // Their line draws in step with the hum: wait for it (first time: speech renders), at most 2.5 s.
+            var begun = false
+            self.prepareHum(t) { [weak self] d in
+                guard let self, !begun, self.mode == .reveal else { return }
+                begun = true
+                if d != nil { self.playHum(t, ambient: true) }
+                begin()
+            }
+            self.run(.wait(forDuration: 2.5)) { if !begun { begun = true; begin() } }
         }
     }
 
@@ -1248,23 +1396,20 @@ final class SingItBackStage: GameStage<SingItBackRules> {
 
     // MARK: Playback (demo / a robot hum of a take / my recording)
 
-    private func playHum(_ t: Take, ambient: Bool) {
-        guard let f = R.features(of: t.move), !f.notes.isEmpty else { return }
+    /// Their take re-sung by the round's voice (`prepareHum`), as soon as it's ready.
+    private func playHum(_ t: Take, ambient: Bool, started: ((Bool) -> Void)? = nil) {
         audio.stop()
-        let st = Self.humStyle
-        Self.renderQueue.async { [weak self] in
-            let x = SingItBackVoice.render(SingItBackVoice.performance(of: f, leadIn: st.leadIn), style: st, sampleRate: Self.synthRate)
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, self.mode == .reveal || self.mode == .result else { return }
-                    SingItBackAudio.setSession(ambient ? .ambient : .playback)
-                    self.playing = .hum(t)
-                    let ok = self.audio.play(samples: x, sampleRate: Self.synthRate) { [weak self] in
-                        MainActor.assumeIsolated { self?.playbackEnded() }
-                    }
-                    if !ok { self.playing = nil }
-                }
+        prepareHum(t) { [weak self] d in
+            guard let self, let d, self.mode == .reveal || self.mode == .result, self.shownTake == nil || self.shownTake?.step == t.step else {
+                started?(false); return
             }
+            SingItBackAudio.setSession(ambient ? .ambient : .playback)
+            self.playing = .hum(t)
+            let ok = self.audio.play(samples: d.x, sampleRate: d.rate) { [weak self] in
+                MainActor.assumeIsolated { self?.playbackEnded() }
+            }
+            if !ok { self.playing = nil }
+            started?(ok)
         }
     }
 
@@ -1294,7 +1439,7 @@ final class SingItBackStage: GameStage<SingItBackRules> {
     /// Staff time (ms) of a robot hum playing `at` seconds in.
     private func humMs(_ t: Take, at: Double) -> Double? {
         guard let first = R.features(of: t.move)?.notes.first else { return nil }
-        return Double(first.on) + (at - Self.humStyle.leadIn) * 1000 - Double(t.score.offset)
+        return Double(first.on) + (at - SingItBackSinger.humLeadIn) * 1000 - Double(t.score.offset)
     }
 
     override func update(_ currentTime: TimeInterval) {
@@ -1324,7 +1469,10 @@ final class SingItBackStage: GameStage<SingItBackRules> {
         guard let playing, let at = audio.time, let staff else { return }
         switch playing {
         case .demo:
-            let ms = (at - SingItBackVoice.Style.robot.leadIn) * 1000
+            #if DEBUG
+            if let f = freezeDemoAt, at >= f { freezeDemoAt = nil; demoFrozen = true; isPaused = true }
+            #endif
+            let ms = (at - SingItBackSinger.leadIn) * 1000
             staff.setPlayhead(ms: ms)
             if let i = staff.noteIndex(at: ms), i != lastBounced {
                 lastBounced = i
@@ -1489,9 +1637,11 @@ final class SingItBackStage: GameStage<SingItBackRules> {
                 self.startIntro(s0)
                 if freeze {
                     let p = R.phrase(s0, step: s0.step)
-                    let pop = 1.5 + 0.11 * Double(p.notes.count) + 0.6
-                    let t = demo == "phrase" ? pop : pop + 0.4 + 0.4 + Double(p.durationMs) / 1000 * 0.55
-                    self.run(.wait(forDuration: t)) { [weak self] in self?.isPaused = true }
+                    if demo == "phrase" {
+                        self.run(.wait(forDuration: 1.5 + 0.11 * Double(p.notes.count) + 0.6)) { [weak self] in self?.isPaused = true }
+                    } else {
+                        self.freezeDemoAt = SingItBackSinger.leadIn + Double(p.durationMs) / 1000 * 0.55   // mid-song
+                    }
                 }
             case "countin", "recording", "analysis", "verdict":
                 // Round 2 (more notes) for the singing screens.
