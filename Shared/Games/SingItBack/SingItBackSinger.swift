@@ -69,13 +69,13 @@ enum SingItBackSinger {
             s.vibratoDepth = 0.28; s.vibratoRate = 7.2; s.vibratoDelay = 0.1
             s.scoop = 0; s.slideTime = 0.1; s.fall = -2; s.doubles = 1; s.reverb = 0.05
         case .opera:
-            s.transpose = 0; s.formant = 1.0; s.formantPerSemi = 0.06
+            s.transpose = 0; s.formant = 1.0; s.formantPerSemi = 0.08
             s.vibratoDepth = 0.6; s.vibratoRate = 5.3; s.vibratoDelay = 0.09; s.vibratoMinNote = 0.25
             s.slideTime = 0.24; s.slideAll = 5; s.fall = 0; s.reverb = 0.22
         case .bear:
-            s.transpose = -10; s.formant = 0.84; s.formantPerSemi = 0.06
+            s.transpose = -10; s.formant = 0.84; s.formantPerSemi = 0.12
             s.vibratoDepth = 0.35; s.vibratoRate = 4.4; s.vibratoDelay = 0.2
-            s.scoop = 2.5; s.scoopTime = 0.13; s.slideTime = 0.2; s.fall = 3; s.reverb = 0.06
+            s.scoop = 3.5; s.scoopTime = 0.14; s.slideTime = 0.2; s.fall = 3; s.reverb = 0.06
         case .robot:
             break
         }

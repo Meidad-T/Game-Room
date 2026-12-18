@@ -1,7 +1,8 @@
 # Sing It Back — working notes
 
-Status: part 1 (audio + scoring ENGINE) and part 2 (the GAME: rules, plugin, stage, mic, turn attachment) done.
-Hear a robot-choir phrase ("boop beep laaa"), sing it back; the score compares pitch, rhythm and words. `id`
+Status: part 1 (audio + scoring ENGINE), part 2 (the GAME: rules, plugin, stage, mic, turn attachment) and part 3 (the
+demo SINGER: real spoken syllables sung in tune in a silly voice) done.
+Hear a phrase ("boop beep laaa") sung by the round's voice (Chipmunk / Opera Diva / Big Bear / Robot Choir), sing it back; the score compares pitch, rhythm and words. `id`
 "sing-it-back", category `.music`, `revealsScoresInBubble: true`, `supportsDaylight`, accent pink 0xFF6FB1,
 rulesVersion 1, sortKey 20. All types `SingItBack*`.
 
@@ -9,7 +10,10 @@ rulesVersion 1, sortKey 20. All types `SingItBack*`.
 - `SingItBackPhrase.swift` — vowels (ee eh ah oh oo, a chain: neighbours = partial credit), consonants, the 17
   syllables (`SingItBackSyllable.all`, append-only), `SingItBackNote` / `SingItBackPhrase` (ticks = sixteenths),
   `SingItBackPhrases.phrase(seed:round:seat:)`.
-- `SingItBackVoice.swift` — `SingItBackFormants` (model table + measured Hillenbrand men/women/children) and the synth.
+- `SingItBackVoice.swift` — `SingItBackFormants` (model table + measured Hillenbrand men/women/children) and the formant
+  synth (the synthetic TEST singer, the "Robot Choir" voice and the fallback when speech gives no audio).
+- `SingItBackSpeech.swift` — spoken syllables from Apple's built-in voice (`AVSpeechSynthesizer.write`), cached.
+- `SingItBackSinger.swift` — the demo SINGER: voices (presets), syllable analysis, TD-PSOLA singing, vowel focus.
 - `SingItBackAnalyzer.swift` — PCM -> `SingItBackFeatures` (+ `livePitch`, `level`).
 - `SingItBackFeatures.swift` — the compact, quantized features (what the Move carries), packed text codec, bot imitation.
 - `SingItBackScore.swift` — deterministic integer scoring from features.
@@ -19,7 +23,7 @@ rulesVersion 1, sortKey 20. All types `SingItBack*`.
 - `SingItBackAudio.swift` — audio session, PCM / file playback, `SingItBackRecorder` (mic tap, live pitch, window cut),
   AAC writer, tmp cleanup. `SingItBackArt.swift` — backdrop, bubbles, robots, pills, cards, bars, mic glyph.
 - Tests: `Tests/SingItBackEngineTests.swift` (~25 s in Debug), `Tests/SingItBackAdversarialTests.swift` (~15 s),
-  `Tests/SingItBackRulesTests.swift`.
+  `Tests/SingItBackRulesTests.swift`, `Tests/SingItBackSingerTests.swift` (~20 s; skips if the system has no voice).
 
 ## Phrases (deterministic from the seed)
 - Per round a TEMPLATE shared by both seats (`SeededRandom(stream: 0x514700 + round)`): bpm, note starts/lengths,
@@ -31,10 +35,62 @@ rulesVersion 1, sortKey 20. All types `SingItBack*`.
   held note (8-12 ticks), ~4-5.5 s.
 - Words on screen: `phrase.words` (long notes stretch: "laaaa", "beeeep", "heyyy", "mehhh", "bohhh").
 
+## Demo singer (SingItBackSpeech + SingItBackSinger; rendering only, OS math allowed)
+Owner ask: the demo must be ACTUAL vocals with distinct ee / oo / ah / oh and the consonants, in a ridiculous voice.
+- Voices available (iOS 17+ simulator, 68 voices): `com.apple.voice.super-compact.en-US.Samantha` (used in the simulator),
+  Daniel / Karen / Moira / Rishi / Tessa (super-compact en-GB/AU/IE/IN/ZA), and the novelty voices Albert, Bad News,
+  Bahh, Bells, Boing, Bubbles, Cellos, Wobble, Fred, Good News, Jester, Junior, Kathy, Organ, Superstar, Ralph,
+  Trinoids, Whisper, Zarvox (no Eloquence voices). The Mac also has compact Samantha + Eloquence. Order tried:
+  compact / super-compact / enhanced Samantha, then the system en-US voice, then any English voice. Novelty voices
+  don't help: Bells / Cellos / Organ / Good+Bad News sing their OWN tunes, Bahh / Wobble / Jester shake the pitch,
+  Fred / Ralph / Zarvox are the robot sound the owner disliked. Samantha is clear and PSOLA-friendly (~185 Hz).
+- `SingItBackSpeech`: each syllable the phrase needs is spoken ONCE per voice into PCM (22.05 kHz Float32, offline,
+  nothing plays), kept in memory + tmp/SingItBack/syl-<voice>-<n>-<version>.f32 (removed by the 24 h tmp clean-up),
+  one utterance at a time on the main thread (the callbacks may come on any thread), 3 s timeout each, silent /
+  < 0.1 s output = missing. Spellings (`spellings`, bump `version` on change): beeep dee mee hey meh lah kah rah mah
+  nah bow row no boop doo boo goo — doubled letters ("rahh") made Samantha say "ra" like "rat"; "no" beats "noe".
+  Memory warning -> `purge()` (back from the tmp files).
+- `SingItBackSinger.unit(from:)` measures a sample once (cached per voice + syllable): YIN pitch (the analyzer's
+  tracker), voiced runs, pitch marks (peaks of a zero-phase 900 Hz low-pass, polarity of the stronger peaks, one per
+  period, search 0.8-1.2 T), the vowel onset (peak - 6 dB), the NUCLEUS (the 70 ms window in the first 60 % of the
+  vowel that the classifier hears most clearly as the intended vowel, loud + steady), the tail (the coda of beep /
+  boop: closure + release; the glide of hey / bo / ro / no: 90 ms; else none).
+- VOWEL FOCUS (`vowelFocus`): an EQ pulling the nucleus toward the classifier's prototype of the vowel at a woman's
+  formant scale (1.08-1.23): residual after level + tilt, +-10 dB, smoothed, a 255-tap linear-phase FIR, faded in from
+  the vowel onset to the nucleus (the consonant stays as spoken). Samantha's "mah" / "nah" / "rah" were half "eh",
+  "no" was "eh" / "oo", "doo" fronted toward "ee": recognition of the sung demo went 46 % -> 94 %.
+- `render(_:units:style:)` = TD-PSOLA: per output pitch period one Hann grain of 2 source periods around the nearest
+  source mark, at the exact pitch curve (flat: speech intonation removed), resampled by the formant scale (grains
+  squeezed = smaller head). Time map: the consonant + transition play 1:1 (crisp), the nucleus ping-pongs at 0.4x so
+  the vowel lasts the note (speed adjusted so it ends at the nucleus end, continuous into the tail), the tail closes
+  it; grains in the nucleus are level-normalised (no wobble). Unvoiced parts (b/d/g/k/p bursts, h) are copied 1:1
+  with a 4 ms voicing crossfade. A note ends before the next note's consonant (legato) or rings its coda into a rest;
+  50 ms release on open vowels. Pitch curve: portamento into slides (and, Opera, into any jump >= 5 st), scoops (Big
+  Bear: from 3.5 st under, 140 ms), vibrato on notes >= 0.3 s after a delay, a fall / flip on the last long note, the
+  formants following the pitch a little (low notes deeper, high squeakier). Doubles (detuned 0.09 st, 14 ms late,
+  formants +-4 %) and a small Schroeder room. Deterministic (tested), ~50-100 ms per phrase.
+- Voices (`Preset`, title on screen as "VOICE · OPERA DIVA"): Chipmunk (+8 st, max MIDI 79, formants x1.15, 7.2 Hz
+  vibrato, a double, flips up at the end), Opera Diva (demo key, 0.6 st vibrato from 90 ms, slow dramatic slides, reverb
+  0.22), Big Bear (-10 st down to MIDI 45, formants x0.84, scoops, wobbly 4.4 Hz vibrato, falls off the last note),
+  Robot Choir (the old formant choir). `preset(seed:round:)`: three different voices per match (shuffled), the robot
+  replaces round 3's 30 % of the time, never first; the same on both phones.
+- The friend's hum (`notes(of: features, phrase:, score:, style:)`): each sung note follows its 50 ms contour (octave
+  slips folded), re-sung with a syllable that has the vowel that was HEARD (the phrase note's own syllable when right,
+  else the same consonant: "beep" sung "oh" -> "bo"), in the round's voice; robot when speech fails.
+- Measured (simulator, 6 seeds x 3 rounds per voice; analyzer median pitch over 40-90 % of each note): Opera median
+  0.06 / max 0.22 st, vowels 94 %; Chipmunk 0.03 / 0.18 st, 89 %; Big Bear 0.02 / 0.17 st, 92 % (thresholds
+  0.4 st / 80 %). Chipmunk is the hardest to classify (sparse harmonics up high; at +12 st / formants x1.3 it was
+  69 %, so +8 / x1.15). No clicks (2nd-difference spike scan). Listen: re/shots/sib_demo_voice_<id>.wav
+  (`TEST_RUNNER_SIB_WAV_DIR=<dir>` + `testWriteDemoWAVsForListening`).
+- Fallbacks: no voice / no audio / a syllable missing -> the Robot Choir sings (shown as such); speech slower than 4 s
+  at the demo -> the robot renders and sings; > 8 s -> no demo (ready buttons). Interruptions stop the playback ->
+  ready ("Hear it again" works).
+
 ## Voice synth (rendering only, OS math allowed)
 - Harmonic glottal source (band-limited additive, 1/k^tilt) at the note pitch with vibrato, slow drift and glides,
   shaped per harmonic by a 4-formant cascade; consonants: b/d/g/p closures + bursts, k aspiration, m/n nasal murmur,
-  l/r liquids with formant transitions, h breath. `Style.robot` = 3-voice detuned "robot choir" (the demo).
+  l/r liquids with formant transitions, h breath. `Style.robot` = 3-voice detuned "robot choir" (the Robot Choir voice
+  and the fallback; the synthetic test singer everywhere in the tests).
 - `render(phrase:style:sampleRate:)`, or `performance(of: phrase, style:)` -> edit `[SungNote]` -> `render(_:style:sampleRate:)`.
 - Test-singer options: transpose, formantScale (man 1.0 / woman 1.17 / child 1.3), vowelTable (measured data),
   formantJitter, bandwidth, tilt, vibrato, jitterMs, tempo, noise, leadIn/tail, choir.
@@ -151,19 +207,23 @@ detail (`pitchError` signed tenths, `timing` signed ms, sung vowel), `shift`, `o
   an 8-note R3 fits an SE). Slides = a soft ribbon into the note. Caption above: "6 NOTES · SING mee · na · boo".
 - Own round: automatic intro ~0.4 s after the round becomes playable: ROUND n (gold pop) + "6 notes · 3 words · Bigger
   jumps + a slide" (+ "Friend scored 74 · beat it!") -> bubbles pop in (0.11 s stagger, light haptics) -> LISTEN: the
-  choir sings (pre-rendered off the main thread at setPhrase; playhead from the player's time, bubbles hop, robots
-  bob, mouths follow the envelope, the current word big below) -> "Hear again" / "Sing it!" (+ "Same notes, same words.
-  Any key is fine."). Taps before the demo run the intro 3x faster.
+  round's voice sings (pre-rendered off the main thread; playhead from the player's time, bubbles hop, robots
+  bob, mouths follow the envelope, the current word big below, "VOICE · CHIPMUNK" tag under the staff, hint "Chipmunk
+  sings it first · tiny, squeaky, very excited"; "Warming up the choir…" while the syllables are first spoken; the demo
+  is prerendered as soon as my turn shows) -> "Hear it again" / "Sing it!" (+ "Sung by Opera Diva · same notes + words,
+  any key"). "Hear it again" only exists before the mic starts (never while recording). Taps before the demo run the
+  intro 3x faster.
 - Count-in: the mic starts, 3 · 2 · 1 one REAL second each (CACurrentMediaTime, stall-safe like TimeTap), GO = note 1
   due = the round is COMMITTED. Recording: playhead, the live pitch line (octave-folded to the phrase, minus the running
   median key shift, so any key overlays the bubbles), the current word big, mic glyph with a level ring, auto stop at
   the end + 1 s. Then "Listening back…" (three pulsing dots) during the analysis.
 - Take card (above `panelZone`): "YOUR TAKE" + "FRIEND 74 · TOTAL 194", the score counting up (gold >= 90), the verdict
-  pop, PITCH / RHYTHM / WORDS bars filling, "Play mine back" (plays the .m4a; the playhead follows) — or "Play the robot
-  version" when there is no file (Lab bots). The staff shows the analysed line (score's shift + offset removed) with a
+  pop, PITCH / RHYTHM / WORDS bars filling, "Play mine back" (plays the .m4a; the playhead follows) — or "Play it re-sung"
+  (the round's voice) when there is no file (Lab bots). The staff shows the analysed line (score's shift + offset removed) with a
   dot per note (mint nailed / gold close / rose missed; missed bubbles dim). >= 90: confetti + success haptic.
 - Friend's round (`animate` of the other seat): "<NAME> · ROUND n", THEIR phrase bubbles pop in, their line draws in real
-  time (the bubble being sung hops, its word pops up big) while the robot (one voice) re-sings their contour (`SingItBackVoice.performance(of: features)`, `.ambient`),
+  time (the bubble being sung hops, its word pops up big) while the round's voice re-sings their contour with their
+  syllables (`SingItBackSinger.notes(of: features…)`, `.ambient`; the drawing waits <= 2.5 s for it),
   then their take card with "Play their hum" (+ "Your turn" when it's my turn: my intro starts on that tap, so the
   reveal can be enjoyed). Hint: "Their real voice is in the chat as an audio message". Skip (speed 8) mutes the hum.
 - Last move: the take card, then (2.4 s) the GAME OVER table: R1-R3 rows (notes count), per-player score + verdict
@@ -176,8 +236,10 @@ detail (`pitchError` signed tenths, `timing` signed ms, sung vowel), `shift`, `o
   Messages is compact waits (`pendingMove`) and is submitted when input comes back.
 
 ## DEBUG flags (Lab; no microphone needed)
+- `-singItBackVoice chipmunk|opera|bear|robot` forces the voice (demo + hums).
 - `-singItBackDemo phrase|demo|countin|recording|analysis|verdict|reveal|final`, `-singItBackFreeze YES`:
-  `phrase` (freeze: bubbles just popped in), `demo` (freeze: mid-song), `countin` (R2 count-in; freeze holds "2"),
+  `phrase` (freeze: bubbles just popped in), `demo` (freeze: mid-song, at 55 % of the playback; the audio plays on but
+  its end no longer moves the frozen screen to "ready"), `countin` (R2 count-in; freeze holds "2"),
   `recording` (a synthesized woman's take -5 st "arrives" in real time: live line + meter; freeze at 62 %),
   `analysis` (that take analysed -> ~100 "Pop star!" + confetti), `verdict` (a goofy take: wrong notes / vowels ->
   a low verdict), `reveal` (the friend's synthesized R2 take; freeze mid-drawing), `final` (bots finish -> table).
@@ -204,6 +266,8 @@ Not bugs: receiver score determinism (integers only, URL round trip tested); URL
 rulesVersion stays 1 (the game has not shipped; the scoring change needs no replay compatibility).
 
 ## Open
+- Real-device listening: the singer was tuned by analyzer + spectrogram (no ears in the loop); iPhones ship compact
+  Samantha (same unit voice as the Mac's) — check that `pickVoice` finds it and the vowels sound as measured.
 - Real-device tuning: mic latency / AGC / speaker bleed on actual iPhones (the analyzer was proven with the synth singer
   + simulated rooms; the Mac mic in the simulator works). Headphones are best (no speaker bleed).
 - Known weak spot: a legato vowel change on a 1-semitone step in a reverberant room can merge two notes (one miss).
