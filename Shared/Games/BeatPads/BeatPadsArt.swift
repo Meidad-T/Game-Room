@@ -122,22 +122,20 @@ enum BeatPadsArt {
         }
     }
 
-    /// The pad socket: a flat disc with ONE soft shade (a slightly darker lower crescent) and a hairline rim, in
-    /// grays so a tint gives the pad's own dark / light socket color.
+    /// The pad socket: a flat disc with ONE soft shade (a slightly darker, shallow lower crescent), in grays so a tint
+    /// gives the pad's own dark / light socket color. The pad adds its color rim on top.
     static func socket(_ d: CGFloat) -> SKTexture {
-        GameArt.texture("bp-socket", size: CGSize(width: d, height: d)) { ctx, r in
+        GameArt.texture("bp-socket2", size: CGSize(width: d, height: d)) { ctx, r in
             let disc = r.insetBy(dx: 1, dy: 1)
             ctx.saveGState()
             ctx.addEllipse(in: disc)
             ctx.clip()
             ctx.setFillColor(UIColor.white.cgColor)
             ctx.fill(disc)
-            ctx.setFillColor(UIColor(white: Theme.isDay ? 0.955 : 0.86, alpha: 1).cgColor)
-            ctx.fillEllipse(in: disc.offsetBy(dx: 0, dy: d * 0.5).insetBy(dx: -d * 0.25, dy: 0))
+            // One soft shade: a shallow lower crescent (not a half: a half-disc reads as a hard horizon).
+            ctx.setFillColor(UIColor(white: Theme.isDay ? 0.965 : 0.88, alpha: 1).cgColor)
+            ctx.fillEllipse(in: disc.offsetBy(dx: 0, dy: d * 0.62).insetBy(dx: -d * 0.3, dy: 0))
             ctx.restoreGState()
-            ctx.setStrokeColor(UIColor(white: 1, alpha: 0.9).cgColor)
-            ctx.setLineWidth(max(1, d * 0.012))
-            ctx.strokeEllipse(in: disc.insetBy(dx: 0.5, dy: 0.5))
         }
     }
 
@@ -182,6 +180,25 @@ enum BeatPadsArt {
             ctx.fillPath()
             ctx.addPath(p.cgPath)
             ctx.setStrokeColor(Theme.pick(UIColor(white: 1, alpha: 0.13), UIColor(white: 0, alpha: 0.07)).cgColor)
+            ctx.setLineWidth(1)
+            ctx.strokePath()
+        }
+    }
+
+    /// A judgement chip's capsule (white, tinted per use).
+    static func chip(_ size: CGSize) -> SKTexture {
+        GameArt.texture("bp-chip", size: size) { ctx, r in
+            ctx.addPath(UIBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), cornerRadius: r.height / 2).cgPath)
+            ctx.setFillColor(UIColor.white.cgColor)
+            ctx.fillPath()
+        }
+    }
+
+    /// The chip's hairline (white, tinted per use).
+    static func chipRim(_ size: CGSize) -> SKTexture {
+        GameArt.texture("bp-chip-rim", size: size) { ctx, r in
+            ctx.addPath(UIBezierPath(roundedRect: r.insetBy(dx: 0.75, dy: 0.75), cornerRadius: r.height / 2 - 0.25).cgPath)
+            ctx.setStrokeColor(UIColor.white.cgColor)
             ctx.setLineWidth(1)
             ctx.strokePath()
         }

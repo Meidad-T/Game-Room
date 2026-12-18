@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import UIKit
 
 /// Beat Pads' tiny synth (no audio files, no core changes). Everything is pre-rendered once into short PCM buffers:
 /// six mellow mallet tones (sine + a soft triangle body + quickly fading upper partials, fast attack, smooth decay) in
@@ -59,6 +60,14 @@ final class BeatPadsAudio {
             guard let self, self.wantsRunning, !self.engine.isRunning else { return }
             self.restart()
         })
+        // Back from the background / another conversation (Messages extension: host active; Lab: app active). iOS may
+        // have stopped the engine without an interruption-ended note: start it again if it isn't running.
+        for name in [Notification.Name.NSExtensionHostDidBecomeActive, UIApplication.didBecomeActiveNotification] {
+            observers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.wantsRunning, !self.engine.isRunning else { return }
+                self.restart()
+            })
+        }
     }
 
     deinit {
@@ -78,11 +87,17 @@ final class BeatPadsAudio {
 
     func start() {
         wantsRunning = true
+        activateSession()
+        if !built { build() }
+        startEngine()
+    }
+
+    /// `.ambient` (the silent switch mutes it, other audio keeps playing). Set again on every (re)start: after an
+    /// interruption the session must be re-activated, after a media-services reset the category is gone too.
+    private func activateSession() {
         let s = AVAudioSession.sharedInstance()
         try? s.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
         try? s.setActive(true)
-        if !built { build() }
-        startEngine()
     }
 
     func stop() {
@@ -93,10 +108,16 @@ final class BeatPadsAudio {
 
     private func restart() {
         guard wantsRunning else { return }
+        if built, engine.isRunning {
+            startEngine()                                   // running: only make sure every voice plays
+            return
+        }
+        activateSession()
         if !built { build() }
-        let wasRunning = engine.isRunning
+        // Whatever the stopped engine still held is stale (its times are gone): drop it, the stage re-schedules.
+        for p in notePool + clickPool + instantPool { p.stop() }
         startEngine()
-        if !wasRunning, engine.isRunning { onRestart?() }
+        if engine.isRunning { onRestart?() }
     }
 
     private func startEngine() {

@@ -59,6 +59,8 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
     private let beatRing = SKSpriteNode()
     private let centerLabel = SKLabelNode()
     private let centerSub = SKLabelNode()
+    /// Four beads on the beat ring, one per beat of the bar (12, 3, 6, 9 o'clock): the beat lights its bead.
+    private var beatDots: [SKSpriteNode] = []
     private let header = SKNode()
     private let bannerBG = SKSpriteNode()
     private let bannerLabel = SKLabelNode()
@@ -91,7 +93,15 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
     private var eventIndex = 0
     private var taps: [Int] = []
     private var lastTapOnPad: [Int?] = Array(repeating: nil, count: R.padCount)
-    private var judged: [Bool] = []
+    /// Per note what the strip shows in PLAY: 0 hidden (pending), 1 / 2 / 3 matched (>= 70 / 1...69 / 0 points), 4 missed.
+    private var noteMark: [Int] = []
+    private var missPopped: [Bool] = []
+    private var passedNotes = 0
+    /// The pop on each pad (a newer pop on the same pad replaces it at once: no stacked words on quick repeats).
+    private var padPops: [SKNode?] = Array(repeating: nil, count: R.padCount)
+    /// A note counts as missed this long after its window closed (a touch is delivered a frame or two after its
+    /// timestamp: a late-but-valid tap must not first show a miss).
+    private static let missGraceMs = 60
     private var dotColors: [UIColor?] = []
     private var listenDots: Int = 0
     private var pendingMove: R.Move?
@@ -128,6 +138,14 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         beatRing.colorBlendFactor = 1
         beatRing.zPosition = 1
         centerNode.addChild(beatRing)
+        for _ in 0..<4 {
+            let d = SKSpriteNode()
+            d.colorBlendFactor = 1
+            d.zPosition = 2
+            d.alpha = 0
+            centerNode.addChild(d)
+            beatDots.append(d)
+        }
         for l in [centerLabel, centerSub] {
             l.verticalAlignmentMode = .center
             l.zPosition = 3
@@ -196,6 +214,12 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         beatRing.size = CGSize(width: centerD, height: centerD)
         beatRing.color = Theme.P.text
         beatRing.alpha = Theme.isDay ? 0.22 : 0.26
+        for (k, d) in beatDots.enumerated() {
+            let a = CGFloat.pi / 2 - CGFloat(k) * .pi / 2
+            d.texture = Art.disc(16)
+            d.size = CGSize(width: 7, height: 7)
+            d.position = CGPoint(x: cos(a) * (centerD / 2 - 1), y: sin(a) * (centerD / 2 - 1))
+        }
         header.position = .zero
         bannerY0 = bannerY
         stripY0 = stripY
@@ -310,6 +334,13 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         }
     }
 
+    private func hideDot(_ i: Int) {
+        guard stripDots.indices.contains(i) else { return }
+        if dotColors.indices.contains(i) { dotColors[i] = nil }
+        stripDots[i].removeAllActions()
+        stripDots[i].run(.fadeOut(withDuration: 0.15))
+    }
+
     private func clearDots() {
         dotColors = Array(repeating: nil, count: pattern?.count ?? 0)
         for d in stripDots { d.run(.fadeOut(withDuration: 0.25)) }
@@ -345,6 +376,40 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         beatDisc.removeAllActions()
         beatDisc.setScale(strong ? 1.06 : 1.03)
         beatDisc.run(.scale(to: 1, duration: 0.3))
+    }
+
+    /// Beads on (dim) for a round's timeline, off otherwise.
+    private func showBeatDots(_ on: Bool) {
+        for d in beatDots {
+            d.removeAllActions()
+            d.setScale(1)
+            d.color = Theme.P.text
+            d.run(.fadeAlpha(to: on ? Self.beadDim : 0, duration: 0.25))
+        }
+    }
+
+    private static var beadDim: CGFloat { Theme.isDay ? 0.22 : 0.26 }
+
+    /// Beat `k` of the bar (0 = the downbeat): its bead lights (gold on the count-in), the others rest.
+    private func beatBead(_ k: Int, accent: Bool) {
+        guard beatDots.count == 4 else { return }
+        let k = ((k % 4) + 4) % 4
+        for (i, d) in beatDots.enumerated() {
+            d.removeAllActions()
+            if i == k {
+                d.color = accent ? Art.amber : Theme.P.text
+                d.alpha = 1
+                if !reduceMotion {
+                    d.setScale(k == 0 ? 1.9 : 1.6)
+                    d.run(Motion.springScale(to: 1, duration: 0.35, damping: 0.6))
+                }
+                d.run(.sequence([.wait(forDuration: 0.18), .fadeAlpha(to: 0.55, duration: 0.3)]))
+            } else {
+                d.setScale(1)
+                d.color = Theme.P.text
+                d.alpha = Self.beadDim
+            }
+        }
     }
 
     // MARK: State
@@ -408,7 +473,7 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         case .intro: text = introFast ? nil : "Tap to speed up"
         case .listen: text = "Listen: watch the pads, feel the beat"
         case .countIn: text = "Get ready: start on the beat after 1"
-        case .play: text = "Right pad, right time"
+        case .play: text = nil      // the judgement chips under the bottom pads need the room
         default: text = nil
         }
         if let text, isInputEnabled {
@@ -478,7 +543,9 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         roundState = s
         taps = []
         lastTapOnPad = Array(repeating: nil, count: R.padCount)
-        judged = Array(repeating: false, count: p.count)
+        noteMark = Array(repeating: 0, count: p.count)
+        missPopped = Array(repeating: false, count: p.count)
+        passedNotes = 0
         dotColors = Array(repeating: nil, count: p.count)
         listenDots = 0
         pendingMove = nil
@@ -587,6 +654,7 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         let beat = 60.0 / Double(p.bpm)
         let start = t0 ?? (ProcessInfo.processInfo.systemUptime + lead + 2 * beat)
         makeTimeline(p, t0: start)
+        showBeatDots(true)
         scheduleAudio(after: ProcessInfo.processInfo.systemUptime + 0.02)
         #if DEBUG
         // `-beatPadsAutoTap YES`: the stage plays its own round (bot taps fed through the real tap path + submit).
@@ -639,7 +707,10 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
     }
 
     private func stopTimeline() {
-        if timeline != nil { audio.cancelScheduled() }
+        if timeline != nil {
+            audio.cancelScheduled()
+            showBeatDots(false)
+        }
         timeline = nil
         events = []
         eventIndex = 0
@@ -679,7 +750,10 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         guard let p = pattern else { return }
         switch e.kind {
         case .beat(let b):
-            if !stale { pulse(strong: false) }
+            if !stale {
+                pulse(strong: false)
+                beatBead(b, accent: false)
+            }
             if b == -2, mode == .listen { setCenter("LISTEN", sub: "\(p.count) NOTES") }
         case .listenNote(let i):
             guard mode == .listen else { return }
@@ -701,6 +775,7 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
             setCenter("\(4 - k)", size: min(46, centerD * 0.42), color: k == 0 ? Art.amberText : Theme.P.text, pop: !stale)
             if !stale {
                 pulse(strong: true)
+                beatBead(k, accent: true)
                 haptic(k == 0 ? .medium : .light)
             }
         case .go:
@@ -710,7 +785,10 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
             setBanner("ROUND \(p.round + 1)  ·  PLAY", color: Art.greatText)
             updateHint()
         case .playBeat(let b):
-            if !stale { pulse(strong: false) }
+            if !stale {
+                pulse(strong: false)
+                beatBead(b, accent: false)
+            }
             if b == 1, mode == .play { setCenter("PLAY", sub: "\(p.count) NOTES") }
         case .end:
             finishRound()
@@ -768,61 +846,116 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         audio.play(.pad(pad))
         haptic(.light)
         pads[pad].press(soft: false)
-        // Live judgement: the closest unjudged note on this pad within the window (the card shows the exact score).
-        var best: (Int, Int)?
-        for i in 0..<p.count where !judged[i] && p.pads[i] == pad {
-            let d = ms - p.times[i]
-            guard d >= -R.windowMs, d <= R.windowMs else { continue }
-            if best == nil || abs(d) < abs(best!.1) { best = (i, d) }
-        }
-        if let (i, d) = best {
-            judged[i] = true
-            let pts = R.notePoints(d)
-            let j = R.judgement(offset: d)
-            popJudgement(j, at: pad)
-            showDot(i, color: Art.accuracy(pts), animated: true)
-        } else {
-            popJudgement(.miss, at: pad)
-        }
+        let now = Int(((ProcessInfo.processInfo.systemUptime - tl.playStart) * 1000).rounded())
+        refreshJudgements(nowMs: max(now, ms), tap: taps.count / 2 - 1, pad: pad)
     }
 
-    /// Notes whose window has passed without a tap: a rose dot and a faint "Miss" on the pad that was due.
+    /// Notes whose window passed: re-judge (they turn rose, a faint MISS on the pad that was due).
     private func checkMissedNotes(_ now: TimeInterval, _ tl: Timeline, _ p: R.Pattern) {
         let ms = Int((now - tl.playStart) * 1000)
-        for i in 0..<p.count where !judged[i] && ms > p.times[i] + R.windowMs {
-            judged[i] = true
-            showDot(i, color: Art.miss, animated: true)
-            popJudgement(.miss, at: p.pads[i], faint: true)
+        let passed = p.times.reduce(0) { $0 + ($1 + R.windowMs + Self.missGraceMs < ms ? 1 : 0) }
+        guard passed != passedNotes else { return }
+        passedNotes = passed
+        refreshJudgements(nowMs: ms)
+    }
+
+    /// The live judgement IS the rules' scoring: the optimal alignment of the taps so far (`R.align`), so the pops and
+    /// the strip always agree with the round card. A later tap may re-assign an earlier one (round 3's quick same-pad
+    /// pairs: a late first tap first reads as an early second note, then the real second tap moves it back) and the
+    /// strip dots follow. `tap` = the tap just played: pops its note's word, or MISS if it matched nothing (an extra
+    /// tap or a wrong pad, −5). Notes whose window passed unmatched turn rose with a faint MISS on the pad that was due.
+    private func refreshJudgements(nowMs: Int, tap: Int? = nil, pad: Int? = nil, popMisses: Bool = true) {
+        guard let p = pattern, noteMark.count == p.count, missPopped.count == p.count else { return }
+        let a = R.align(taps, pattern: p)
+        for i in 0..<p.count {
+            let mark: Int
+            if a.tapOfNote[i] >= 0 {
+                mark = a.points[i] >= 70 ? 1 : (a.points[i] > 0 ? 2 : 3)
+            } else {
+                mark = nowMs > p.times[i] + R.windowMs + Self.missGraceMs ? 4 : 0
+            }
+            guard mark != noteMark[i] else { continue }
+            noteMark[i] = mark
+            if mark == 0 { hideDot(i); continue }
+            showDot(i, color: mark == 4 ? Art.miss : Art.accuracy(a.points[i]), animated: true)
+            if mark == 4, popMisses, !missPopped[i] {
+                missPopped[i] = true
+                popJudgement(.miss, at: p.pads[i], faint: true)
+            }
+        }
+        if let tap, let pad {
+            if let i = a.tapOfNote.firstIndex(of: tap) {
+                popJudgement(R.judgement(offset: a.offsets[i]), at: pad)
+            } else {
+                popJudgement(.miss, at: pad)
+            }
         }
     }
 
+    /// A judgement chip over (bottom row: under) the pad: the word in its color on a small capsule (dark glass by
+    /// dusk, white by day) with a tint + hairline in the same color. Springs in, rises a little, fades. PERFECT pops
+    /// a touch bigger. A newer pop on the same pad replaces the old one at once (quick repeats never stack).
     private func popJudgement(_ j: R.Judgement, at pad: Int, faint: Bool = false) {
         guard pads.indices.contains(pad) else { return }
-        let l = Art.label(Art.text(j.word.uppercased(), 12, .heavy, color: Art.judgementColor(j), kern: 1.4))
+        if let old = padPops[pad] {
+            old.removeAllActions()
+            old.run(.sequence([.fadeOut(withDuration: 0.08), .removeFromParent()]))
+        }
+        let c = Art.judgementColor(j)
+        let attr = Art.text(j.word.uppercased(), 11, .heavy, color: c, kern: 1.3)
+        let size = CGSize(width: ceil(attr.size().width) + 20, height: 22)
+        let chip = SKNode()
+        let base = SKSpriteNode(texture: Art.chip(size), size: size)
+        base.color = Theme.pick(UIColor(hex: 0x15132F), .white)
+        base.colorBlendFactor = 1
+        base.alpha = Theme.isDay ? 0.94 : 0.86
+        chip.addChild(base)
+        let tint = SKSpriteNode(texture: Art.chip(size), size: size)
+        tint.color = c
+        tint.colorBlendFactor = 1
+        tint.alpha = Theme.isDay ? 0.12 : 0.18
+        tint.zPosition = 1
+        chip.addChild(tint)
+        let rim = SKSpriteNode(texture: Art.chipRim(size), size: size)
+        rim.color = c
+        rim.colorBlendFactor = 1
+        rim.alpha = 0.55
+        rim.zPosition = 2
+        chip.addChild(rim)
+        let l = Art.label(attr)
+        l.position = CGPoint(x: 0, y: 0.5)
+        l.zPosition = 3
+        chip.addChild(l)
         let p = pads[pad].position
         let up: CGFloat = p.y >= -1 ? 1 : -1
-        l.position = CGPoint(x: ringCenter.x + p.x, y: ringCenter.y + p.y + up * (padSize * 0.5 + 12))
-        l.zPosition = 4
-        l.alpha = faint ? 0.6 : 1
-        fx.addChild(l)
+        chip.position = CGPoint(x: ringCenter.x + p.x, y: ringCenter.y + p.y + up * (padSize * 0.5 + 14))
+        chip.zPosition = 4
+        chip.alpha = faint ? 0.6 : 1
+        fx.addChild(chip)
+        padPops[pad] = chip
+        let hold: TimeInterval = j == .perfect ? 0.5 : 0.42
         if reduceMotion {
-            l.run(.sequence([.wait(forDuration: 0.5), .fadeOut(withDuration: 0.2), .removeFromParent()]))
+            chip.run(.sequence([.wait(forDuration: hold + 0.1), .fadeOut(withDuration: 0.2), .removeFromParent()]))
         } else {
-            l.setScale(0.7)
-            l.run(.sequence([.group([Motion.springScale(to: 1, duration: 0.35, damping: 0.55),
-                                     .moveBy(x: 0, y: 10, duration: 0.6)]),
-                             .fadeOut(withDuration: 0.2), .removeFromParent()]))
+            chip.setScale(j == .perfect ? 0.55 : 0.75)
+            chip.run(.sequence([.group([Motion.springScale(to: j == .perfect ? 1.06 : 1, duration: 0.38, damping: 0.55),
+                                        .moveBy(x: 0, y: 8, duration: 0.5)]),
+                                .wait(forDuration: hold - 0.3),
+                                .group([.fadeOut(withDuration: 0.22), .moveBy(x: 0, y: 4, duration: 0.22)]),
+                                .removeFromParent()]))
         }
     }
 
     private func finishRound() {
         guard let step = liveStep, let p = pattern else { return }
-        if let tl = timeline { checkMissedNotes(tl.playStart + Double(p.lastMs + R.windowMs + 1) / 1000, tl, p) }
+        refreshJudgements(nowMs: p.lastMs + 10_000, popMisses: false)
         stopTimeline()
         mode = .done
         updateHint()
         persist()
-        let move = R.Move(r: step, t: taps)
+        // Valid by construction (the tap path enforces every rule); the sanitizer is a safety net: an illegal move
+        // would be dropped by the host and leave the round hanging.
+        let move = roundState.map { Self.interruptedMove($0, taps) } ?? R.Move(r: step, t: taps)
         setCenter("")
         #if DEBUG
         if demoLocal, let s = roundState {
@@ -837,6 +970,11 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
             print("BEATPADS: round done step=\(step) taps=\(taps.count / 2) inputEnabled=\(isInputEnabled)")
         }
         #endif
+        deliver(move)
+    }
+
+    /// Hands a finished round to the host now, or as soon as input is back (Messages collapsed meanwhile).
+    private func deliver(_ move: R.Move) {
         if isInputEnabled { submit(move) } else { pendingMove = move }
     }
 
@@ -1039,7 +1177,7 @@ final class BeatPadsStage: GameStage<BeatPadsRules> {
         run(.sequence([.wait(forDuration: 2.2), .run { [weak self] in
             guard let self, self.mode == .interrupted, self.shownState?.step == s.step else { return }
             self.mode = .done
-            self.submit(move)
+            self.deliver(move)
         }]), withKey: "interrupt")
     }
 
@@ -1277,13 +1415,14 @@ final class BeatPadsPad: SKNode {
     private(set) var isActive = true
     private let glowNode = SKSpriteNode()
     private let socketNode = SKSpriteNode()
+    private let rimNode = SKSpriteNode()
     private let liftNode = SKSpriteNode()
     private let shapeNode = SKSpriteNode()
 
     init(index: Int) {
         self.index = index
         super.init()
-        for (z, n) in [glowNode, socketNode, liftNode, shapeNode].enumerated() {
+        for (z, n) in [glowNode, socketNode, rimNode, liftNode, shapeNode].enumerated() {
             n.colorBlendFactor = 1
             n.zPosition = CGFloat(z)
             addChild(n)
@@ -1294,10 +1433,12 @@ final class BeatPadsPad: SKNode {
     required init?(coder aDecoder: NSCoder) { nil }
 
     private var color: UIColor { BeatPadsArt.padColor(index) }
-    /// The socket: the pad's color laid thinly over the deep dusk indigo (or over white by day); stronger when lit.
+    /// The socket: the pad's color laid thinly over the dusk indigo (or over white by day) — a hint only, so the warm
+    /// pads don't turn muddy brown; the color rim + glyph carry the identity. Much stronger when lit.
     private func socketColor(lit: Bool) -> UIColor {
-        Theme.isDay ? Self.mix(.white, color, lit ? 0.42 : 0.17) : Self.mix(UIColor(hex: 0x1D1A3E), color, lit ? 0.5 : 0.2)
+        Theme.isDay ? Self.mix(.white, color, lit ? 0.4 : 0.13) : Self.mix(UIColor(hex: 0x221F47), color, lit ? 0.46 : 0.12)
     }
+    private var rimAlpha: CGFloat { Theme.isDay ? 0.5 : 0.42 }
 
     static func mix(_ a: UIColor, _ b: UIColor, _ t: CGFloat) -> UIColor {
         var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
@@ -1318,6 +1459,10 @@ final class BeatPadsPad: SKNode {
         socketNode.texture = BeatPadsArt.socket(d)
         socketNode.size = CGSize(width: d, height: d)
         socketNode.color = socketColor(lit: false)
+        rimNode.texture = BeatPadsArt.ring(d, width: max(1.5, d * 0.018))
+        rimNode.size = CGSize(width: d, height: d)
+        rimNode.color = Theme.isDay ? color : color.shade(0.1)
+        rimNode.alpha = rimAlpha
         let sd = (d * 0.5).rounded()
         liftNode.texture = BeatPadsArt.shape(index, size: sd)
         liftNode.size = CGSize(width: sd, height: sd)
@@ -1345,6 +1490,9 @@ final class BeatPadsPad: SKNode {
         socketNode.removeAllActions()
         socketNode.color = socketColor(lit: true)
         socketNode.run(.sequence([.wait(forDuration: hold), .colorize(with: socketColor(lit: false), colorBlendFactor: 1, duration: 0.4)]))
+        rimNode.removeAllActions()
+        rimNode.alpha = 1
+        rimNode.run(.sequence([.wait(forDuration: hold), .fadeAlpha(to: rimAlpha, duration: 0.4)]))
         shapeNode.removeAllActions()
         shapeNode.color = shapeColor(lit: true)
         shapeNode.run(.sequence([.wait(forDuration: hold), .colorize(with: shapeColor(lit: false), colorBlendFactor: 1, duration: 0.4)]))
