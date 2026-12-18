@@ -30,6 +30,35 @@ enum MathQuizArt {
     static var amber: UIColor { Theme.P.gold }
     static var dimTile: UIColor { Theme.pick(UIColor(hex: 0x4A4170), UIColor(hex: 0xC9C3DE)) }
 
+    /// Level colors (picker pills, badges): Easy mint, Medium azure, Hard tangerine-red.
+    static func levelColor(_ level: Int) -> UIColor {
+        switch MathQuizRules.clampLevel(level) {
+        case 0: return Theme.pick(UIColor(hex: 0x2FCB9B), UIColor(hex: 0x14A878))
+        case 1: return Theme.pick(UIColor(hex: 0x4A9DFF), UIColor(hex: 0x2B7FEA))
+        default: return Theme.pick(UIColor(hex: 0xFF6A4A), UIColor(hex: 0xEE4F2C))
+        }
+    }
+
+    /// Two example questions per level (picker).
+    static let levelExamples = [["55 + 45", "5 \u{00D7} 6"], ["7 \u{00D7} 8", "81 \u{00F7} 9"], ["12 \u{00D7} 7 \u{00D7} 3", "17 \u{00D7} 4 \u{2212} 31"]]
+
+    /// A small level pill ("HARD", white on the level color), centered on its origin. `width` = its laid-out width.
+    static func levelBadge(_ level: Int, height h: CGFloat = 18) -> (node: SKNode, width: CGFloat) {
+        let attr = text(MathQuizRules.levelName(level).uppercased(), max(9, round(h * 0.56)), .heavy, color: .white,
+                        kern: 1.3, rounded: false)
+        let w = ceil(attr.size().width) + h * 0.9
+        let node = SKNode()
+        let pill = SKSpriteNode(texture: roundedRect(CGSize(width: w, height: h), radius: h / 2), size: CGSize(width: w, height: h))
+        pill.color = levelColor(level)
+        pill.colorBlendFactor = 1
+        node.addChild(pill)
+        let l = label(attr)
+        l.position = CGPoint(x: 0.6, y: 0)
+        l.zPosition = 1
+        node.addChild(l)
+        return (node, w)
+    }
+
     // MARK: Fonts
 
     /// SF Pro Rounded (the bubbly face), optionally with monospaced digits for counters.
