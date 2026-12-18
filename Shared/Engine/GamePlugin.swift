@@ -12,6 +12,8 @@ public enum GameCategory: String, CaseIterable, Codable {
     /// Color games (Color Contest, Color Mixer).
     case paint = "Paint"
     case arcade = "Arcade"
+    /// Rhythm and singing games (Beat Pads, Sing It Back).
+    case music = "Music"
     /// Live group games played together across phones (Pile Up).
     case partyOnline = "Party · Online"
     /// One phone passed around the room (Spin the Bottle).
